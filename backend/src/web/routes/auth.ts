@@ -35,6 +35,12 @@ import {
   verifyPassword,
 } from '../security/password';
 import { LoginRateLimiter, clientIp, isLoopback } from '../security/ratelimit';
+import {
+  ensureAdminUser,
+  findWebUser,
+  syncAdminCredential,
+  verifyWebUser,
+} from '../../auth/users';
 
 type SqliteDatabase = import('better-sqlite3').Database;
 
@@ -201,6 +207,7 @@ export function setAdminPassword(
     iterations: hashed.iterations,
   };
   setSecret(db, SECRET_ADMIN, encodeSecret(Buffer.from(JSON.stringify(document), 'utf8')));
+  syncAdminCredential(db, targetUser, hashed);
 }
 
 /** Best-effort direct peer address (used for the setup loopback check). */
@@ -237,6 +244,10 @@ export function registerAuthRoutes(app: Express, deps: AuthRouteDeps): void {
   };
 
   const setupRequired = (): boolean => publicSettings(db).setup_required === true;
+
+  // Mirror an existing single-admin credential into `web_users` once, so role
+  // checks and account management work on upgraded installations.
+  ensureAdminUser(db, readAdminCredential(db));
 
   // --- GET /setup ---------------------------------------------------------
   const setupGet = (req: Request, res: Response): void => {
@@ -308,10 +319,23 @@ export function registerAuthRoutes(app: Express, deps: AuthRouteDeps): void {
     const username = field(body, 'username');
     const password = field(body, 'password');
 
-    const credentialsOk = authEnabled(req) && verifyAdminCredential(db, username, password);
-    if (credentialsOk) {
+    let authenticated: { username: string; role: 'admin' | 'operator' | 'viewer'; user_id?: number } | null = null;
+    if (authEnabled(req)) {
+      const webUser = findWebUser(db, username);
+      if (webUser) {
+        // A disabled row wins over the legacy fallback: disabling an account
+        // must actually lock it out.
+        const verified = verifyWebUser(db, username, password);
+        if (verified) {
+          authenticated = { username: verified.username, role: verified.role, user_id: verified.id };
+        }
+      } else if (verifyAdminCredential(db, username, password)) {
+        authenticated = { username, role: 'admin' };
+      }
+    }
+    if (authenticated) {
       rateLimiter.clear(ip);
-      session.setSession(res, { logged_in: true, username });
+      session.setSession(res, { logged_in: true, ...authenticated });
       res.redirect('/');
       return;
     }

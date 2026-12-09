@@ -152,3 +152,11 @@ export function pruneReportRuns(db: SqliteDatabase, keep = DEFAULT_REPORT_RUN_KE
     throw err;
   }
 }
+
+/** True when a run of `kind` was recorded at/after `since` (ISO timestamp). */
+export function hasReportRunSince(db: SqliteDatabase, kind: string, since: string): boolean {
+  const row = db
+    .prepare('SELECT 1 AS ok FROM report_runs WHERE kind = ? AND created_at >= ? LIMIT 1')
+    .get(kind, since) as { ok?: number } | undefined;
+  return Boolean(row);
+}

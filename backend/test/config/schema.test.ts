@@ -158,7 +158,14 @@ describe('validateSection - ssh', () => {
   it('defaults host_key_policy to tofu and normalises case', () => {
     const { value, errors } = validateSection('ssh', {});
     expect(errors).toEqual([]);
-    expect(value).toEqual({ connect_timeout: 10, command_timeout: 20, host_key_policy: 'tofu' });
+    expect(value).toEqual({
+      connect_timeout: 10,
+      command_timeout: 20,
+      host_key_policy: 'tofu',
+      sftp_enabled: false,
+      sftp_root: '/',
+      sftp_max_mb: 20,
+    });
 
     const upper = validateSection('ssh', { host_key_policy: 'STRICT' });
     expect(upper.errors).toEqual([]);

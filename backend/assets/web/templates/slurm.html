@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Slurm 队列 - 服务器监控{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div class="page-head-main">
+    <h1 class="page-title">Slurm 队列</h1>
+    <p class="page-subtitle muted">只读查看集群分区、节点状态与排队作业；15 秒内复用同一份结果。</p>
+  </div>
+  <div class="page-head-actions">
+    <label class="field"><span>主机</span><select id="slurm-host"></select></label>
+    <button type="button" class="secondary-button" id="slurm-refresh">刷新</button>
+  </div>
+</div>
+
+<p class="muted" id="slurm-status">正在加载…</p>
+
+<section class="card">
+  <div class="section-head"><h2>分区与节点</h2><span class="muted small" id="slurm-node-count"></span></div>
+  <div class="table-wrap">
+    <table class="data-table"><thead><tr><th>分区</th><th>可用性</th><th>节点数</th><th>状态</th><th>节点列表</th></tr></thead><tbody id="slurm-nodes"></tbody></table>
+  </div>
+  <p class="empty" id="slurm-nodes-empty" hidden>没有分区信息。</p>
+</section>
+
+<section class="card">
+  <div class="section-head"><h2>作业队列</h2><span class="muted small" id="slurm-job-count"></span></div>
+  <div class="table-wrap">
+    <table class="data-table"><thead><tr><th>作业号</th><th>用户</th><th>分区</th><th>名称</th><th>状态</th><th>已运行</th><th>节点</th></tr></thead><tbody id="slurm-jobs"></tbody></table>
+  </div>
+  <p class="empty" id="slurm-jobs-empty" hidden>当前没有排队或运行中的作业。</p>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="{{ asset_url('pages/slurm.js') }}"></script>
+{% endblock %}

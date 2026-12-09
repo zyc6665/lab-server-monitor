@@ -343,7 +343,7 @@ describe('migrateWithBackup', () => {
     initSchema(db);
     const result = await migrateWithBackup(dbPath, db);
     expect(result.backedUp).toBe(false);
-    expect(result.userVersion).toBe(2);
+    expect(result.userVersion).toBe(4);
   });
 
   it('backs up a legacy database before migrating it', async () => {
@@ -357,11 +357,11 @@ describe('migrateWithBackup', () => {
     const result = await migrateWithBackup(dbPath, db, { now });
 
     expect(result.backedUp).toBe(true);
-    expect(result.userVersion).toBe(2);
+    expect(result.userVersion).toBe(4);
     expect(result.backupPath).toBeDefined();
     expect(path.basename(result.backupPath as string)).toBe('pre-migrate-0-20260102T030405678Z.db');
     expect(existsSync(result.backupPath as string)).toBe(true);
-    expect(db.pragma('user_version', { simple: true })).toBe(2);
+    expect(db.pragma('user_version', { simple: true })).toBe(4);
   });
 
   it('aborts (does not migrate) when the pre-migration backup fails', async () => {

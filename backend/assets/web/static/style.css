@@ -4766,3 +4766,10 @@ html[data-theme="dark"] .group-summary-cpu.is-critical { color: var(--danger-tex
 .alert-detail-timeline { list-style: none; margin: 0 0 12px; padding: 0; font-size: 13px; }
 .alert-detail-timeline li { padding: 4px 0; border-bottom: 1px solid var(--border, #eef1f6); }
 .alert-detail-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin-bottom: 8px; }
+
+.page-head-actions { display: flex; gap: 12px; align-items: flex-end; }
+.sftp-card { margin-top: 20px; }
+.sftp-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+.sftp-upload-label { cursor: pointer; }
+.sftp-path { margin: 0 0 10px; font-size: 13px; color: var(--muted-text, #64748b); word-break: break-all; }
+.link-button { background: none; border: 0; padding: 0; color: var(--accent, #2563eb); cursor: pointer; font: inherit; }

@@ -37,6 +37,10 @@ export interface SessionData {
   logged_in?: boolean;
   username?: string;
   csrf_token?: string;
+  /** RBAC role; absent on legacy cookies, resolved from `web_users` at runtime. */
+  role?: 'admin' | 'operator' | 'viewer';
+  /** `web_users.id` for the signed-in account. */
+  user_id?: number;
   [key: string]: unknown;
 }
 

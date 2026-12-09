@@ -42,6 +42,7 @@ vi.mock('../../../src/storage/dpapi', () => ({
 import { loadConfig } from '../../../src/config/config';
 import { openDatabase } from '../../../src/storage/db';
 import { setAdminPassword } from '../../../src/web/routes/auth';
+import { migrateLegacy } from '../../../src/storage/migrate';
 import { createServerApp } from '../../../src/web/composition';
 import { applyMask, diffValues, findRepoRoot, instantMicros, normalizeValue, type Diff } from '../harness';
 import {
@@ -366,6 +367,7 @@ beforeAll(async () => {
   };
 
   nodeDb = openDatabase(nodeDbPath);
+  migrateLegacy(nodeDb);
   // Pre-create the admin credential so both stacks start already "logged in"
   // without walking the first-run /setup gate.
   setAdminPassword(nodeDb, { current: null, newPassword: ADMIN_PASSWORD, username: ADMIN_USERNAME });

@@ -95,6 +95,16 @@
         <input type="number" min="1" max="60" data-field="backup_keep" value="{{ settings.monitoring.backup_keep }}">
         <span class="field-hint muted">默认保留 7 份，范围 1–60</span>
       </label>
+      <label class="field"><span>Prometheus 指标导出</span>
+        <select data-field="prometheus_enabled">
+          <option value="false" {% if not settings.monitoring.prometheus_enabled %}selected{% endif %}>关闭</option>
+          <option value="true" {% if settings.monitoring.prometheus_enabled %}selected{% endif %}>启用 /metrics</option>
+        </select>
+        <span class="field-hint muted">非本机访问需要下面的 Bearer token。</span>
+      </label>
+      <label class="field"><span>Prometheus 访问 token</span>
+        <input data-field="prometheus_token" value="{{ settings.monitoring.prometheus_token }}" placeholder="至少 16 位随机字符串">
+      </label>
       <label class="field"><span>每台状态曲线保留点数</span>
         <input type="number" min="10" max="10000" data-field="host_metrics_max_points" value="{{ settings.monitoring.host_metrics_max_points }}">
         <span class="field-hint muted">默认 100 点</span>
@@ -153,6 +163,20 @@
           <option value="strict" {% if settings.ssh.host_key_policy == 'strict' %}selected{% endif %}>只信任已记录的主机</option>
           <option value="insecure" {% if settings.ssh.host_key_policy == 'insecure' %}selected{% endif %}>不校验（不推荐）</option>
         </select>
+      </label>
+      <label class="field"><span>SFTP 文件管理</span>
+        <select data-field="sftp_enabled">
+          <option value="false" {% if not settings.ssh.sftp_enabled %}selected{% endif %}>关闭（推荐）</option>
+          <option value="true" {% if settings.ssh.sftp_enabled %}selected{% endif %}>启用（仅桌面客户端）</option>
+        </select>
+        <span class="field-hint muted">终端页的文件面板；只在本机桌面客户端、且开启后可用。</span>
+      </label>
+      <label class="field"><span>SFTP 根目录</span>
+        <input type="text" data-field="sftp_root" value="{{ settings.ssh.sftp_root }}" placeholder="/">
+        <span class="field-hint muted">文件浏览与上传都被限制在该目录内。</span>
+      </label>
+      <label class="field"><span>单文件上限（MB）</span>
+        <input type="number" min="1" max="200" data-field="sftp_max_mb" value="{{ settings.ssh.sftp_max_mb }}">
       </label>
       <button class="secondary-button" data-save="ssh" {% if not settings.writable %}disabled{% endif %}>保存 SSH 设置</button>
     </div>
@@ -572,6 +596,7 @@
     <dl class="kv-grid report-ownership">
       <div class="kv"><dt>日报</dt><dd>{% if settings.report.daily_enabled %}<span class="badge badge-online">PC</span>{% else %}<span class="badge badge-offline">关闭</span>{% endif %}</dd></div>
       <div class="kv"><dt>周报</dt><dd>{% if settings.report.weekly.enabled %}<span class="badge badge-online">PC</span>{% else %}<span class="badge badge-offline">关闭</span>{% endif %}</dd></div>
+      <div class="kv"><dt>月报</dt><dd>{% if settings.report.monthly.enabled %}<span class="badge badge-online">PC</span>{% else %}<span class="badge badge-offline">关闭</span>{% endif %}</dd></div>
     </dl>
     <div class="settings-grid">
       <label class="check-row"><input type="checkbox" data-field="daily_enabled" {% if settings.report.daily_enabled %}checked{% endif %}> 启用日报</label>
@@ -582,6 +607,10 @@
       <label class="field"><span>周报主题前缀</span><input data-field="weekly.subject_prefix" value="{{ settings.report.weekly.subject_prefix }}"></label>
       <label class="field"><span>繁忙阈值 %</span><input type="number" step="0.1" data-field="weekly.busy_threshold" value="{{ settings.report.weekly.busy_threshold }}"></label>
       <label class="field"><span>空闲阈值 %</span><input type="number" step="0.1" data-field="weekly.idle_threshold" value="{{ settings.report.weekly.idle_threshold }}"></label>
+      <label class="check-row"><input type="checkbox" data-field="monthly.enabled" {% if settings.report.monthly.enabled %}checked{% endif %}> 启用月报（上月汇总）</label>
+      <label class="field"><span>月报发送日（1–28）</span><input type="number" min="1" max="28" data-field="monthly.day_of_month" value="{{ settings.report.monthly.day_of_month }}"></label>
+      <label class="field"><span>月报发送时间</span><input type="time" data-field="monthly.time" value="{{ settings.report.monthly.time }}"></label>
+      <label class="field"><span>月报主题前缀</span><input data-field="monthly.subject_prefix" value="{{ settings.report.monthly.subject_prefix }}"></label>
       <label class="check-row span-2"><input type="checkbox" data-field="executive.enabled" {% if settings.report.executive.enabled %}checked{% endif %}> 额外发送「管理层摘要版」日报</label>
       <label class="field"><span>管理层版主题前缀</span><input data-field="executive.subject_prefix" value="{{ settings.report.executive.subject_prefix }}"></label>
       <label class="field span-2"><span>管理层版收件人（逗号或分号分隔，留空沿用 SMTP 收件人）</span><input data-field="executive.to_addrs" value="{{ settings.report.executive.to_addrs|join(', ') }}"></label>

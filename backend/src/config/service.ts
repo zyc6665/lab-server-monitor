@@ -329,6 +329,7 @@ export function publicSettings(db: SqliteDatabase): PublicSettings {
   const webhook = objectOrEmpty(alerts.webhook);
   const thresholds = objectOrEmpty(alerts.thresholds);
   const weekly = objectOrEmpty(report.weekly);
+  const monthly = objectOrEmpty(report.monthly);
   const executive = objectOrEmpty(report.executive);
   const rules = objectOrEmpty(diskHealth.rules);
 
@@ -347,6 +348,8 @@ export function publicSettings(db: SqliteDatabase): PublicSettings {
       disk_poll_interval_seconds: monitoring.disk_poll_interval_seconds,
       concurrency: monitoring.concurrency,
       stage_retries: monitoring.stage_retries,
+      prometheus_enabled: monitoring.prometheus_enabled,
+      prometheus_token: monitoring.prometheus_token,
       backup_schedule: monitoring.backup_schedule,
       backup_keep: monitoring.backup_keep,
       retention_days: monitoring.retention_days,
@@ -380,6 +383,9 @@ export function publicSettings(db: SqliteDatabase): PublicSettings {
       connect_timeout: ssh.connect_timeout,
       command_timeout: ssh.command_timeout,
       host_key_policy: ssh.host_key_policy,
+      sftp_enabled: ssh.sftp_enabled,
+      sftp_root: ssh.sftp_root,
+      sftp_max_mb: ssh.sftp_max_mb,
     },
     smtp: {
       host: smtp.host,
@@ -423,6 +429,12 @@ export function publicSettings(db: SqliteDatabase): PublicSettings {
         idle_threshold: weekly.idle_threshold,
         time: weekly.time,
         weekday: weekly.weekday,
+      },
+      monthly: {
+        enabled: monthly.enabled,
+        subject_prefix: monthly.subject_prefix,
+        day_of_month: monthly.day_of_month,
+        time: monthly.time,
       },
       executive: {
         enabled: executive.enabled,

@@ -57,6 +57,7 @@ import { cleanupLogs as defaultCleanupLogs, directorySize as defaultDirectorySiz
 import { backupDatabase as defaultBackupDatabase } from '../storage/runtime';
 import { pruneStorageSamples, recordStorageSample } from '../storage/storage-samples';
 import { Scheduler, type CalendarSpec, type ScheduledTask } from './scheduler';
+import { hasReportRunSince, recordReportRun } from '../storage/report-runs';
 import {
   getLastSuccessAt,
   persistHostReports,
@@ -260,6 +261,8 @@ export interface SchedulerWiringDeps {
     settings: Settings,
     now: Date,
   ) => Promise<import('../collect/capacity').HostCapacityForecast[]>;
+  /** Inventory collector; defaults to one `nvidia-smi` query per host. */
+  inventoryCollect?: (db: SqliteDatabase, config: AppConfig, settings: Settings, now: Date) => Promise<number>;
 }
 
 /**
@@ -1295,6 +1298,132 @@ function buildPruneTask(
  * its config before constructing tasks); a settings change therefore takes
  * effect on the next restart, exactly like `poll_interval_seconds`.
  */
+/**
+ * Default inventory collector: one SSH command per host. Failures are counted
+ * but never abort the task, so a host without NVIDIA tooling is harmless.
+ */
+async function defaultInventoryCollect(
+  db: SqliteDatabase,
+  config: AppConfig,
+  settings: Settings,
+  now: Date,
+): Promise<number> {
+  const { collectHostInventory } = await import('../collect/inventory');
+  const { saveInventory } = await import('../storage/inventory');
+  let saved = 0;
+  for (const host of config.servers ?? []) {
+    const runner = createDefaultDiskRunner(host, settings);
+    try {
+      const result = await collectHostInventory(host.name, runner);
+      if (result.items.length > 0) {
+        saveInventory(db, host.name, result.items, { now });
+        saved += 1;
+      }
+    } catch {
+      // Best-effort per host.
+    } finally {
+      try {
+        runner.close?.();
+      } catch {
+        // Ignore close failures.
+      }
+    }
+  }
+  return saved;
+}
+
+function buildInventoryTask(
+  db: SqliteDatabase,
+  config: AppConfig,
+  settings: Settings,
+  deps: SchedulerWiringDeps,
+): ScheduledTask {
+  const collect = deps.inventoryCollect ?? defaultInventoryCollect;
+  const clock = deps.now ?? (() => new Date());
+  return {
+    name: 'inventory',
+    intervalSeconds: 21_600,
+    run: async () => {
+      const now = clock();
+      const saved = await collect(db, config, settings, now);
+      return `inventory: ${saved} host(s) updated`;
+    },
+  };
+}
+
+/**
+ * `monthly-report` — hourly tick that fires once on the configured day/time and
+ * only once per calendar month (`report_runs` guard). The digest aggregates
+ * `host_daily_summary` for the previous month.
+ */
+function buildMonthlyReportTask(
+  db: SqliteDatabase,
+  settings: Settings,
+  deps: SchedulerWiringDeps,
+): ScheduledTask {
+  const report = section(settings, 'report');
+  const monthlySettings = asSection(report['monthly']);
+  const monitoring = section(settings, 'monitoring');
+  const tz = readString(monitoring, 'timezone', 'UTC') || 'UTC';
+  const clock = deps.now ?? (() => new Date());
+  const send = deps.sendReport ?? defaultSendReport;
+  return {
+    name: 'monthly-report',
+    intervalSeconds: 3_600,
+    run: async () => {
+      if (!readBoolean(monthlySettings, 'enabled', false)) {
+        return 'skipped: monthly report disabled';
+      }
+      const now = clock();
+      const day = readNumber(monthlySettings, 'day_of_month') ?? 1;
+      const hhmm = readString(monthlySettings, 'time', '09:00');
+      const [hourText, minuteText] = hhmm.split(':');
+      const hour = Number(hourText);
+      const minute = Number(minuteText);
+      if (now.getDate() !== day || now.getHours() !== hour || now.getMinutes() < minute || now.getMinutes() > minute + 9) {
+        return 'skipped: not due';
+      }
+      const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+      if (hasReportRunSince(db, 'monthly', monthStart)) {
+        return 'skipped: already sent this month';
+      }
+      const smtp = resolveSmtpConfig(db, settings);
+      if (!smtp) {
+        return 'skipped: smtp not configured';
+      }
+      const { buildMonthlyReport } = await import('../report/monthly');
+      const digest = buildMonthlyReport(db, {
+        now,
+        tz,
+        subjectPrefix: readString(monthlySettings, 'subject_prefix', '[Server Monthly Report]'),
+      });
+      try {
+        await send(
+          smtp,
+          buildMessage({
+            subject: digest.subject,
+            fromAddr: smtp.fromAddr,
+            toAddrs: smtp.toAddrs,
+            textBody: digest.textBody,
+            htmlBody: digest.htmlBody,
+          }),
+        );
+        recordReportRun(db, { kind: 'monthly', variant: 'monthly', status: 'sent', recipients: smtp.toAddrs });
+        return `sent monthly report: ${digest.subject}`;
+      } catch (error) {
+        recordReportRun(db, {
+          kind: 'monthly',
+          variant: 'monthly',
+          status: 'error',
+          error: error instanceof Error ? error.message : String(error),
+          recipients: smtp.toAddrs,
+        });
+        throw error;
+      }
+    },
+  };
+}
+
 export function buildScheduledTasks(options: BuildScheduledTasksOptions): ScheduledTask[] {
   const { db, config } = options;
   const deps = options.deps ?? {};
@@ -1328,6 +1457,9 @@ export function buildScheduledTasks(options: BuildScheduledTasksOptions): Schedu
       }),
     );
   }
+  if (readBoolean(asSection(report['monthly']), 'enabled', false)) {
+    tasks.push(buildMonthlyReportTask(db, settings, deps));
+  }
 
   const userMonitoring = asSection(settings['user_monitoring']);
   const userMonitoringEnabled = readBoolean(userMonitoring, 'enabled', true);
@@ -1343,6 +1475,9 @@ export function buildScheduledTasks(options: BuildScheduledTasksOptions): Schedu
   }
   if (readBoolean(section(settings, 'alerts'), 'capacity_alert_enabled', true)) {
     tasks.push(buildCapacityAlertTask(db, config, settings, sharedDeps));
+  }
+  if ((config.servers ?? []).length > 0) {
+    tasks.push(buildInventoryTask(db, config, settings, deps));
   }
   tasks.push(buildPruneTask(db, config, settings, deps));
   tasks.push(buildStorageSampleTask(db, config, deps));

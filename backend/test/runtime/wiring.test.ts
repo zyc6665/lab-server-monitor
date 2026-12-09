@@ -208,6 +208,7 @@ describe('buildScheduledTasks — task set and cadences', () => {
       'user-scan',
       'alert-escalate',
       'capacity-alert',
+      'inventory',
       'prune',
       'storage-sample',
     ]);
@@ -388,6 +389,7 @@ describe('runPending catch-up semantics', () => {
       'user-scan',
       'alert-escalate',
       'capacity-alert',
+      'inventory',
       'prune',
       'storage-sample',
     ]);

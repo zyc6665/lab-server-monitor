@@ -20,6 +20,7 @@ export type ViewMode = 'admin' | 'user';
 
 /** Routes reachable in restricted `user` mode (verbatim from the oracle). */
 export const USER_MODE_ALLOWED_PATHS: ReadonlySet<string> = new Set([
+  '/metrics',
   '/',
   '/my',
   '/api/my/summary',

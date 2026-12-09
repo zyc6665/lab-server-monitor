@@ -35,6 +35,7 @@ import { loadConfig } from '../../../src/config/config';
 import { setAdminPassword } from '../../../src/web/routes/auth';
 import { createServerApp } from '../../../src/web/composition';
 import { openDatabase } from '../../../src/storage/db';
+import { migrateLegacy } from '../../../src/storage/migrate';
 import { applyMask, diffValues, findRepoRoot, normalizeValue, type Diff } from '../harness';
 
 const ADMIN_USERNAME = 'admin';
@@ -244,6 +245,7 @@ describe('P5 Task12 cross-stack HTTP golden diff', () => {
     };
 
     nodeDb = openDatabase(nodeDbPath);
+    migrateLegacy(nodeDb);
     setAdminPassword(nodeDb, { current: null, newPassword: ADMIN_PASSWORD, username: ADMIN_USERNAME });
     app = createServerApp({ db: nodeDb, config });
 

@@ -53,7 +53,7 @@ describe('alerts schema v2 migration', () => {
 
     expect(columns(db)).toEqual(expect.arrayContaining(ALERT_COLUMNS));
     expect(db.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION);
-    expect(SCHEMA_VERSION).toBe(2);
+    expect(SCHEMA_VERSION).toBe(4);
     const row = db.prepare('SELECT * FROM alerts WHERE id = 1').get() as Record<string, unknown>;
     expect(row.fingerprint).toBe('fp1');
     expect(row.status).toBe('active');
@@ -82,7 +82,7 @@ describe('alerts schema v2 migration', () => {
     expect(indexes).toEqual(
       expect.arrayContaining(['idx_alerts_assignee_status', 'idx_alerts_sla']),
     );
-    expect(db.pragma('user_version', { simple: true })).toBe(2);
+    expect(db.pragma('user_version', { simple: true })).toBe(4);
     db.close();
   });
 });

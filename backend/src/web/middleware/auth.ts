@@ -20,7 +20,7 @@ export interface AuthOptions {
 }
 
 /** Paths that must remain reachable before login. */
-export const AUTH_EXEMPT_PATHS: readonly string[] = ['/login', '/setup'];
+export const AUTH_EXEMPT_PATHS: readonly string[] = ['/login', '/setup', '/metrics'];
 
 /** Builds the auth middleware bound to one session manager. */
 export function auth(session: SessionManager, options: AuthOptions): RequestHandler {

@@ -34,6 +34,31 @@
   </div>
 </div>
 
+<section class="card sftp-card" id="sftp-panel" hidden>
+  <div class="section-head">
+    <h2>文件管理（SFTP）</h2>
+    <span class="muted small" id="sftp-status"></span>
+  </div>
+  <div class="sftp-toolbar">
+    <label class="field-inline">
+      <span>主机</span>
+      <select id="sftp-host"></select>
+    </label>
+    <button type="button" class="btn" id="sftp-up">上一级</button>
+    <button type="button" class="btn" id="sftp-refresh">刷新</button>
+    <button type="button" class="btn" id="sftp-mkdir">新建目录</button>
+    <label class="btn sftp-upload-label">上传文件<input type="file" id="sftp-upload" hidden></label>
+  </div>
+  <p class="sftp-path mono" id="sftp-path">/</p>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>名称</th><th>大小</th><th>修改时间</th></tr></thead>
+      <tbody id="sftp-entries"></tbody>
+    </table>
+  </div>
+  <p class="empty" id="sftp-empty" hidden>目录为空</p>
+</section>
+
 <script>
   window.__TERMINAL_HOSTS__ = {{ hosts|tojson }};
   window.__TERMINAL_DESKTOP__ = {{ desktop_mode|tojson }};
@@ -43,4 +68,5 @@
 <script src="{{ asset_url('vendor/xterm/xterm.js') }}"></script>
 <script src="{{ asset_url('vendor/xterm/addon-fit.js') }}"></script>
 <script src="{{ asset_url('terminal.js') }}"></script>
+<script src="{{ asset_url('sftp-browser.js') }}"></script>
 {% endblock %}

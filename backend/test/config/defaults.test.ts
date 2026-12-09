@@ -39,6 +39,8 @@ describe('DEFAULT_SETTINGS', () => {
       backup_schedule: 'off',
       backup_keep: 7,
       stage_retries: 1,
+      prometheus_enabled: false,
+      prometheus_token: '',
     });
   });
 
@@ -47,6 +49,9 @@ describe('DEFAULT_SETTINGS', () => {
       connect_timeout: 10,
       command_timeout: 20,
       host_key_policy: 'tofu',
+      sftp_enabled: false,
+      sftp_root: '/',
+      sftp_max_mb: 20,
     });
   });
 
@@ -114,6 +119,12 @@ describe('DEFAULT_SETTINGS', () => {
       include_failed_hosts: true,
       daily_enabled: true,
       daily_time: '09:00',
+      monthly: {
+        enabled: false,
+        subject_prefix: '[Server Monthly Report]',
+        day_of_month: 1,
+        time: '09:00',
+      },
       weekly: {
         enabled: true,
         subject_prefix: '[Server Weekly Report]',

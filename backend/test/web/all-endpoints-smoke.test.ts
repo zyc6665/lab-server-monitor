@@ -17,6 +17,7 @@ import { listHosts } from "../../src/config/hosts";
 import { setAdminPassword } from "../../src/web/routes/auth";
 import { createServerApp } from "../../src/web/composition";
 import { openDatabase } from "../../src/storage/db";
+import { migrateLegacy } from "../../src/storage/migrate";
 import { ENDPOINTS } from "../../src/web/routes/registry";
 
 const PASSWORD = "admin-pass-123";
@@ -64,6 +65,7 @@ describe("all GET endpoints smoke (seed DB)", () => {
   }, 120000);
 
   async function runSmoke(db: ReturnType<typeof openDatabase>): Promise<void> {
+    migrateLegacy(db);
     setAdminPassword(db, { newPassword: PASSWORD, username: "admin" });
     const config = loadConfig({
       SERVERMONITOR_DATA_DIR: dir,

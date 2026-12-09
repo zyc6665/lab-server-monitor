@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}用户与权限 - 服务器监控{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div class="page-head-main">
+    <h1 class="page-title">用户与权限</h1>
+    <p class="page-subtitle muted">管理控制台账号。viewer 只读、operator 可处理告警与采集、admin 拥有全部权限。</p>
+  </div>
+</div>
+
+<section class="card">
+  <div class="section-head">
+    <h2>新建账号</h2>
+  </div>
+  <form class="settings-grid" id="access-create">
+    <label class="field">
+      <span>用户名</span>
+      <input type="text" id="access-username" maxlength="64" autocomplete="off" required>
+    </label>
+    <label class="field">
+      <span>初始密码（至少 8 位）</span>
+      <input type="password" id="access-password" minlength="8" autocomplete="new-password" required>
+    </label>
+    <label class="field">
+      <span>角色</span>
+      <select id="access-role">
+        <option value="viewer">viewer（只读）</option>
+        <option value="operator">operator（可处理告警）</option>
+        <option value="admin">admin（全部权限）</option>
+      </select>
+    </label>
+    <div class="field">
+      <span>&nbsp;</span>
+      <div><button type="submit" class="primary-button">创建账号</button></div>
+    </div>
+  </form>
+</section>
+
+<section class="card">
+  <div class="section-head">
+    <h2>账号列表</h2>
+    <span class="muted small" id="access-summary">正在加载…</span>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table" id="access-table">
+      <thead>
+        <tr>
+          <th>用户名</th>
+          <th>角色</th>
+          <th>状态</th>
+          <th>创建时间</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody id="access-rows"></tbody>
+    </table>
+  </div>
+  <p class="empty" id="access-empty" hidden>还没有可管理的账号。</p>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="{{ asset_url('pages/access.js') }}"></script>
+{% endblock %}

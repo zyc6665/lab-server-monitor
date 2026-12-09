@@ -51,12 +51,35 @@ export interface Ssh2ClientLike {
   on(event: string, listener: (...args: any[]) => void): unknown;
   once(event: string, listener: (...args: any[]) => void): unknown;
   exec(command: string, callback: (err: Error | undefined, channel: Ssh2ChannelLike) => void): unknown;
+  sftp?(callback: (err: Error | undefined, sftp: SftpWrapperLike) => void): unknown;
   shell(
     window: { term?: string; cols?: number; rows?: number },
     callback: (err: Error | undefined, channel: Ssh2ChannelLike) => void,
   ): unknown;
   end(): unknown;
   destroy(): unknown;
+}
+
+/** Structural subset of ssh2's SFTPWrapper used by the console file browser. */
+export interface SftpWrapperLike {
+  readdir(path: string, callback: (err: Error | undefined, entries: Array<{ filename: string; attrs: { size: number; mtime: number; mode: number } }>) => void): unknown;
+  stat(path: string, callback: (err: Error | undefined, stats: { size: number; mtime: number; mode: number; isDirectory(): boolean }) => void): unknown;
+  readFile(path: string, callback: (err: Error | undefined, data: Buffer) => void): unknown;
+  writeFile(path: string, data: Buffer, callback: (err: Error | undefined) => void): unknown;
+  mkdir(path: string, callback: (err: Error | undefined) => void): unknown;
+  unlink(path: string, callback: (err: Error | undefined) => void): unknown;
+  end?(): unknown;
+}
+
+/** Handle returned by {@link SshClient.openSftp}. */
+export interface SftpSession {
+  list(path: string): Promise<Array<{ name: string; size: number; mtime: string; directory: boolean }>>;
+  stat(path: string): Promise<{ size: number; directory: boolean }>;
+  readFile(path: string): Promise<Buffer>;
+  writeFile(path: string, data: Buffer): Promise<void>;
+  mkdir(path: string): Promise<void>;
+  unlink(path: string): Promise<void>;
+  close(): void;
 }
 
 export interface SshClientDeps {
@@ -624,6 +647,70 @@ export class SshClient {
           return;
         }
         closeListeners.push(callback);
+      },
+    };
+  }
+
+  // -- SFTP ---------------------------------------------------------------
+
+  async openSftp(): Promise<SftpSession> {
+    await this.connect();
+    const client = this.client;
+    if (!client || typeof client.sftp !== 'function') {
+      throw new Error('SFTP is not supported by this client');
+    }
+    const sftp = await new Promise<SftpWrapperLike>((resolveSftp, rejectSftp) => {
+      client.sftp!((error, opened) => (error ? rejectSftp(error) : resolveSftp(opened)));
+    });
+    return {
+      list: (path) =>
+        new Promise((resolveList, rejectList) => {
+          sftp.readdir(path, (error, entries) => {
+            if (error) {
+              rejectList(error);
+              return;
+            }
+            resolveList(entries.map((entry) => ({
+              name: entry.filename,
+              size: entry.attrs.size,
+              mtime: new Date(entry.attrs.mtime * 1000).toISOString(),
+              directory: (entry.attrs.mode & 0o040000) === 0o040000,
+            })));
+          });
+        }),
+      stat: (path) =>
+        new Promise((resolveStat, rejectStat) => {
+          sftp.stat(path, (error, stats) => {
+            if (error) {
+              rejectStat(error);
+              return;
+            }
+            resolveStat({ size: stats.size, directory: stats.isDirectory() });
+          });
+        }),
+      readFile: (path) =>
+        new Promise((resolveRead, rejectRead) => {
+          sftp.readFile(path, (error, data) => (error ? rejectRead(error) : resolveRead(data)));
+        }),
+      writeFile: (path, data) =>
+        new Promise((resolveWrite, rejectWrite) => {
+          sftp.writeFile(path, data, (error) => (error ? rejectWrite(error) : resolveWrite()));
+        }),
+      mkdir: (path) =>
+        new Promise((resolveMkdir, rejectMkdir) => {
+          sftp.mkdir(path, (error) => (error ? rejectMkdir(error) : resolveMkdir()));
+        }),
+      unlink: (path) =>
+        new Promise((resolveUnlink, rejectUnlink) => {
+          sftp.unlink(path, (error) => (error ? rejectUnlink(error) : resolveUnlink()));
+        }),
+      close: () => {
+        try {
+          sftp.end?.();
+        } catch {
+          // ignore
+        }
+        this.close();
       },
     };
   }

@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}资产清单 - 服务器监控{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div class="page-head-main">
+    <h1 class="page-title">资产清单</h1>
+    <p class="page-subtitle muted">GPU 型号与驱动版本快照，自动对比上一次采集的变化。</p>
+  </div>
+</div>
+
+<section class="card">
+  <div class="section-head">
+    <h2>硬件清单</h2>
+    <span class="muted small" id="inventory-summary">正在加载…</span>
+  </div>
+  <div id="inventory-hosts" class="inventory-hosts"></div>
+  <p class="empty" id="inventory-empty" hidden>还没有资产快照，等待下一次定时采集。</p>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="{{ asset_url('pages/inventory.js') }}"></script>
+{% endblock %}

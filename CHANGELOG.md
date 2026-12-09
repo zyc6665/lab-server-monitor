@@ -1,5 +1,16 @@
 # 更新日志
 
+## v0.5.0 平台能力
+
+- 多账号与 RBAC：新增 `web_users` 表（schema v3），角色 `admin` / `operator` / `viewer`；旧管理员密码继续可用，首次登录自动镜像为管理员账号。写接口按角色默认拒绝，新增 `/access`「用户与权限」页面管理账号（至少保留一个启用的管理员）。
+- 资产清单与漂移：新增 `inventory_snapshot`（schema v4）与每 6 小时的 `nvidia-smi` GPU/驱动采集，`/inventory` 页面展示每台主机资产及与上一批的变化。
+- Slurm 队列：只读 `/slurm` 页面，通过 `sinfo` / `squeue` 展示分区与作业，15 秒缓存，命令失败降级为「不可用」。
+- 终端 SFTP：默认关闭；启用后仅本机桌面客户端可用，根目录限制、路径逃逸拦截、单文件大小上限，支持列目录/下载/上传/新建目录。
+- 报表订阅：新增月报（上月 `host_daily_summary` 汇总），按日/时间发送且每月只发一次；设置页可配置开关、发送日与主题前缀。
+- Prometheus 导出：`GET /metrics`（默认关闭），提供主机 CPU/内存/磁盘/GPU/负载、在线数与活跃告警；非本机访问需 Bearer token。
+- 安全：`/metrics` 作为唯一免登录端点并自带 token/loopback 校验；`/api/sftp` 归入管理员权限；新增依赖无。
+- 版本号 0.5.0。
+
 ## v0.4.0 告警闭环与主机详情
 
 - 告警工作流：告警详情抽屉（状态时间线 + 发生时刻 ±30 分钟指标曲线）、认领/指派/解决/备注接口与界面，`alerts` 表升级到 schema v2（`assignee` / `acknowledged_by` / `resolved_at` / `suppressed` / `sla_due_at` 等 8 列，旧库自动迁移）。

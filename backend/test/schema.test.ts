@@ -81,12 +81,14 @@ const EXPECTED_TABLES = [
   'host_user_scan_state',
   'host_user_snapshot',
   'host_user_usage_history',
+  'inventory_snapshot',
   'report_runs',
   'ssh_audit_sessions',
   'storage_samples',
   'task_runs',
   'task_state',
   'user_operations',
+  'web_users',
 ];
 
 /** Every `CREATE INDEX IF NOT EXISTS` name (base.py + Node-only P1 tables). */
@@ -112,29 +114,31 @@ const EXPECTED_INDEXES = [
   'idx_host_metrics_history_host',
   'idx_host_metrics_history_host_collected',
   'idx_host_user_snapshot_host',
+  'idx_inventory_host_time',
   'idx_report_runs_created',
   'idx_ssh_audit_started_at',
   'idx_task_runs_started',
   'idx_task_runs_task_started',
   'idx_user_usage_history',
+  'idx_web_users_username',
 ];
 
 describe('schema DDL constants', () => {
-  it('contains 26 CREATE TABLE and 24 CREATE INDEX statements (50 total)', () => {
+  it('contains 28 CREATE TABLE and 26 CREATE INDEX statements (54 total)', () => {
     const tables = CREATE_STATEMENTS.filter((sql) =>
       /^CREATE TABLE IF NOT EXISTS/i.test(sql.trim()),
     );
     const indexes = CREATE_STATEMENTS.filter((sql) =>
       /^CREATE INDEX IF NOT EXISTS/i.test(sql.trim()),
     );
-    expect(CREATE_STATEMENTS).toHaveLength(50);
-    expect(tables).toHaveLength(26);
-    expect(indexes).toHaveLength(24);
+    expect(CREATE_STATEMENTS).toHaveLength(54);
+    expect(tables).toHaveLength(28);
+    expect(indexes).toHaveLength(26);
   });
 });
 
 describe('initSchema on a fresh database', () => {
-  it('creates exactly the 26 expected tables', () => {
+  it('creates exactly the 28 expected tables', () => {
     const db = freshDb();
     initSchema(db);
     const rows = db
@@ -159,7 +163,7 @@ describe('initSchema on a fresh database', () => {
   it('sets PRAGMA user_version to SCHEMA_VERSION', () => {
     const db = freshDb();
     initSchema(db);
-    expect(SCHEMA_VERSION).toBe(2);
+    expect(SCHEMA_VERSION).toBe(4);
     expect(db.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION);
   });
 });

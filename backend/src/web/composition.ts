@@ -61,6 +61,11 @@ import { registerDiskHealthRoutes, type DiskHealthRouteDeps } from './routes/dis
 import { registerSshTerminalRoutes, type SshTerminalRouteDeps } from './routes/ssh-terminal';
 import { registerTasksRoutes, type TasksRouteDeps } from './routes/tasks';
 import { registerReportsRoutes, type ReportsRouteDeps } from './routes/reports';
+import { registerAccessRoutes } from './routes/access';
+import { registerInventoryRoutes } from './routes/inventory';
+import { registerSlurmRoutes } from './routes/slurm';
+import { registerSftpRoutes } from './routes/sftp';
+import { registerMetricsRoutes } from './routes/metrics';
 
 type SqliteDatabase = import('better-sqlite3').Database;
 
@@ -470,6 +475,48 @@ export function buildDefaultDeps(db: SqliteDatabase, config: AppConfig): Composi
   };
 }
 
+/** Read-only Slurm snapshot over a fresh SSH connection. */
+function createSlurmProvider(db: SqliteDatabase): (host: HostConfig) => Promise<import('../collect/slurm').SlurmSnapshot & { host_name: string }> {
+  return async (host: HostConfig) => {
+    const { connectTimeoutSec, hostKeyPolicy } = readSshSettings(db);
+    const { collectSlurm } = await import('../collect/slurm');
+    const client = new SshClient(hostToSshConnectConfig(host, connectTimeoutSec, hostKeyPolicy));
+    try {
+      return await collectSlurm(host.name, client);
+    } finally {
+      client.close();
+    }
+  };
+}
+
+/** Local-desktop gate shared by the terminal and the SFTP browser. */
+function desktopLoopback(req: import('express').Request): boolean {
+  if (process.env.SERVERMONITOR_DESKTOP !== '1') return false;
+  const raw = req.socket?.remoteAddress || req.ip || '';
+  const normalized = raw.startsWith('::ffff:') ? raw.slice(7) : raw;
+  return normalized === '127.0.0.1' || normalized === '::1' || normalized === 'localhost';
+}
+
+/** Reads the SFTP settings and clamps the upload limit to a sane range. */
+function readSftpSettings(db: SqliteDatabase) {
+  const ssh = asRecord(loadEffectiveSettings(db).ssh) ?? {};
+  const maxMb = Number(ssh.sftp_max_mb);
+  return {
+    enabled: ssh.sftp_enabled === true,
+    root: typeof ssh.sftp_root === 'string' && ssh.sftp_root.trim() ? ssh.sftp_root : '/',
+    maxBytes: (Number.isFinite(maxMb) && maxMb > 0 ? Math.min(maxMb, 200) : 20) * 1024 * 1024,
+  };
+}
+
+/** Opens an SFTP session over a fresh SSH connection (closed by the route). */
+function createSftpSession(db: SqliteDatabase) {
+  return async (host: HostConfig) => {
+    const { connectTimeoutSec, hostKeyPolicy } = readSshSettings(db);
+    const client = new SshClient(hostToSshConnectConfig(host, connectTimeoutSec, hostKeyPolicy));
+    return client.openSftp();
+  };
+}
+
 /**
  * Builds the fully assembled server application (all P2 routes) without
  * opening a listening socket; the caller owns `app.listen`.
@@ -549,6 +596,30 @@ export function createServerApp(opts: CreateServerAppOptions): Express {
         scheduler: overrides.tasks?.scheduler ?? null,
       });
       registerReportsRoutes(app, { ...overrides.reports, db, config, appVersion });
+      registerAccessRoutes(app, { db, appVersion });
+      registerInventoryRoutes(app, { db, appVersion });
+      registerSlurmRoutes(app, {
+        appVersion,
+        currentServers: () => config.servers,
+        slurm: createSlurmProvider(db),
+      });
+      registerMetricsRoutes(app, {
+        db,
+        config,
+        settings: () => {
+          const monitoring = asRecord(loadEffectiveSettings(db).monitoring) ?? {};
+          return {
+            enabled: monitoring.prometheus_enabled === true,
+            token: typeof monitoring.prometheus_token === 'string' ? monitoring.prometheus_token : '',
+          };
+        },
+      });
+      registerSftpRoutes(app, {
+        currentServers: () => config.servers,
+        settings: () => readSftpSettings(db),
+        openSession: createSftpSession(db),
+        isAllowed: desktopLoopback,
+      });
     },
   });
 }

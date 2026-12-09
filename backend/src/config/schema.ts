@@ -392,6 +392,8 @@ function monitoringFields(): Record<string, FieldSpec> {
     strictInt: true,
   });
   // P1-1 采集耗时: 单个采集阶段失败后的重试次数 (0-3, 默认 1)。
+  fields.prometheus_enabled = monField('boolean', false, { strictBool: true });
+  fields.prometheus_token = monField('string', '');
   fields.stage_retries = monField('integer', 1, {
     label: '采集阶段重试次数',
     min: 0,
@@ -504,6 +506,14 @@ export const SETTINGS_SCHEMA: Record<string, SectionSpec> = {
           weekday: monField('integer', 4),
         },
       }),
+      monthly: monField('object', null, {
+        fields: {
+          enabled: monField('boolean', false),
+          subject_prefix: monField('string', '[Server Monthly Report]'),
+          day_of_month: monField('integer', 1, { min: 1, max: 28, strictInt: true }),
+          time: monField('string', '09:00'),
+        },
+      }),
       executive: monField('object', null, {
         fields: {
           enabled: monField('boolean', false, {
@@ -554,6 +564,9 @@ export const SETTINGS_SCHEMA: Record<string, SectionSpec> = {
         label: 'ssh.host_key_policy',
         options: ['tofu', 'strict', 'insecure'],
       }),
+      sftp_enabled: monField('boolean', false, { strictBool: true }),
+      sftp_root: monField('string', '/'),
+      sftp_max_mb: monField('integer', 20, { min: 1, max: 200, strictInt: true }),
     },
   },
   smtp: {
