@@ -19,6 +19,8 @@
  * Timezone- and rounding-sensitive payloads are ported field-for-field from
  * `_core.py` / `capacity.py` so the JSON stays byte-compatible with Python.
  */
+import { createHash } from 'node:crypto';
+
 import type { Express, Request, Response } from 'express';
 
 import type { AppConfig, HostAlertRules, HostConfig } from '../../config/config';
@@ -844,14 +846,18 @@ function buildCapacityForecasts(
 // Overview payload (port of `_build_overview`)
 // ---------------------------------------------------------------------------
 
-interface OverviewData {
+export interface OverviewData {
   summary: Obj;
   meta: Obj;
   hosts: Obj[];
   capacity: Obj[];
 }
 
-export function buildOverview(db: SqliteDatabase, config: AppConfig): OverviewData {
+export function buildOverview(
+  db: SqliteDatabase,
+  config: AppConfig,
+  opts: { includeCapacity?: boolean } = {},
+): OverviewData {
   const now = new Date();
   const settings = readOverviewSettings(db);
   const timezone = settings.timezone;
@@ -992,15 +998,62 @@ export function buildOverview(db: SqliteDatabase, config: AppConfig): OverviewDa
       has_tags: config.servers.some((server) => (server.tags ?? []).length > 0),
     },
     hosts,
-    capacity: buildCapacityForecasts(
-      db,
-      config.servers,
-      timezone,
-      now,
-      settings.thresholds,
-      30,
-    ),
+    capacity: opts.includeCapacity === false
+      ? []
+      : buildCapacityForecasts(
+        db,
+        config.servers,
+        timezone,
+        now,
+        settings.thresholds,
+        30,
+      ),
   };
+}
+
+interface OverviewCacheEntry {
+  at: number;
+  data: OverviewData;
+  etag: string;
+}
+
+const overviewCache = new WeakMap<SqliteDatabase, Map<string, OverviewCacheEntry>>();
+const OVERVIEW_TTL_MS = 10_000;
+
+/** Drops every cached overview for one database (called after mutations). */
+export function invalidateOverviewCache(db: SqliteDatabase): void {
+  overviewCache.delete(db);
+}
+
+/**
+ * Cached overview for the JSON API. The cache is per database handle and keyed
+ * by `includeCapacity`; writes are not explicitly invalidated, so callers must
+ * tolerate up to {@link OVERVIEW_TTL_MS} of staleness (well below the 30s poll).
+ */
+export function getOverviewCached(
+  db: SqliteDatabase,
+  config: AppConfig,
+  opts: { now?: Date; ttlMs?: number; includeCapacity?: boolean } = {},
+): { data: OverviewData; etag: string; cache: 'HIT' | 'MISS' } {
+  const nowMs = (opts.now ?? new Date()).getTime();
+  const ttlMs = opts.ttlMs ?? OVERVIEW_TTL_MS;
+  const includeCapacity = opts.includeCapacity !== false;
+  const key = includeCapacity ? 'capacity' : 'no-capacity';
+
+  let entries = overviewCache.get(db);
+  if (!entries) {
+    entries = new Map<string, OverviewCacheEntry>();
+    overviewCache.set(db, entries);
+  }
+  const cached = entries.get(key);
+  if (cached && nowMs - cached.at < ttlMs) {
+    return { data: cached.data, etag: cached.etag, cache: 'HIT' };
+  }
+
+  const data = buildOverview(db, config, { includeCapacity });
+  const etag = `W/"${createHash('sha1').update(JSON.stringify(data)).digest('hex').slice(0, 16)}"`;
+  entries.set(key, { at: nowMs, data, etag });
+  return { data, etag, cache: 'MISS' };
 }
 
 // ---------------------------------------------------------------------------
@@ -1598,13 +1651,26 @@ export function registerOverviewRoutes(app: Express, deps: OverviewRouteDeps): v
   const { db, config } = deps;
   const templating = deps.templating ?? createTemplating({ appVersion: deps.appVersion });
 
+  // The overview JSON is cached for a few seconds; any successful mutation
+  // (host/settings/alert edits) must not leave the dashboard stale.
+  app.use((req: Request, res: Response, next) => {
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      res.on('finish', () => {
+        if (res.statusCode < 400) {
+          invalidateOverviewCache(db);
+        }
+      });
+    }
+    next();
+  });
+
   app.get(ENDPOINTS.overview_page, (req: Request, res: Response) => {
     const mode = (req.app.locals.webSettings as { mode?: string } | undefined)?.mode;
     if (mode === 'user') {
       res.redirect('/my');
       return;
     }
-    const data = buildOverview(db, config);
+    const data = buildOverview(db, config, { includeCapacity: false });
     templating.renderPage(res, 'overview.html', {
       active_page: 'overview',
       summary: data.summary,
@@ -1613,8 +1679,16 @@ export function registerOverviewRoutes(app: Express, deps: OverviewRouteDeps): v
     });
   });
 
-  app.get(ENDPOINTS.api_overview, (_req: Request, res: Response) => {
-    res.json(buildOverview(db, config));
+  app.get(ENDPOINTS.api_overview, (req: Request, res: Response) => {
+    const { data, etag, cache } = getOverviewCached(db, config);
+    res.setHeader('ETag', etag);
+    res.setHeader('Cache-Control', 'private, max-age=5');
+    res.setHeader('X-Cache', cache);
+    if (req.headers['if-none-match'] === etag) {
+      res.status(304).end();
+      return;
+    }
+    res.json(data);
   });
 
   app.get(ENDPOINTS.api_overview_capacity, (req: Request, res: Response) => {
@@ -1651,12 +1725,22 @@ export function registerOverviewRoutes(app: Express, deps: OverviewRouteDeps): v
       res.status(400).json({ error: 'invalid_range' });
       return;
     }
+    const rawPoints = firstQuery(req.query.points);
+    let maxPoints: number | undefined;
+    if (rawPoints !== undefined) {
+      if (!/^\d+$/.test(rawPoints) || Number(rawPoints) < 10 || Number(rawPoints) > 2000) {
+        res.status(400).json({ error: 'invalid_points' });
+        return;
+      }
+      maxPoints = Number(rawPoints);
+    }
     const settings = readOverviewSettings(db);
     const host = (firstQuery(req.query.host) ?? '').trim() || null;
     const points: OverviewPoint[] = fetchOverviewHistory(db, {
       rangeKey,
       tz: settings.timezone,
       host,
+      maxPoints,
     });
     const payload: Obj = { range: rangeKey, points };
     const compare = firstQuery(req.query.compare);
@@ -1669,6 +1753,7 @@ export function registerOverviewRoutes(app: Express, deps: OverviewRouteDeps): v
           rangeKey,
           tz: settings.timezone,
           offsetDays: offsets[rangeKey],
+          maxPoints,
         });
       }
     }

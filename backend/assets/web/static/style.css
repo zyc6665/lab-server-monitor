@@ -262,6 +262,8 @@ a:hover { text-decoration: underline; }
 .status-resolved { color: var(--text-muted); }
 .status-ok { color: #157347; font-weight: 600; }
 .status-failed { color: var(--danger); font-weight: 600; }
+.audit-ok { color: var(--success-text); font-weight: 600; }
+.audit-error { color: var(--danger); font-weight: 600; }
 .status-error { color: var(--danger); font-weight: 600; }
 .status-unknown { color: var(--text-muted); }
 
@@ -4744,3 +4746,5 @@ html[data-theme="dark"] .group-summary-cpu.is-critical { color: var(--danger-tex
 .disk-trend-chip.seg-unknown { color: #94a3b8; }
 .disk-trend-temp { margin-top: 8px; }
 .disk-trend-chart { width: 100%; max-width: 480px; height: auto; display: block; }
+
+.field-hint { display: block; margin-top: 4px; font-size: 12px; line-height: 1.4; }

@@ -57,6 +57,8 @@ export interface SilenceMatch {
   silenced: boolean;
   /** The matched window's reason, when silenced. */
   reason?: string;
+  /** The matched window's end instant (ISO-8601 UTC), when silenced. */
+  ends_at?: string;
 }
 
 function rowMatches(
@@ -105,6 +107,14 @@ export class SilenceRegistry {
    * is re-read on every call, never cached.
    */
   activeFor(query: SilenceQuery, now: Date): SilenceMatch {
+    const match = this.matchFor(query, now);
+    return match.silenced
+      ? { silenced: true, reason: match.reason }
+      : { silenced: false };
+  }
+
+  /** Like {@link activeFor} but also returns the matching window's expiry. */
+  matchFor(query: SilenceQuery, now: Date): SilenceMatch {
     const hostName = query.hostName !== undefined && query.hostName !== ''
       ? query.hostName
       : (query.host ?? '');
@@ -120,7 +130,7 @@ export class SilenceRegistry {
           continue;
         }
         if (rowMatches(row, hostName, group, query)) {
-          return { silenced: true, reason: row.reason };
+          return { silenced: true, reason: row.reason, ends_at: row.ends_at };
         }
       }
     }

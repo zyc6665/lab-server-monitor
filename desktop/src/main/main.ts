@@ -21,6 +21,7 @@ import {
   clipboard,
   ipcMain,
   dialog,
+  Notification,
 } from 'electron';
 import { get as httpGet } from 'node:http';
 import {
@@ -513,6 +514,17 @@ function registerWindowControls(): void {
         return { ok: false };
     }
     return { ok: true, maximized: target.isMaximized() };
+  });
+
+  ipcMain.handle('notification:show', (_event, payload: unknown) => {
+    if (!Notification.isSupported()) {
+      return false;
+    }
+    const data = (payload ?? {}) as { title?: unknown; body?: unknown };
+    const title = typeof data.title === 'string' ? data.title.slice(0, 120) : '服务器告警';
+    const body = typeof data.body === 'string' ? data.body.slice(0, 500) : '';
+    new Notification({ title, body }).show();
+    return true;
   });
 }
 

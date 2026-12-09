@@ -20,7 +20,8 @@ afterEach(() => {
 });
 
 const DAY = 86_400_000;
-const BASE = new Date('2026-11-01T00:00:00.000Z');
+// Anchored to "now" so the 30-day look-back always covers both seeded batches.
+const BASE = new Date(Date.now() - 10 * DAY);
 
 function makeConfig(servers: HostConfig[] = []): AppConfig {
   return {

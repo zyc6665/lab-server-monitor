@@ -52,12 +52,16 @@ export function recordAudit(db: SqliteDatabase, input: RecordAuditInput): void {
   }
 }
 
-/** Newest-first audit rows, filterable by actor / action. */
-export function listAudit(
-  db: SqliteDatabase,
-  options: { actor?: string; action?: string; limit?: number } = {},
-): AuditRow[] {
-  const limit = Number.isFinite(options.limit) ? Math.max(1, Math.min(500, Math.floor(options.limit!))) : 100;
+export interface ListAuditOptions {
+  actor?: string;
+  action?: string;
+  limit?: number;
+  offset?: number;
+  since?: string;
+  until?: string;
+}
+
+function auditWhere(options: ListAuditOptions): { clause: string; params: unknown[] } {
   const where: string[] = [];
   const params: unknown[] = [];
   if (options.actor) {
@@ -68,7 +72,27 @@ export function listAudit(
     where.push('action = ?');
     params.push(options.action);
   }
-  const clause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+  if (options.since) {
+    where.push('at >= ?');
+    params.push(options.since);
+  }
+  if (options.until) {
+    where.push('at <= ?');
+    params.push(options.until);
+  }
+  return { clause: where.length > 0 ? `WHERE ${where.join(' AND ')}` : '', params };
+}
+
+/** Newest-first audit rows, filterable by actor / action / time range. */
+export function listAudit(
+  db: SqliteDatabase,
+  options: ListAuditOptions = {},
+): AuditRow[] {
+  const limit = Number.isFinite(options.limit)
+    ? Math.max(1, Math.min(500, Math.floor(options.limit!)))
+    : 100;
+  const offset = Number.isFinite(options.offset) ? Math.max(0, Math.floor(options.offset!)) : 0;
+  const { clause, params } = auditWhere(options);
   try {
     return db
       .prepare(
@@ -76,11 +100,25 @@ export function listAudit(
            FROM audit_log
           ${clause}
           ORDER BY id DESC
-          LIMIT ?`,
+          LIMIT ? OFFSET ?`,
       )
-      .all(...params, limit) as AuditRow[];
+      .all(...params, limit, offset) as AuditRow[];
   } catch (err) {
     if (isMissingTable(err)) return [];
+    throw err;
+  }
+}
+
+/** Number of audit rows matching the same actor / action / time filters. */
+export function countAudit(db: SqliteDatabase, options: ListAuditOptions = {}): number {
+  const { clause, params } = auditWhere(options);
+  try {
+    const row = db
+      .prepare(`SELECT COUNT(*) AS total FROM audit_log ${clause}`)
+      .get(...params) as { total: number } | undefined;
+    return row?.total ?? 0;
+  } catch (err) {
+    if (isMissingTable(err)) return 0;
     throw err;
   }
 }

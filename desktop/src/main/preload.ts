@@ -29,5 +29,7 @@ contextBridge.exposeInMainWorld('desktopBridge', {
   downloadUpdate: (payload?: unknown) => ipcRenderer.invoke('update:download', payload),
   installUpdate: (payload?: unknown) => ipcRenderer.invoke('update:install', payload),
   onUpdateStatus: (callback: (payload: unknown) => void) => subscribe('update:status', callback),
+  notify: (title: string, message: string) =>
+    ipcRenderer.invoke('notification:show', { title, body: message }),
   update,
 });

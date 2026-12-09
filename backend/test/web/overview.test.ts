@@ -21,7 +21,11 @@ vi.mock('../../src/storage/dpapi', () => ({
 }));
 
 import { createWebApp } from '../../src/web/app';
-import { registerOverviewRoutes } from '../../src/web/routes/overview';
+import {
+  buildOverview,
+  getOverviewCached,
+  registerOverviewRoutes,
+} from '../../src/web/routes/overview';
 import { setAdminPassword } from '../../src/web/routes/auth';
 import type { AppConfig, HostConfig } from '../../src/config/config';
 import type { SessionManager } from '../../src/web/session';
@@ -336,5 +340,72 @@ describe('overview routes — /api/overview/report', () => {
     expect(res.text).toContain('[主机摘要]');
     expect(res.text).toContain('【主机 1/2】alpha');
     expect(res.text).toContain('（报告由服务器轮询监测工具自动生成）');
+  });
+});
+
+describe('overview routes — caching and ETag', () => {
+  it('serves the second API request from cache and honours If-None-Match', async () => {
+    const { app, cookie } = setup({ authenticate: true, seed: true });
+    const first = await request(app).get('/api/overview').set('Cookie', cookie);
+    expect(first.status).toBe(200);
+    expect(first.headers['x-cache']).toBe('MISS');
+    expect(first.headers.etag).toMatch(/^W\/"\w{16}"$/);
+    expect(first.headers['cache-control']).toBe('private, max-age=5');
+
+    const second = await request(app).get('/api/overview').set('Cookie', cookie);
+    expect(second.status).toBe(200);
+    expect(second.headers['x-cache']).toBe('HIT');
+    expect(second.headers.etag).toBe(first.headers.etag);
+
+    const cached = await request(app)
+      .get('/api/overview')
+      .set('Cookie', cookie)
+      .set('If-None-Match', first.headers.etag as string);
+    expect(cached.status).toBe(304);
+    expect(cached.text).toBe('');
+  });
+
+  it('expires entries after the TTL', () => {
+    const fresh = freshDb();
+    const config = makeConfig(overviewServers());
+    const base = new Date('2026-01-01T00:00:00.000Z');
+    const first = getOverviewCached(fresh.db, config, { now: base, ttlMs: 10_000 });
+    expect(first.cache).toBe('MISS');
+    const hit = getOverviewCached(fresh.db, config, {
+      now: new Date(base.getTime() + 5_000),
+      ttlMs: 10_000,
+    });
+    expect(hit.cache).toBe('HIT');
+    const expired = getOverviewCached(fresh.db, config, {
+      now: new Date(base.getTime() + 11_000),
+      ttlMs: 10_000,
+    });
+    expect(expired.cache).toBe('MISS');
+  });
+
+  it('can skip capacity for the page build', () => {
+    const fresh = freshDb();
+    const config = makeConfig(overviewServers());
+    expect(buildOverview(fresh.db, config, { includeCapacity: false }).capacity).toEqual([]);
+    expect(buildOverview(fresh.db, config).capacity).toBeInstanceOf(Array);
+  });
+});
+
+describe('overview routes — history downsampling', () => {
+  it('accepts points=100 and rejects out-of-range values', async () => {
+    const { app, cookie } = setup({ authenticate: true, seed: true });
+    const limited = await request(app)
+      .get('/api/overview/history?range=24h&points=100')
+      .set('Cookie', cookie);
+    expect(limited.status).toBe(200);
+    expect((limited.body.points as unknown[]).length).toBeLessThanOrEqual(100);
+
+    for (const value of ['9', '2001', 'abc', '12.5']) {
+      const bad = await request(app)
+        .get(`/api/overview/history?range=24h&points=${value}`)
+        .set('Cookie', cookie);
+      expect(bad.status).toBe(400);
+      expect(bad.body).toEqual({ error: 'invalid_points' });
+    }
   });
 });

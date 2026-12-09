@@ -49,7 +49,7 @@ import { getAllDiskHealth } from '../../storage/disk';
 import { countActiveCriticalAlerts } from '../../storage/alerts';
 import { getAllHostSnapshots } from '../../storage/hosts';
 import { listStorageSamples } from '../../storage/storage-samples';
-import { listAudit } from '../../storage/audit';
+import { countAudit, listAudit, type ListAuditOptions } from '../../storage/audit';
 import { ENDPOINTS } from './registry';
 import { listTaskStates } from '../../storage/tasks';
 import {
@@ -651,9 +651,19 @@ export function registerSystemRoutes(app: Express, deps: SystemRouteDeps): void 
   app.get(ENDPOINTS.api_system_audit, (req: Request, res: Response) => {
     const actor = String(req.query['actor'] ?? '').trim() || undefined;
     const action = String(req.query['action'] ?? '').trim() || undefined;
-    const raw = Number.parseInt(String(req.query['limit'] ?? '100'), 10);
-    const limit = Number.isFinite(raw) ? Math.max(1, Math.min(500, raw)) : 100;
-    res.json({ entries: listAudit(db, { actor, action, limit }) });
+    const from = String(req.query['from'] ?? '').trim() || undefined;
+    const to = String(req.query['to'] ?? '').trim() || undefined;
+    const rawLimit = Number.parseInt(String(req.query['limit'] ?? '100'), 10);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(500, rawLimit)) : 100;
+    const rawOffset = Number.parseInt(String(req.query['offset'] ?? '0'), 10);
+    const offset = Number.isFinite(rawOffset) ? Math.max(0, rawOffset) : 0;
+    const filters: ListAuditOptions = { actor, action, since: from, until: to };
+    res.json({
+      entries: listAudit(db, { ...filters, limit, offset }),
+      total: countAudit(db, filters),
+      limit,
+      offset,
+    });
   });
 
   // GET /api/system/storage --------------------------------------------------

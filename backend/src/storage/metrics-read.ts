@@ -406,6 +406,47 @@ export interface DailyPoint {
 
 export type RangeKey = '24h' | '7d' | '30d' | '90d';
 
+/**
+ * Evenly divides `points` into at most `maxPoints` index buckets, averaging the
+ * listed numeric keys (ignoring null / non-finite samples) and keeping the last
+ * point's timestamp per bucket. Returns the original sequence when no cap is
+ * requested or it is not exceeded.
+ */
+export function downsamplePoints<T extends object>(
+  points: readonly T[],
+  maxPoints: number,
+  numericKeys: readonly string[],
+): T[] {
+  if (!Number.isFinite(maxPoints) || maxPoints <= 0 || points.length <= maxPoints) {
+    return points.slice();
+  }
+  const target = Math.max(1, Math.floor(maxPoints));
+  const out: T[] = [];
+  for (let bucket = 0; bucket < target; bucket += 1) {
+    const start = Math.floor((bucket * points.length) / target);
+    const end = Math.max(start + 1, Math.floor(((bucket + 1) * points.length) / target));
+    const slice = points.slice(start, end);
+    const merged: Record<string, unknown> = { ...(slice[slice.length - 1] as object) };
+    for (const key of numericKeys) {
+      let sum = 0;
+      let count = 0;
+      for (const point of slice) {
+        const value = (point as Record<string, unknown>)[key];
+        if (typeof value === 'number' && Number.isFinite(value)) {
+          sum += value;
+          count += 1;
+        }
+      }
+      if (count > 0) {
+        merged[key] = sum / count;
+      }
+    }
+    out.push(merged as T);
+  }
+  return out;
+}
+
+
 export interface FetchHostHistoryOptions {
   /** `24h` (raw points) | `7d` | `30d` | `90d` (daily summary). Default `24h`. */
   rangeKey?: RangeKey | string;
@@ -413,6 +454,8 @@ export interface FetchHostHistoryOptions {
   tz?: string;
   /** Injected clock; defaults to now. */
   now?: Date;
+  /** Optional cap; when > 0 and exceeded, points are averaged into buckets. */
+  maxPoints?: number;
 }
 
 export interface FetchHostSparklinesOptions {
@@ -437,6 +480,8 @@ export interface FetchOverviewHistoryOptions {
   offsetDays?: number;
   /** Restrict to a single host name. */
   host?: string | null;
+  /** Optional cap; when > 0 and exceeded, points are averaged into buckets. */
+  maxPoints?: number;
 }
 
 export interface CountRecentSamplesOptions {
@@ -574,7 +619,9 @@ export function fetchHostHistory(
       previousRx = rxRaw === null ? null : Number(rxRaw);
       previousTx = txRaw === null ? null : Number(txRaw);
     }
-    return points;
+    return downsamplePoints(points, opts.maxPoints ?? 0, [
+      'cpu', 'memory', 'disk', 'gpu_util', 'gpu_memory', 'temperature', 'load_1', 'net_rx', 'net_tx',
+    ]);
   }
 
   const days = rangeKey === '7d' ? 7 : rangeKey === '30d' ? 30 : 90;
@@ -609,7 +656,9 @@ export function fetchHostHistory(
       net_tx: null,
     });
   }
-  return points;
+  return downsamplePoints(points, opts.maxPoints ?? 0, [
+    'cpu', 'memory', 'disk', 'gpu_util', 'gpu_memory', 'temperature', 'load_1', 'net_rx', 'net_tx',
+  ]);
 }
 
 // ---------------------------------------------------------------------------
@@ -847,7 +896,7 @@ export function fetchOverviewHistory(
       gpu_memory: number | null;
       load_1: number | null;
     }>;
-    return rows.map((row) => {
+    const points = rows.map((row) => {
       const moment = parseTimestamp(row.collected_at);
       return {
         t: formatIso(moment.epochMs, moment.micro, timeZone),
@@ -859,6 +908,9 @@ export function fetchOverviewHistory(
         load_1: row.load_1,
       };
     });
+    return downsamplePoints(points, opts.maxPoints ?? 0, [
+      'cpu', 'memory', 'disk', 'gpu_util', 'gpu_memory', 'load_1',
+    ]);
   }
 
   const days = rangeKey === '7d' ? 7 : rangeKey === '30d' ? 30 : 90;
@@ -908,7 +960,9 @@ export function fetchOverviewHistory(
       load_1: row.load_sum !== null ? Number(row.load_sum) / count : null,
     });
   }
-  return points;
+  return downsamplePoints(points, opts.maxPoints ?? 0, [
+    'cpu', 'memory', 'disk', 'gpu_util', 'gpu_memory', 'load_1',
+  ]);
 }
 
 // ---------------------------------------------------------------------------

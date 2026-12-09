@@ -183,3 +183,23 @@ describe('SilenceRegistry.activeFor', () => {
     expect(registry.activeFor({ hostName: 'web-1' }, NOW).silenced).toBe(false);
   });
 });
+
+describe('SilenceRegistry.matchFor', () => {
+  it('returns the matched window expiry', () => {
+    const { db } = freshDb();
+    insertSilence(db, 'host', 'web-1', '磁盘升级', PAST_START, FUTURE_END, 'alice');
+    const registry = new SilenceRegistry(db);
+    expect(registry.matchFor({ hostName: 'web-1' }, NOW)).toEqual({
+      silenced: true,
+      reason: '磁盘升级',
+      ends_at: FUTURE_END,
+    });
+  });
+
+  it('returns a bare miss for expired windows', () => {
+    const { db } = freshDb();
+    insertSilence(db, 'all', null, '过期', isoAt(2026, 10, 1), isoAt(2026, 10, 2), 'alice');
+    const registry = new SilenceRegistry(db);
+    expect(registry.matchFor({ hostName: 'web-1' }, NOW)).toEqual({ silenced: false });
+  });
+});

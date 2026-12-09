@@ -376,6 +376,7 @@ import {
     if (!document.getElementById('overview-trend')) { return; }
     var host = currentTrendHost();
     var url = '/api/overview/history?range=' + encodeURIComponent(rangeKey)
+      + (rangeKey === '24h' ? '&points=240' : '')
       + (trendCompare ? '&compare=1' : '')
       + (host ? '&host=' + encodeURIComponent(host) : '');
     fetchJson(url).then(function (payload) {
@@ -2104,6 +2105,30 @@ import {
     refreshAlerts().catch(function () { failToast('刷新告警失败'); });
   }
 
+  var notifiedAlertIds = Object.create(null);
+  var alertsPrimed = false;
+
+  /** Shows native desktop notifications for alerts first seen after page load. */
+  function notifyNewAlerts(alerts, notifications) {
+    var bridge = window.desktopBridge;
+    var enabled = notifications && notifications.desktop === true
+      && bridge && typeof bridge.notify === 'function';
+    (alerts || []).forEach(function (alert) {
+      if (!alert || alert.status !== 'active' || !alert.id) { return; }
+      var key = String(alert.id);
+      var seen = notifiedAlertIds[key] === true;
+      notifiedAlertIds[key] = true;
+      if (!enabled || seen || !alertsPrimed) { return; }
+      try {
+        bridge.notify(
+          alert.title || (alert.host_name + ' 告警'),
+          alert.message || ''
+        );
+      } catch (err) { /* notification failures must not break polling */ }
+    });
+    alertsPrimed = true;
+  }
+
   function refreshAlerts() {
     return fetchJson(alertsUrl(alertStatus)).then(function (data) {
       if (!data) {
@@ -2112,6 +2137,7 @@ import {
         return;
       }
       hideLoadBanner('alert-load-banner');
+      notifyNewAlerts(data.alerts, data.notifications);
       updateAlerts(data.alerts, data.counts);
       markFreshness();
     }).catch(function () {

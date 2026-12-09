@@ -27,6 +27,7 @@ export const ENDPOINTS = {
   terminal_page: '/terminal',
   tasks_page: '/tasks',
   reports_page: '/reports',
+  audit_page: '/audit',
 
   // --- auth ----------------------------------------------------------------
   setup: '/setup',

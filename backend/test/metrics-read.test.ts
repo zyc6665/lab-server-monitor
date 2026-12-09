@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import {
   countRecentSamples,
+  downsamplePoints,
   countRecentSamplesByHost,
   fetchAllHostUptimeStrips,
   fetchDailyPointsForWeek,
@@ -626,5 +627,57 @@ describe('countRecentSamples', () => {
     insertHistory(db, { collected_at: '2026-01-15T11:30:00.000000+00:00', host_name: 'h1' });
     insertHistory(db, { collected_at: '2026-01-15T10:30:00.000000+00:00', host_name: 'h1' });
     expect(countRecentSamples(db, 'h1', { hours: 0, now })).toBe(1);
+  });
+});
+
+describe('downsamplePoints', () => {
+  it('returns the original sequence when no cap applies', () => {
+    const points = [{ t: 'a', cpu: 1 }, { t: 'b', cpu: 2 }];
+    expect(downsamplePoints(points, 0, ['cpu'])).toEqual(points);
+    expect(downsamplePoints(points, 2, ['cpu'])).toEqual(points);
+  });
+
+  it('averages numeric buckets and keeps the last timestamp', () => {
+    const points = Array.from({ length: 300 }, (_, index) => ({
+      t: `t${index}`,
+      cpu: index,
+      memory: null as number | null,
+    }));
+    const out = downsamplePoints(points, 100, ['cpu', 'memory']);
+    expect(out).toHaveLength(100);
+    expect(out[0].cpu).toBe(1);
+    expect(out[1].cpu).toBe(4);
+    expect(out[99].t).toBe('t299');
+    expect(out[99].cpu).toBe(298);
+    expect(out[0].memory).toBeNull();
+  });
+
+  it('ignores non-finite samples when averaging', () => {
+    const out = downsamplePoints(
+      [
+        { t: 'a', cpu: 10 },
+        { t: 'b', cpu: Number.NaN },
+        { t: 'c', cpu: null as unknown as number },
+        { t: 'd', cpu: 20 },
+      ],
+      2,
+      ['cpu'],
+    );
+    expect(out.map((point) => point.cpu)).toEqual([10, 20]);
+  });
+
+  it('caps fetchOverviewHistory and fetchHostHistory point counts', () => {
+    const { db } = freshDb();
+    const now = new Date('2026-01-15T12:00:00.000Z');
+    for (let minute = 0; minute < 300; minute += 1) {
+      insertHistory(db, {
+        collected_at: new Date(now.getTime() - minute * 60_000).toISOString(),
+        host_name: 'h1',
+        cpu_usage_percent: minute,
+      });
+    }
+    expect(fetchOverviewHistory(db, { now, maxPoints: 100 }).length).toBe(100);
+    expect(fetchHostHistory(db, 'h1', { now, maxPoints: 50 }).length).toBe(50);
+    expect(fetchOverviewHistory(db, { now }).length).toBe(299);
   });
 });

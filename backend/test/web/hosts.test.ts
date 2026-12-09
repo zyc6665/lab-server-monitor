@@ -24,6 +24,7 @@ import { upsertHost } from '../../src/config/hosts';
 import type { AppConfig, HostConfig } from '../../src/config/config';
 import type { SessionManager } from '../../src/web/session';
 import { getHostCheckResults } from '../../src/storage/hosts';
+import { insertSilence } from '../../src/storage/alerts';
 import { cleanupStorageTests, freshDb, type FreshDb } from '../storage-helpers';
 
 afterEach(() => {
@@ -740,3 +741,57 @@ function makeServer(name: string, host: string): HostConfig {
     allow_user_write: false,
   };
 }
+
+describe('hosts routes — silence state', () => {
+  it('renders active maintenance windows and ignores expired ones', async () => {
+    const h = setup();
+    seedHost(h, 'alpha');
+    const now = Date.now();
+    insertSilence(
+      h.fresh.db,
+      'host',
+      'alpha',
+      '磁盘升级',
+      new Date(now - 3_600_000).toISOString(),
+      new Date(now + 3_600_000).toISOString(),
+      'admin',
+    );
+    const silenced = await request(h.app).get('/hosts').set('Cookie', h.cookie);
+    expect(silenced.status).toBe(200);
+    expect(silenced.text).toContain('data-silenced="1"');
+    expect(silenced.text).toContain('静默至');
+
+    const other = setup();
+    seedHost(other, 'beta');
+    insertSilence(
+      other.fresh.db,
+      'host',
+      'beta',
+      '已过期',
+      new Date(now - 7_200_000).toISOString(),
+      new Date(now - 3_600_000).toISOString(),
+      'admin',
+    );
+    const expired = await request(other.app).get('/hosts').set('Cookie', other.cookie);
+    expect(expired.status).toBe(200);
+    expect(expired.text).toContain('data-silenced="0"');
+  });
+});
+
+describe('hosts routes — history downsampling', () => {
+  it('accepts points and rejects invalid values', async () => {
+    const h = setup();
+    seedHost(h, 'alpha');
+    const ok = await request(h.app)
+      .get('/api/host/alpha/history?range=24h&points=100')
+      .set('Cookie', h.cookie);
+    expect(ok.status).toBe(200);
+    expect(Array.isArray(ok.body.points)).toBe(true);
+
+    const bad = await request(h.app)
+      .get('/api/host/alpha/history?range=24h&points=5')
+      .set('Cookie', h.cookie);
+    expect(bad.status).toBe(400);
+    expect(bad.body).toEqual({ error: 'invalid_points' });
+  });
+});

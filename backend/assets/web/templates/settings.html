@@ -70,15 +70,19 @@
       </label>
       <label class="field"><span>状态轮询间隔（秒）</span>
         <input type="number" min="10" data-field="poll_interval_seconds" value="{{ settings.monitoring.poll_interval_seconds }}">
+        <span class="field-hint muted">默认 600 秒（10 分钟）</span>
       </label>
       <label class="field"><span>磁盘轮询间隔（秒）</span>
         <input type="number" min="300" data-field="disk_poll_interval_seconds" value="{{ settings.monitoring.disk_poll_interval_seconds }}">
+        <span class="field-hint muted">默认 86400 秒（每天一次）</span>
       </label>
       <label class="field"><span>并发数</span>
         <input type="number" min="1" max="32" data-field="concurrency" value="{{ settings.monitoring.concurrency }}">
+        <span class="field-hint muted">默认 8，范围 1–32</span>
       </label>
       <label class="field"><span>采集阶段重试次数</span>
         <input type="number" min="0" max="3" data-field="stage_retries" value="{{ settings.monitoring.stage_retries }}">
+        <span class="field-hint muted">默认 1 次，范围 0–3</span>
       </label>
       <label class="field"><span>自动备份计划</span>
         <select data-field="backup_schedule">
@@ -89,9 +93,11 @@
       </label>
       <label class="field"><span>自动备份保留份数</span>
         <input type="number" min="1" max="60" data-field="backup_keep" value="{{ settings.monitoring.backup_keep }}">
+        <span class="field-hint muted">默认保留 7 份，范围 1–60</span>
       </label>
       <label class="field"><span>每台状态曲线保留点数</span>
         <input type="number" min="10" max="10000" data-field="host_metrics_max_points" value="{{ settings.monitoring.host_metrics_max_points }}">
+        <span class="field-hint muted">默认 100 点</span>
       </label>
       <label class="field"><span>磁盘健康保留天数</span>
         <input type="number" min="1" max="365" data-field="disk_health_retention_days" value="{{ settings.monitoring.disk_health_retention_days }}">

@@ -171,6 +171,13 @@ function readTimezone(db: SqliteDatabase): string {
   return typeof rawTz === 'string' && rawTz ? rawTz : 'Asia/Shanghai';
 }
 
+/** Desktop-notification preferences exposed to the web UI. */
+function readNotificationSettings(db: SqliteDatabase): { desktop: boolean } {
+  const settings = loadEffectiveSettings(db) as unknown as Obj;
+  const alerts = asObj(settings.alerts);
+  return { desktop: alerts.desktop_notification !== false };
+}
+
 /** `_localize_alerts`: copy each row with `created_at` in the display timezone. */
 function localizeAlerts(rows: AlertRow[], timeZone: string): AlertRow[] {
   return rows.map((row) => ({ ...row, created_at: toLocalIso(row.created_at, timeZone) as string }));
@@ -325,7 +332,11 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
       const since = alertRangeSince(rangeKey);
       const timeZone = readTimezone(db);
       const alerts = localizeAlerts(listAlerts(db, { status, since }), timeZone);
-      res.json({ alerts, counts: countAlertsByStatus(db, { since }) });
+      res.json({
+        alerts,
+        counts: countAlertsByStatus(db, { since }),
+        notifications: readNotificationSettings(db),
+      });
     }),
   );
 

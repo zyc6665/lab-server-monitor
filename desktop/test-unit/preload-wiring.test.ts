@@ -23,6 +23,15 @@ describe('renderer preload wiring', () => {
     expect(build).toContain("outfile: 'dist/preload.cjs'");
   });
 
+  it('preload exposes desktop notifications through the main process', () => {
+    const preload = read('src/main/preload.ts');
+    expect(preload).toContain("ipcRenderer.invoke('notification:show'");
+    expect(preload).toContain('notify:');
+    const main = read('src/main/main.ts');
+    expect(main).toContain("ipcMain.handle('notification:show'");
+    expect(main).toContain('Notification.isSupported()');
+  });
+
   it('preload exposes the desktopBridge updater API used by settings-update.js', () => {
     const preload = read('src/main/preload.ts');
     expect(preload).toContain("exposeInMainWorld('desktopBridge'");

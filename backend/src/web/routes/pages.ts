@@ -140,6 +140,10 @@ export function registerPagesRoutes(app: Express, deps: PagesRouteDeps): void {
     res.json(computeSummary());
   });
 
+  app.get(ENDPOINTS.audit_page, (_req, res) => {
+    templating.renderPage(res, 'audit.html', { active_page: 'audit' });
+  });
+
   app.get(ENDPOINTS.my_page, (_req, res) => {
     templating.renderPage(res, 'my.html', {
       active_page: 'my',

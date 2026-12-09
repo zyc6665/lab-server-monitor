@@ -121,7 +121,15 @@ const MATRIX: EndpointSpec[] = [
     knownDifference:
       'Node-only additive `report.executive` settings block (executive daily report) absent from the frozen Python oracle',
   },
-  { name: 'get_alerts', method: 'GET', path: '/api/alerts', auth: true, capture: 'json' },
+  {
+    name: 'get_alerts',
+    method: 'GET',
+    path: '/api/alerts',
+    auth: true,
+    capture: 'json',
+    knownDifference:
+      'Node adds a `notifications` object (desktop notification availability) that the frozen Python oracle predates.',
+  },
   {
     name: 'get_users',
     method: 'GET',

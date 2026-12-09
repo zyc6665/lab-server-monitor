@@ -1,6 +1,6 @@
 {
   "name": "servermonitor-backend",
-  "version": "0.3.13",
+  "version": "0.3.14",
   "private": true,
   "type": "commonjs",
   "main": "dist/server.js",
@@ -16,6 +16,7 @@
   "dependencies": {
     "@primno/dpapi": "^2.0.1",
     "better-sqlite3": "^13.2.0",
+    "compression": "^1.8.2",
     "express": "^5.3.0",
     "nodemailer": "^10.6.1",
     "nunjucks": "^3.2.4",
@@ -23,6 +24,7 @@
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",
+    "@types/compression": "^1.8.1",
     "@types/express": "^5.0.6",
     "@types/node": "^22.20.5",
     "@types/nodemailer": "^8.0.2",

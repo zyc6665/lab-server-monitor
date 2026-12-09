@@ -205,7 +205,7 @@ export function formatG(value: number, precision = 6): string {
 }
 
 /** Build an `AlertEvent`, defaulting `reasons` to the empty tuple. */
-function makeEvent(
+export function makeEvent(
   fields: Omit<AlertEvent, 'reasons'> & { reasons?: readonly string[] },
 ): AlertEvent {
   return {
@@ -787,6 +787,74 @@ export function evaluateDiskAlerts(report: DiskHealthReport): AlertEvent[] {
   }
 
   return events;
+}
+
+// ---------------------------------------------------------------------------
+// Freshness rules
+// ---------------------------------------------------------------------------
+
+/** Options for {@link evaluateStaleAlerts}. */
+export interface EvaluateStaleAlertsOptions {
+  now: Date;
+  /** Configured collection interval in seconds. */
+  intervalSeconds: number;
+  /** Alert once the last success is older than `intervalSeconds * multiplier`. */
+  multiplier?: number;
+}
+
+/**
+ * Event for a host whose last successful collection is too old.
+ *
+ * `lastSuccessAt === null` means the host has never succeeded; offline
+ * detection owns that case, so no stale event is produced here.
+ */
+export function evaluateStaleAlerts(
+  hostName: string,
+  lastSuccessAt: string | null,
+  opts: EvaluateStaleAlertsOptions,
+): AlertEvent[] {
+  if (lastSuccessAt === null || lastSuccessAt === undefined) {
+    return [];
+  }
+  const last = new Date(lastSuccessAt);
+  if (Number.isNaN(last.getTime())) {
+    return [];
+  }
+  const thresholdSeconds = opts.intervalSeconds * (opts.multiplier ?? 2);
+  if (!(thresholdSeconds > 0)) {
+    return [];
+  }
+  const ageMs = opts.now.getTime() - last.getTime();
+  if (ageMs <= thresholdSeconds * 1000) {
+    return [];
+  }
+  return [
+    makeEvent({
+      host_name: hostName,
+      category: 'stale',
+      severity: 'warning',
+      title: '数据已陈旧',
+      message:
+        `主机 ${hostName} 最后一次成功采集于 ${lastSuccessAt}，`
+        + `已超过 ${formatG(thresholdSeconds)} 秒未更新`,
+      fingerprint: fingerprintFor('stale', hostName),
+    }),
+  ];
+}
+
+/**
+ * Event for a host that has failed `failures` consecutive collections and has
+ * reached the configured offline threshold.
+ */
+export function evaluateOfflineAlerts(
+  hostName: string,
+  failures: number,
+  threshold: number,
+): AlertEvent[] {
+  if (failures < threshold || threshold <= 0) {
+    return [];
+  }
+  return [offlineAlert(hostName, failures)];
 }
 
 // ---------------------------------------------------------------------------

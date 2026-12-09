@@ -58,6 +58,7 @@ import { backupDatabase as defaultBackupDatabase } from '../storage/runtime';
 import { pruneStorageSamples, recordStorageSample } from '../storage/storage-samples';
 import { Scheduler, type CalendarSpec, type ScheduledTask } from './scheduler';
 import {
+  getLastSuccessAt,
   persistHostReports,
   saveHostCheckResults,
   saveHostSnapshot,
@@ -105,7 +106,19 @@ import {
   pruneDiskHealth as defaultPruneDiskHealth,
   saveDiskHealth as defaultSaveDiskHealth,
 } from '../storage/disk';
-import { evaluateDiskAlerts as defaultEvaluateDiskAlerts, type AlertEvent } from '../alerts/rules';
+import {
+  DEFAULT_ALERT_THRESHOLDS,
+  DEFAULT_OFFLINE_FAILURES,
+  evaluateDiskAlerts as defaultEvaluateDiskAlerts,
+  effectiveThresholds,
+  evaluateAvailabilityAlerts,
+  evaluateOfflineAlerts,
+  evaluateStaleAlerts,
+  evaluateSystemAlerts,
+  type AlertEvent,
+  type AlertThresholds,
+} from '../alerts/rules';
+import { SilenceRegistry } from '../alerts/silence';
 import {
   isUserMonitoringEnabled,
   runUserScan as defaultRunUserScan,
@@ -115,6 +128,42 @@ import {
 import { getCollectionStatusRegistry } from './collection-status';
 
 type SqliteDatabase = import('better-sqlite3').Database;
+
+/** Consecutive collection failures per db/host (survives scheduler cycles). */
+const collectFailureCounts = new WeakMap<SqliteDatabase, Map<string, number>>();
+
+function bumpCollectionFailure(db: SqliteDatabase, hostName: string, failed: boolean): number {
+  let counts = collectFailureCounts.get(db);
+  if (!counts) {
+    counts = new Map<string, number>();
+    collectFailureCounts.set(db, counts);
+  }
+  if (!failed) {
+    counts.delete(hostName);
+    return 0;
+  }
+  const next = (counts.get(hostName) ?? 0) + 1;
+  counts.set(hostName, next);
+  return next;
+}
+
+/** Reads the global alert thresholds from the `alerts.thresholds` section. */
+function readGlobalThresholds(alerts: Record<string, unknown>): AlertThresholds {
+  const thresholds = asSection(alerts['thresholds']);
+  return {
+    cpu_percent: readNumber(thresholds, 'cpu_percent') ?? DEFAULT_ALERT_THRESHOLDS.cpu_percent,
+    memory_percent:
+      readNumber(thresholds, 'memory_percent') ?? DEFAULT_ALERT_THRESHOLDS.memory_percent,
+    disk_percent:
+      readNumber(thresholds, 'disk_percent') ?? DEFAULT_ALERT_THRESHOLDS.disk_percent,
+    gpu_memory_percent:
+      readNumber(thresholds, 'gpu_memory_percent')
+      ?? DEFAULT_ALERT_THRESHOLDS.gpu_memory_percent,
+    disk_temperature_c:
+      readNumber(thresholds, 'disk_temperature_c')
+      ?? DEFAULT_ALERT_THRESHOLDS.disk_temperature_c,
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Dependency-injection surface
@@ -193,6 +242,12 @@ export interface SchedulerWiringDeps {
   ) => unknown;
   /** Alert engine used by `disk-poll` (defaults to a real `AlertEngine`). */
   diskAlertEngine?: DiskPollAlertEngine | null;
+  /**
+   * Shared alert engine used by every task that evaluates alerts (collect,
+   * disk-poll, user-scan, capacity). Injected once by `buildScheduledTasks` so
+   * streaks, silences and cooldown state are shared across cycles.
+   */
+  alertEngine?: DiskPollAlertEngine | null;
   /** Replacement for the P5 `users/collection.ts` `runUserScan`. */
   runUserScan?: (options: RunUserScanOptions) => Promise<ScanSummary>;
 }
@@ -208,6 +263,12 @@ export interface DiskPollAlertEngine {
     hostName: string,
     fingerprints: readonly string[],
     options?: { category?: string; notify?: boolean },
+  ): unknown | Promise<unknown>;
+  /** Close every open alert in one category for a host (collect recovery). */
+  resolve?(
+    hostName: string,
+    category: string,
+    options?: { notify?: boolean },
   ): unknown | Promise<unknown>;
 }
 
@@ -444,6 +505,105 @@ function buildRetentionConfig(settings: Settings): RetentionConfig {
 // Task builders
 // ---------------------------------------------------------------------------
 
+/**
+ * Evaluates the system/availability/offline/stale rules for one collection
+ * cycle and feeds the shared engine. This is deliberately best-effort: an
+ * alerting failure must never abort collection or persistence.
+ */
+async function evaluateCollectAlerts(
+  db: SqliteDatabase,
+  config: AppConfig,
+  settings: Settings,
+  deps: SchedulerWiringDeps,
+  reports: readonly HostReport[],
+): Promise<void> {
+  const engine =
+    deps.alertEngine !== undefined
+      ? deps.alertEngine
+      : await buildDefaultAlertEngine(db, config, settings);
+  if (!engine) {
+    return;
+  }
+
+  const monitoring = section(settings, 'monitoring');
+  const alerts = section(settings, 'alerts');
+  const globalThresholds = readGlobalThresholds(alerts);
+  const offlineFailures = readNumber(alerts, 'offline_failures') ?? DEFAULT_OFFLINE_FAILURES;
+  const notifyRecovery = readBoolean(alerts, 'notify_on_recovery', true);
+  const intervalSeconds = readNumber(monitoring, 'poll_interval_seconds') ?? 600;
+  const now = deps.now ? deps.now() : new Date();
+  const hostByName = new Map((config.servers ?? []).map((host) => [host.name, host]));
+
+  const events: AlertEvent[] = [];
+  const activeSystem = new Map<string, string[]>();
+  const activeAvailability = new Map<string, string[]>();
+  const succeeded = new Set<string>();
+
+  for (const report of reports) {
+    const hostName = report.hostName;
+    const failed = !report.success;
+    const failures = bumpCollectionFailure(db, hostName, failed);
+    if (failed) {
+      events.push(...evaluateOfflineAlerts(hostName, failures, offlineFailures));
+      let lastSuccessAt: string | null = null;
+      try {
+        lastSuccessAt = getLastSuccessAt(db, hostName);
+      } catch {
+        lastSuccessAt = null;
+      }
+      events.push(
+        ...evaluateStaleAlerts(hostName, lastSuccessAt, {
+          now,
+          intervalSeconds,
+          multiplier: 2,
+        }),
+      );
+      continue;
+    }
+
+    succeeded.add(hostName);
+    const host = hostByName.get(hostName);
+    const thresholds = effectiveThresholds(globalThresholds, host?.alert_rules ?? null);
+    const metrics = report.metrics ?? null;
+    const diskMounts = (metrics?.diskUsage ?? [])
+      .map((row) => ({ present: true, percent: Number(row.percent), mountpoint: row.mountpoint }))
+      .filter((row) => Number.isFinite(row.percent));
+
+    const systemEvents = metrics
+      ? evaluateSystemAlerts(hostName, metrics, thresholds, { diskMounts })
+      : [];
+    const availabilityEvents = evaluateAvailabilityAlerts(hostName, report.checks);
+    events.push(...systemEvents, ...availabilityEvents);
+    activeSystem.set(hostName, systemEvents.map((event) => event.fingerprint));
+    activeAvailability.set(hostName, availabilityEvents.map((event) => event.fingerprint));
+  }
+
+  if (events.length > 0) {
+    try {
+      await engine.process(events);
+    } catch (error) {
+      console.error('采集告警处理失败', error);
+    }
+  }
+
+  for (const hostName of succeeded) {
+    try {
+      await engine.resolve_missing?.(hostName, activeSystem.get(hostName) ?? [], {
+        category: 'system',
+        notify: notifyRecovery,
+      });
+      await engine.resolve_missing?.(hostName, activeAvailability.get(hostName) ?? [], {
+        category: 'availability',
+        notify: notifyRecovery,
+      });
+      await engine.resolve?.(hostName, 'offline', { notify: notifyRecovery });
+      await engine.resolve?.(hostName, 'stale', { notify: notifyRecovery });
+    } catch (error) {
+      console.error(`采集告警恢复处理失败 ${hostName}`, error);
+    }
+  }
+}
+
 /** Resolves the concrete servers to collect (all when `names` is null). */
 function selectServers(config: AppConfig, names: readonly string[] | null): HostConfig[] {
   if (names === null || names === undefined) {
@@ -495,6 +655,8 @@ async function runCollectCycle(
     for (const name of serverNames.filter((n) => failedNames.has(n))) {
       registry.markError([name], 'collection failed');
     }
+
+    await evaluateCollectAlerts(db, config, settings, deps, reports);
     return `collected ${reports.length} host(s), ${failedReports.length} failed`;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -565,26 +727,72 @@ function buildDiskCollectConfig(diskHealth: Record<string, unknown>): DiskHealth
 }
 
 /**
- * Builds the production disk alert engine from the `alerts` settings section.
- * The heavy `alerts/engine.ts` module (mailer/notify dependencies) is imported
- * lazily so wiring stays cheap when no disk task ever runs. Returns `null` if
- * construction fails, in which case events are still evaluated but not
- * dispatched.
+ * Builds the production alert engine from the `alerts` settings section.
+ * Silences, host groups and per-host rules are injected so a configured
+ * maintenance window or threshold override actually takes effect. The heavy
+ * `alerts/engine.ts` module (mailer/notify dependencies) is imported lazily so
+ * wiring stays cheap when no task ever runs. Returns `null` if construction
+ * fails, in which case events are still evaluated but not dispatched.
  */
-async function buildDefaultDiskAlertEngine(
+async function buildDefaultAlertEngine(
   db: SqliteDatabase,
+  config: AppConfig,
   settings: Settings,
 ): Promise<DiskPollAlertEngine | null> {
   try {
     const alerts = section(settings, 'alerts');
     const { AlertEngine, createNotifierFromTask5 } = await import('../alerts/engine');
     const notifier = createNotifierFromTask5({ smtp: resolveSmtpConfig(db, settings) });
-    const config = alerts as unknown as import('../alerts/engine').AlertsConfig;
-    return new AlertEngine({ db, config, notifier });
+    const alertsConfig = alerts as unknown as import('../alerts/engine').AlertsConfig;
+    const hostGroups: Record<string, string> = {};
+    for (const host of config.servers ?? []) {
+      hostGroups[host.name] = host.group && host.group.trim() !== '' ? host.group : '未分组';
+    }
+    return new AlertEngine({
+      db,
+      config: alertsConfig,
+      notifier,
+      silences: new SilenceRegistry(db),
+      hostGroups,
+      perHostRules: config.servers ?? [],
+    });
   } catch (error) {
-    console.error('初始化磁盘告警引擎失败', error);
+    console.error('初始化告警引擎失败', error);
     return null;
   }
+}
+
+/**
+ * Lazily-built shared engine. Construction is deferred to the first cycle so
+ * `buildScheduledTasks` stays synchronous; all tasks receive the same wrapper
+ * and therefore the same engine instance (shared streaks/cooldown).
+ */
+function createLazyAlertEngine(
+  db: SqliteDatabase,
+  config: AppConfig,
+  settings: Settings,
+): DiskPollAlertEngine {
+  let enginePromise: Promise<DiskPollAlertEngine | null> | null = null;
+  const getEngine = (): Promise<DiskPollAlertEngine | null> => {
+    if (enginePromise === null) {
+      enginePromise = buildDefaultAlertEngine(db, config, settings);
+    }
+    return enginePromise;
+  };
+  return {
+    async process(events) {
+      const engine = await getEngine();
+      return engine ? engine.process(events) : [];
+    },
+    async resolve_missing(hostName, fingerprints, options) {
+      const engine = await getEngine();
+      return engine?.resolve_missing?.(hostName, fingerprints, options);
+    },
+    async resolve(hostName, category, options) {
+      const engine = await getEngine();
+      return engine?.resolve?.(hostName, category, options);
+    },
+  };
 }
 
 /**
@@ -626,9 +834,11 @@ export function buildDiskPollTask(
       const buildRunner =
         deps.createDiskRunner ?? ((host: HostConfig) => createDefaultDiskRunner(host, settings));
       const engine =
-        deps.diskAlertEngine !== undefined
-          ? deps.diskAlertEngine
-          : await buildDefaultDiskAlertEngine(db, settings);
+        deps.alertEngine !== undefined
+          ? deps.alertEngine
+          : deps.diskAlertEngine !== undefined
+            ? deps.diskAlertEngine
+            : await buildDefaultAlertEngine(db, config, settings);
 
       const events: AlertEvent[] = [];
       const active = new Map<string, string[]>();
@@ -991,10 +1201,14 @@ export function buildScheduledTasks(options: BuildScheduledTasksOptions): Schedu
   const { db, config } = options;
   const deps = options.deps ?? {};
   const settings = loadEffectiveSettings(db);
+  const sharedDeps: SchedulerWiringDeps =
+    deps.alertEngine !== undefined || deps.diskAlertEngine !== undefined
+      ? deps
+      : { ...deps, alertEngine: createLazyAlertEngine(db, config, settings) };
 
   const tasks: ScheduledTask[] = [
-    buildCollectTask(db, config, settings, deps),
-    buildDiskPollTask(db, config, settings, deps),
+    buildCollectTask(db, config, settings, sharedDeps),
+    buildDiskPollTask(db, config, settings, sharedDeps),
   ];
 
   const report = section(settings, 'report');
@@ -1023,7 +1237,7 @@ export function buildScheduledTasks(options: BuildScheduledTasksOptions): Schedu
     isUserMonitoringEnabled(host, { user_monitoring: { enabled: userMonitoringEnabled } }),
   );
   if (anyUserHost) {
-    tasks.push(buildUserScanTask(db, config, settings, deps));
+    tasks.push(buildUserScanTask(db, config, settings, sharedDeps));
   }
 
   tasks.push(buildPruneTask(db, config, settings, deps));

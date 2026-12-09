@@ -492,9 +492,22 @@ function decodeSnapshot(row: {
   };
 }
 
-/** Returns the latest snapshot dict for `hostName`, or `null`. Mirrors `get_host_snapshot`. */
-export function getHostSnapshot(db: SqliteDatabase, hostName: string): HostSnapshot | null {
+/**
+ * Latest `collected_at` among successful `host_metrics_history` rows for a
+ * host, or `null` when the host has never been collected successfully.
+ */
+export function getLastSuccessAt(db: SqliteDatabase, hostName: string): string | null {
   const row = db
+    .prepare(
+      'SELECT MAX(collected_at) AS last_at FROM host_metrics_history'
+        + ' WHERE host_name = ? AND success = 1',
+    )
+    .get(hostName) as { last_at: string | null } | undefined;
+  return row?.last_at ?? null;
+}
+
+/** Returns the latest snapshot dict for `hostName`, or `null`. Mirrors `get_host_snapshot`. */
+export function getHostSnapshot(db: SqliteDatabase, hostName: string): HostSnapshot | null {  const row = db
     .prepare(
       'SELECT host_name, collected_at, success, raw_json'
         + ' FROM host_latest_snapshot WHERE host_name = ?',

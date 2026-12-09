@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}审计日志 - 服务器监控{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div class="page-head-main">
+    <h1 class="page-title">审计日志</h1>
+    <p class="page-subtitle muted">查看管理操作记录（只读，保留 180 天）。</p>
+  </div>
+</div>
+
+<section class="card">
+  <div class="section-head">
+    <h2>筛选</h2>
+    <span class="muted small" id="audit-summary">正在加载…</span>
+  </div>
+  <form class="settings-grid" id="audit-filters">
+    <label class="field">
+      <span>操作者</span>
+      <input type="text" id="audit-actor" placeholder="例如 admin" autocomplete="off">
+    </label>
+    <label class="field">
+      <span>动作</span>
+      <input type="text" id="audit-action" placeholder="例如 POST /api/settings" autocomplete="off">
+    </label>
+    <label class="field">
+      <span>开始时间</span>
+      <input type="datetime-local" id="audit-from">
+    </label>
+    <label class="field">
+      <span>结束时间</span>
+      <input type="datetime-local" id="audit-to">
+    </label>
+    <div class="field">
+      <span>&nbsp;</span>
+      <div>
+        <button type="submit" class="primary-button" id="audit-search">查询</button>
+        <button type="button" class="secondary-button" id="audit-reset">重置</button>
+      </div>
+    </div>
+  </form>
+</section>
+
+<section class="card">
+  <div class="section-head">
+    <h2>操作记录</h2>
+    <span class="muted small" id="audit-page-info"></span>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table" id="audit-table">
+      <thead>
+        <tr>
+          <th>时间</th>
+          <th>操作者</th>
+          <th>动作</th>
+          <th>目标</th>
+          <th>IP</th>
+          <th>结果</th>
+        </tr>
+      </thead>
+      <tbody id="audit-rows">
+        <tr><td colspan="6" class="empty">正在加载…</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="section-head">
+    <span class="muted small" id="audit-total"></span>
+    <div>
+      <button type="button" class="secondary-button" id="audit-prev">上一页</button>
+      <button type="button" class="secondary-button" id="audit-next">下一页</button>
+    </div>
+  </div>
+</section>
+
+<script type="module" src="{{ asset_url('pages/audit.js') }}"></script>
+{% endblock %}

@@ -19,6 +19,7 @@ import { registerSystemRoutes, type SystemRouteDeps } from '../../src/web/routes
 import { setAdminPassword } from '../../src/web/routes/auth';
 import { saveSection } from '../../src/config/service';
 import { backupDatabase } from '../../src/storage/runtime';
+import { recordAudit } from '../../src/storage/audit';
 import type { AppConfig, HostConfig } from '../../src/config/config';
 import type { SessionManager } from '../../src/web/session';
 import { cleanupStorageTests, freshDb, type FreshDb } from '../storage-helpers';
@@ -565,3 +566,51 @@ function host(name: string): HostConfig {
     allow_user_write: false,
   } as HostConfig;
 }
+
+describe('GET /api/system/audit', () => {
+  it('returns paged entries with total/limit/offset', async () => {
+    const h = setup();
+    for (let index = 0; index < 5; index += 1) {
+      recordAudit(h.fresh.db, {
+        actor: 'admin',
+        action: 'POST /api/settings',
+        target: '/api/settings',
+        at: `2026-02-0${index + 1}T00:00:00.000Z`,
+        result: 'ok',
+      });
+    }
+    const res = await request(h.app)
+      .get('/api/system/audit?limit=2&offset=2')
+      .set('Cookie', h.cookie);
+    expect(res.status).toBe(200);
+    expect(res.body.total).toBe(5);
+    expect(res.body.limit).toBe(2);
+    expect(res.body.offset).toBe(2);
+    expect(res.body.entries).toHaveLength(2);
+    expect(res.body.entries[0].at).toBe('2026-02-03T00:00:00.000Z');
+  });
+
+  it('filters by actor/action/from/to', async () => {
+    const h = setup();
+    recordAudit(h.fresh.db, { actor: 'alice', action: 'POST /a', at: '2026-03-01T00:00:00.000Z' });
+    recordAudit(h.fresh.db, { actor: 'alice', action: 'POST /b', at: '2026-03-02T00:00:00.000Z' });
+    recordAudit(h.fresh.db, { actor: 'bob', action: 'POST /a', at: '2026-03-02T00:00:00.000Z' });
+    const res = await request(h.app)
+      .get('/api/system/audit?actor=alice&action=POST%20%2Fa&from=2026-03-01T00:00:00.000Z&to=2026-03-01T23:59:59.999Z')
+      .set('Cookie', h.cookie);
+    expect(res.status).toBe(200);
+    expect(res.body.total).toBe(1);
+    expect(res.body.entries).toHaveLength(1);
+    expect(res.body.entries[0].action).toBe('POST /a');
+  });
+
+  it('falls back to defaults for invalid paging values', async () => {
+    const h = setup();
+    const res = await request(h.app)
+      .get('/api/system/audit?limit=bogus&offset=-9')
+      .set('Cookie', h.cookie);
+    expect(res.status).toBe(200);
+    expect(res.body.limit).toBe(100);
+    expect(res.body.offset).toBe(0);
+  });
+});

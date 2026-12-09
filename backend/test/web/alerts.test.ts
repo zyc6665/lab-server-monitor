@@ -23,6 +23,7 @@ import { setAdminPassword } from '../../src/web/routes/auth';
 import type { AppConfig, HostConfig } from '../../src/config/config';
 import type { SessionManager } from '../../src/web/session';
 import { insertAlert, listAlerts, updateAlert } from '../../src/storage/alerts';
+import { saveSection } from '../../src/config/service';
 import { cleanupStorageTests, freshDb, type FreshDb } from '../storage-helpers';
 
 const CSRF = '{{SECRET_csrf_alrt01}}';
@@ -243,6 +244,16 @@ describe('GET /api/alerts', () => {
     const res = await request(h.app).get('/api/alerts').set('Cookie', h.cookie);
     expect(res.status).toBe(200);
     expect(res.body.alerts[0].created_at).toMatch(/[+-]\d{2}:\d{2}$/);
+  });
+
+  it('exposes the desktop-notification preference', async () => {
+    const h = setup();
+    const enabled = await request(h.app).get('/api/alerts').set('Cookie', h.cookie);
+    expect(enabled.body.notifications).toEqual({ desktop: true });
+
+    saveSection(h.fresh.db, 'alerts', { desktop_notification: false });
+    const disabled = await request(h.app).get('/api/alerts').set('Cookie', h.cookie);
+    expect(disabled.body.notifications).toEqual({ desktop: false });
   });
 });
 

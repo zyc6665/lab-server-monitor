@@ -35,6 +35,12 @@
  * identical to the Python oracle.
  */
 export const ALLOWED_DIFFS: Record<string, string[]> = {
+  '/api/alerts': [
+    // Round 1 additive key: `notifications.desktop` tells the desktop shell
+    // whether native notifications are enabled. The frozen Python oracle
+    // predates the desktop bridge; `alerts` and `counts` are unchanged.
+    'additive Node-only `notifications` object',
+  ],
   '/api/users': [
     // P5 documented diff. Node exposes the per-host sudo flag as `sudo_ok`
     // while the Flask oracle names it `sudo_<flag>`, and Node adds a live
@@ -62,7 +68,7 @@ export const ALLOWED_DIFFS: Record<string, string[]> = {
     // No existing field changed shape or value; the extensions are covered by
     // test/config/report-executive.test.ts, test/config/defaults.test.ts,
     // test/config/schema.test.ts and test/web/settings.test.ts.
-    'additive keys: Node-only `report.executive` settings block (executive daily report) + P1-1 `monitoring.stage_retries` absent from the frozen Python oracle',
+    'additive keys: Node-only `report.executive` settings block (executive daily report) + `monitoring.stage_retries` / `backup_schedule` / `backup_keep` absent from the frozen Python oracle',
   ],
   '/api/system/storage': [
     // P2-4 additive key: Node returns `db_size_history` (daily db/data-dir size

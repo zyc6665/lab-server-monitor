@@ -13,6 +13,7 @@
  * enabled, first-run setup state and the active view mode.
  */
 import { assetPath } from '../assets';
+import compression from 'compression';
 import express, { type Express, type RequestHandler } from 'express';
 
 import type { AppConfig } from '../config/config';
@@ -47,6 +48,8 @@ export interface CreateWebAppOptions {
   staticDir?: string;
   /** Disable the static mount (tests that do not need it). */
   mountStatic?: boolean;
+  /** Disable response compression (tests that assert raw bodies). */
+  disableCompression?: boolean;
 }
 
 /** Values resolved from the DB that drive the gate chain. */
@@ -107,6 +110,10 @@ export function createWebApp(options: CreateWebAppOptions): Express {
   app.use(express.json());
   app.use(express.urlencoded({ extended: false }));
 
+  if (!options.disableCompression) {
+    app.use(compression({ threshold: 1024 }));
+  }
+
   // Operational middleware: coarse rate limit, request audit, slow-request log.
   registerOpsMiddleware(app, {
     db,
@@ -124,7 +131,18 @@ export function createWebApp(options: CreateWebAppOptions): Express {
 
   // Read-only static assets (reused from the Flask app).
   if (options.mountStatic !== false) {
-    app.use('/static', express.static(options.staticDir ?? defaultStaticDir(), { fallthrough: true }));
+    app.use('/static', express.static(options.staticDir ?? defaultStaticDir(), {
+      fallthrough: true,
+      maxAge: '1y',
+      immutable: true,
+      setHeaders: (res) => {
+        // Versioned asset URLs (`?v=<app version>`) are safe to cache forever;
+        // unversioned requests must revalidate so an upgrade is picked up.
+        if (!res.req?.query?.['v']) {
+          res.setHeader('Cache-Control', 'no-cache');
+        }
+      },
+    }));
   }
 
   // Route injection point for downstream tasks.

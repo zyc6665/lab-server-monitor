@@ -42,6 +42,7 @@ import type { Express, NextFunction, Request, RequestHandler, Response } from 'e
 
 import type { AppConfig, HostCheckConfig, HostConfig } from '../../config/config';
 import { loadEffectiveSettings, publicSettings } from '../../config/service';
+import { SilenceRegistry } from '../../alerts/silence';
 import {
   HostSettingsError,
   buildServers,
@@ -434,6 +435,7 @@ export function registerHostsRoutes(app: Express, deps: HostsRouteDeps): void {
     for (const item of getAllDiskHealth(db)) disks.set(item.host_name, item);
     const checksGrouped = getAllHostCheckResults(db);
     const alerts = countActiveAlertsByHost(db);
+    const silences = new SilenceRegistry(db);
 
     const hosts: Obj[] = [];
     const tags = new Set<string>();
@@ -450,6 +452,7 @@ export function registerHostsRoutes(app: Express, deps: HostsRouteDeps): void {
       if (group) groups.add(group);
       for (const tag of server.tags) tags.add(tag);
       activeAlerts += Math.trunc(alerts[server.name] ?? 0);
+      const silence = silences.matchFor({ hostName: server.name, group }, now);
       hosts.push({
         name: server.name,
         host: server.host ?? null,
@@ -462,8 +465,8 @@ export function registerHostsRoutes(app: Express, deps: HostsRouteDeps): void {
         logged_in_user_count: loggedInUserCount(metrics),
         disk_health: diskHealthSummary(disks.get(server.name)),
         checks: summarizeChecks(checks),
-        silenced: false, // TODO: port silence lookup (`listSilences` + `silenceApplies`).
-        silenced_until: null,
+        silenced: silence.silenced,
+        silenced_until: silence.silenced ? (silence.ends_at ?? null) : null,
         active_alert_count: Math.trunc(alerts[server.name] ?? 0),
         group,
         owner: server.owner || '',
@@ -652,13 +655,23 @@ export function registerHostsRoutes(app: Express, deps: HostsRouteDeps): void {
       res.status(400).json({ error: 'invalid_range' });
       return;
     }
+    const rawPoints = req.query['points'];
+    let maxPoints: number | undefined;
+    if (rawPoints !== undefined) {
+      const text = String(rawPoints);
+      if (!/^\d+$/.test(text) || Number(text) < 10 || Number(text) > 2000) {
+        res.status(400).json({ error: 'invalid_points' });
+        return;
+      }
+      maxPoints = Number(text);
+    }
     const detail = buildHostDetail(name);
     if (detail === null) {
       res.status(404).json({ error: 'not found' });
       return;
     }
     const settings = readHostsSettings(db);
-    const points = fetchHostHistory(db, name, { rangeKey, tz: settings.timezone });
+    const points = fetchHostHistory(db, name, { rangeKey, tz: settings.timezone, maxPoints });
     res.json({ range: rangeKey, points });
   });
 

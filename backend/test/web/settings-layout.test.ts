@@ -137,3 +137,17 @@ describe('settings page layout', () => {
     expect(stored.session_lifetime_hours).toBe(24);
   });
 });
+
+describe('settings layout — effective defaults and hints', () => {
+  it('renders schema defaults into number inputs with field hints', async () => {
+    const h = setup();
+    const res = await request(h.app).get('/settings').set('Cookie', h.cookie);
+    expect(res.status).toBe(200);
+    expect(res.text).toMatch(/data-field="poll_interval_seconds" value="600"/);
+    expect(res.text).toMatch(/data-field="stage_retries" value="1"/);
+    expect(res.text).toMatch(/data-field="backup_keep" value="7"/);
+    expect(res.text).toMatch(/data-field="host_metrics_max_points" value="100"/);
+    expect(res.text).toContain('class="field-hint muted"');
+    expect(res.text).toContain('默认 600 秒');
+  });
+});
