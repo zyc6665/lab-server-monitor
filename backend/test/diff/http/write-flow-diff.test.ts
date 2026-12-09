@@ -27,6 +27,7 @@ vi.mock('../../../src/storage/dpapi', () => ({
 
 import { loadConfig, type HostCheckConfig, type HostConfig } from '../../../src/config/config';
 import { openDatabase } from '../../../src/storage/db';
+import { migrateLegacy } from '../../../src/storage/migrate';
 import { setAdminPassword } from '../../../src/web/routes/auth';
 import { createServerApp } from '../../../src/web/composition';
 import { applyMask, diffValues, findRepoRoot, normalizeValue, type Diff } from '../harness';
@@ -136,7 +137,12 @@ function dumpTables(dbPath: string): Record<string, unknown> {
       app_settings: Object.fromEntries(all('SELECT section, payload FROM app_settings').map((r) => [r.section, parseJson(r.payload)])),
       // key names only (ciphertext is DPAPI / per-stack)
       app_secrets: all('SELECT name FROM app_secrets').map((r) => r.name).sort(),
-      alerts: sortBy(all('SELECT * FROM alerts'), 'id').map((r) => ({ ...r, ack_at: r.ack_at !== null && r.ack_at !== '' })),
+      // The v2 workflow columns (assignee / resolved_at / ...) are additive and
+      // have no Python counterpart; compare the shared 11-column contract.
+      alerts: sortBy(
+        all('SELECT id, created_at, host_name, category, severity, title, message, fingerprint, status, notified_channels, ack_at FROM alerts'),
+        'id',
+      ).map((r) => ({ ...r, ack_at: r.ack_at !== null && r.ack_at !== '' })),
       alert_silences: sortBy(all('SELECT * FROM alert_silences'), 'scope_type', 'scope', 'starts_at').map((r) => ({ ...r, id: '<masked>', created_at: '<masked>' })),
       host_latest_snapshot: sortBy(all('SELECT * FROM host_latest_snapshot'), 'host_name').map((r) => ({ ...r, raw_json: parseJson(r.raw_json) })),
       // id is autoincrement; checked_at is stamped with now() at append time
@@ -221,6 +227,7 @@ beforeAll(async () => {
   const baseConfig = loadConfig({ SERVERMONITOR_DATA_DIR: workDir, SERVERMONITOR_APP_VERSION: APP_VERSION });
   const config = { ...baseConfig, dbPath: nodeDbPath, servers: servers as unknown as typeof baseConfig.servers };
   const nodeDb = openDatabase(nodeDbPath);
+  migrateLegacy(nodeDb);
   setAdminPassword(nodeDb, { current: null, newPassword: ADMIN_SECRET, username: ADMIN_USERNAME } as Parameters<typeof setAdminPassword>[1]);
   const app = createServerApp({
     db: nodeDb,

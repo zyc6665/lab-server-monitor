@@ -3,8 +3,8 @@
 > 自动生成，请勿手工编辑。运行 `pnpm --filter servermonitor-backend run api:doc` 重新生成。
 > 端点注册表来源：`backend/src/web/routes/registry.ts`。
 
-- API 端点：73 个
-- 页面路由：17 个
+- API 端点：81 个
+- 页面路由：18 个
 - 运行时可通过 `GET /api/system/endpoints` 获取 JSON 版本。
 
 ## API 端点
@@ -20,7 +20,14 @@
 | `api_compute` | `/api/compute` |
 | `api_my_summary` | `/api/my/summary` |
 | `api_alerts` | `/api/alerts` |
+| `api_alert_detail` | `/api/alerts/{alert_id}` |
+| `api_alert_context` | `/api/alerts/{alert_id}/context` |
 | `api_ack_alert` | `/api/alerts/{alert_id}/ack` |
+| `api_assign_alert` | `/api/alerts/{alert_id}/assign` |
+| `api_resolve_alert` | `/api/alerts/{alert_id}/resolve` |
+| `api_note_alert` | `/api/alerts/{alert_id}/note` |
+| `api_add_maintenance` | `/api/alerts/maintenance` |
+| `api_delete_maintenance` | `/api/alerts/maintenance/{silence_id}` |
 | `api_list_silences` | `/api/settings/silences` |
 | `api_add_silence` | `/api/settings/silences` |
 | `api_delete_silence` | `/api/settings/silences/{silence_id}` |
@@ -28,6 +35,7 @@
 | `api_host` | `/api/host/{name}` |
 | `api_host_report` | `/api/host/{name}/report` |
 | `api_host_history` | `/api/host/{name}/history` |
+| `api_disk_health_history` | `/api/disk-health/history` |
 | `api_host_collection_status` | `/api/settings/hosts/collection-status` |
 | `api_list_hosts` | `/api/settings/hosts` |
 | `api_upsert_host` | `/api/settings/hosts/{name}` |
@@ -101,6 +109,7 @@
 | `terminal_page` | `/terminal` |
 | `tasks_page` | `/tasks` |
 | `reports_page` | `/reports` |
+| `audit_page` | `/audit` |
 | `setup` | `/setup` |
 | `login` | `/login` |
 | `login_submit` | `/login` |

@@ -384,8 +384,14 @@
       <label class="field"><span>冷却时间（分钟）</span><input type="number" min="0" data-field="cooldown_minutes" value="{{ settings.alerts.cooldown_minutes }}"></label>
       <label class="field"><span>离线判定次数</span><input type="number" min="1" data-field="offline_failures" value="{{ settings.alerts.offline_failures }}"></label>
       <label class="check-row"><input type="checkbox" data-field="repeat_while_active" {% if settings.alerts.repeat_while_active %}checked{% endif %}> 持续告警按冷却时间重复通知</label>
-      <label class="check-row"><input type="checkbox" data-field="aggregate_by_host" {% if settings.alerts.aggregate_by_host %}checked{% endif %}> 同一主机多事件合并推送</label>
+      <label class="check-row"><input type="checkbox" data-field="aggregate_by_host" {% if settings.alerts.aggregate_by_host %}checked{% endif %}> 同一主机多事件合并推送（10 分钟内）</label>
       <label class="check-row"><input type="checkbox" data-field="notify_on_recovery" {% if settings.alerts.notify_on_recovery %}checked{% endif %}> 恢复时发送通知</label>
+      <label class="check-row"><input type="checkbox" data-field="escalation_enabled" {% if settings.alerts.escalation_enabled %}checked{% endif %}> 超时未确认自动升级</label>
+      <label class="field"><span>严重告警升级时限（分钟）</span><input type="number" min="1" max="1440" step="1" data-field="escalation_critical_minutes" value="{{ settings.alerts.escalation_critical_minutes }}"></label>
+      <label class="field"><span>警告告警升级时限（分钟）</span><input type="number" min="1" max="10080" step="1" data-field="escalation_warning_minutes" value="{{ settings.alerts.escalation_warning_minutes }}"></label>
+      <label class="field"><span>升级后指派给</span><input type="text" maxlength="120" data-field="escalation_assignee" value="{{ settings.alerts.escalation_assignee }}" placeholder="留空则保持原负责人"></label>
+      <label class="check-row"><input type="checkbox" data-field="capacity_alert_enabled" {% if settings.alerts.capacity_alert_enabled %}checked{% endif %}> 容量前置预警</label>
+      <label class="field"><span>容量预警提前天数</span><input type="number" min="1" max="90" step="1" data-field="capacity_alert_days" value="{{ settings.alerts.capacity_alert_days }}"><span class="field-hint muted">预测在 N 天内触达阈值时提前告警</span></label>
     </div>
     <div class="form-actions">
       <button class="primary-button" data-save="alerts" {% if not settings.writable %}disabled{% endif %}>保存通知</button>

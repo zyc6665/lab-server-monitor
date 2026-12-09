@@ -1272,3 +1272,58 @@ export function countRecentSamplesByHost(
   }
   return result;
 }
+
+export interface AlertContextOptions {
+  /** Half-width of the series window around `created_at`. Default 30 minutes. */
+  windowMinutes?: number;
+  tz?: string;
+}
+
+export interface AlertContext {
+  alert: import('./alerts').AlertRow;
+  /** Last sample at or before `created_at`, or null when none exists. */
+  point: HostHistoryPoint | null;
+  /** Samples within `created_at ± windowMinutes`, oldest first. */
+  series: HostHistoryPoint[];
+}
+
+/**
+ * Loads the metric context around an alert's creation time. Missing history is
+ * normal (the host may be unreachable) and yields `null`/`[]`, never a throw.
+ */
+export function fetchAlertContext(
+  db: SqliteDatabase,
+  alert: import('./alerts').AlertRow,
+  opts: AlertContextOptions = {},
+): AlertContext {
+  const windowMinutes = Math.max(1, Math.min(1440, Number(opts.windowMinutes ?? 30)));
+  const createdAt = new Date(alert.created_at);
+  if (!alert.host_name || Number.isNaN(createdAt.getTime())) {
+    return { alert, point: null, series: [] };
+  }
+  const start = createdAt.getTime() - windowMinutes * 60_000;
+  const end = createdAt.getTime() + windowMinutes * 60_000;
+  let rows: HostHistoryPoint[];
+  try {
+    rows = fetchHostHistory(db, alert.host_name, {
+      rangeKey: '24h',
+      tz: opts.tz ?? 'UTC',
+      now: new Date(end),
+    });
+  } catch {
+    return { alert, point: null, series: [] };
+  }
+  const series = rows.filter((row) => {
+    const at = Date.parse(row.t);
+    return Number.isFinite(at) && at >= start && at <= end;
+  });
+  let point: HostHistoryPoint | null = null;
+  for (const row of series) {
+    if (Date.parse(row.t) <= createdAt.getTime()) {
+      point = row;
+    } else {
+      break;
+    }
+  }
+  return { alert, point, series };
+}

@@ -112,6 +112,7 @@ import {
   evaluateDiskAlerts as defaultEvaluateDiskAlerts,
   effectiveThresholds,
   evaluateAvailabilityAlerts,
+  evaluateCapacityAlerts,
   evaluateOfflineAlerts,
   evaluateStaleAlerts,
   evaluateSystemAlerts,
@@ -250,6 +251,15 @@ export interface SchedulerWiringDeps {
   alertEngine?: DiskPollAlertEngine | null;
   /** Replacement for the P5 `users/collection.ts` `runUserScan`. */
   runUserScan?: (options: RunUserScanOptions) => Promise<ScanSummary>;
+  /** Replacement for the SLA escalation sweep (tests record invocations). */
+  escalateAlerts?: (db: SqliteDatabase, settings: Settings, now: Date) => Promise<number>;
+  /** Replacement for `collect/capacity.ts` `buildCapacityForecasts`. */
+  capacityForecasts?: (
+    db: SqliteDatabase,
+    config: AppConfig,
+    settings: Settings,
+    now: Date,
+  ) => Promise<import('../collect/capacity').HostCapacityForecast[]>;
 }
 
 /**
@@ -755,6 +765,7 @@ async function buildDefaultAlertEngine(
       silences: new SilenceRegistry(db),
       hostGroups,
       perHostRules: config.servers ?? [],
+      recordSilenced: true,
     });
   } catch (error) {
     console.error('初始化告警引擎失败', error);
@@ -939,7 +950,7 @@ export function buildUserScanTask(
     name: 'user-scan',
     intervalSeconds,
     run: async () => {
-      const summary = await runScan({ db, config });
+      const summary = await runScan({ db, config, alertEngine: deps.alertEngine ?? null });
       return `user scan: ${summary.hosts_done}/${summary.hosts_total} host(s), ${summary.accounts} account(s), ${summary.hosts_failed} failed`;
     },
   };
@@ -1115,6 +1126,93 @@ function fileSize(path: string): number {
 }
 
 /** Daily storage-size sample (P2-4 growth trend). */
+async function defaultEscalateAlerts(
+  db: SqliteDatabase,
+  settings: Settings,
+  now: Date,
+): Promise<number> {
+  const { runAlertEscalation } = await import('../alerts/escalation');
+  const { createNotifierFromTask5 } = await import('../alerts/engine');
+  const alerts = section(settings, 'alerts') as unknown as import('../alerts/engine').AlertsConfig;
+  const notifier = createNotifierFromTask5({ smtp: resolveSmtpConfig(db, settings) });
+  return runAlertEscalation(db, alerts, notifier, { now });
+}
+
+async function defaultCapacityForecasts(
+  db: SqliteDatabase,
+  config: AppConfig,
+  settings: Settings,
+  now: Date,
+): Promise<import('../collect/capacity').HostCapacityForecast[]> {
+  const { buildCapacityForecasts } = await import('../collect/capacity');
+  const tz = readString(section(settings, 'monitoring'), 'timezone', 'UTC') || 'UTC';
+  return buildCapacityForecasts(db, config.servers ?? [], { tz, now, days: 30 });
+}
+
+/** `capacity-alert` — every six hours, warn before disks/memory fill up. */
+function buildCapacityAlertTask(
+  db: SqliteDatabase,
+  config: AppConfig,
+  settings: Settings,
+  deps: SchedulerWiringDeps,
+): ScheduledTask {
+  const alerts = section(settings, 'alerts');
+  const days = readNumber(alerts, 'capacity_alert_days') ?? 7;
+  const clock = deps.now ?? (() => new Date());
+  const engine = deps.alertEngine;
+  return {
+    name: 'capacity-alert',
+    intervalSeconds: 21_600,
+    run: async () => {
+      if (engine === undefined || engine === null) {
+        return 'skipped: no alert engine';
+      }
+      const forecasts = deps.capacityForecasts
+        ? await deps.capacityForecasts(db, config, settings, clock())
+        : await defaultCapacityForecasts(db, config, settings, clock());
+      let count = 0;
+      for (const host of forecasts) {
+        const events = evaluateCapacityAlerts(host.host_name, host.metrics, { days });
+        count += events.length;
+        if (events.length > 0) {
+          await engine.process(events);
+        }
+        if (engine.resolve_missing) {
+          await engine.resolve_missing(
+            host.host_name,
+            events.map((event) => event.fingerprint),
+            { category: 'capacity', notify: true },
+          );
+        }
+      }
+      return count > 0 ? `capacity alerts: ${count}` : 'no capacity alerts';
+    },
+  };
+}
+
+/** `alert-escalate` — every minute, notify alerts that missed their SLA. */
+function buildAlertEscalateTask(
+  db: SqliteDatabase,
+  settings: Settings,
+  deps: SchedulerWiringDeps,
+): ScheduledTask {
+  const alerts = section(settings, 'alerts');
+  const enabled = readBoolean(alerts, 'escalation_enabled', true);
+  const clock = deps.now ?? (() => new Date());
+  const escalate = deps.escalateAlerts ?? defaultEscalateAlerts;
+  return {
+    name: 'alert-escalate',
+    intervalSeconds: 60,
+    run: async () => {
+      if (!enabled) {
+        return 'skipped: escalation disabled';
+      }
+      const count = await escalate(db, settings, clock());
+      return count > 0 ? `escalated ${count} alert(s)` : 'no due escalations';
+    },
+  };
+}
+
 function buildStorageSampleTask(db: SqliteDatabase, config: AppConfig, deps: SchedulerWiringDeps): ScheduledTask {
   return {
     name: 'storage-sample',
@@ -1240,6 +1338,12 @@ export function buildScheduledTasks(options: BuildScheduledTasksOptions): Schedu
     tasks.push(buildUserScanTask(db, config, settings, sharedDeps));
   }
 
+  if (readBoolean(section(settings, 'alerts'), 'escalation_enabled', true)) {
+    tasks.push(buildAlertEscalateTask(db, settings, deps));
+  }
+  if (readBoolean(section(settings, 'alerts'), 'capacity_alert_enabled', true)) {
+    tasks.push(buildCapacityAlertTask(db, config, settings, sharedDeps));
+  }
   tasks.push(buildPruneTask(db, config, settings, deps));
   tasks.push(buildStorageSampleTask(db, config, deps));
 

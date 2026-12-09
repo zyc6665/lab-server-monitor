@@ -66,6 +66,14 @@ export interface AlertRow {
   status: string | null;
   notified_channels: string | null;
   ack_at: string | null;
+  assignee: string | null;
+  acknowledged_by: string | null;
+  resolved_at: string | null;
+  suppressed: number;
+  suppressed_reason: string | null;
+  escalated_at: string | null;
+  sla_due_at: string | null;
+  note: string | null;
 }
 
 /** A stored `alert_silences` row, keyed exactly like the Python dict. */
@@ -108,12 +116,25 @@ export interface InsertAlertOptions {
    * ISO-8601 UTC). Defaults to the current UTC instant.
    */
   createdAt?: Date | string | null;
+  /** Stored row status; defaults to `active`. */
+  status?: string;
+  /** Marks a row as suppressed by a maintenance window. */
+  suppressed?: boolean;
+  suppressedReason?: string | null;
+  /** SLA deadline; when omitted no deadline is stored. */
+  slaDueAt?: Date | string | null;
+  assignee?: string | null;
 }
 
 /** Options for {@link null} — kept separate for descriptive naming. */
 export interface ListAlertsOptions {
   status?: string | null;
   since?: Date | string | null;
+  /** Inclusive upper bound on `created_at`. */
+  until?: Date | string | null;
+  assignee?: string | null;
+  category?: string | null;
+  host?: string | null;
   limit?: number;
 }
 
@@ -338,11 +359,13 @@ export function insertAlert(
       ? nowIsoUtc()
       : toIsoUtc(opts.createdAt);
 
+  const status = opts.status ?? 'active';
+  const suppressed = opts.suppressed === true ? 1 : 0;
   const insert = db.prepare(
     `INSERT INTO alerts
        (created_at, host_name, category, severity, title, message,
-        fingerprint, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'active')`,
+        fingerprint, status, suppressed, suppressed_reason, sla_due_at, assignee)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
 
   const run = db.transaction(() => {
@@ -354,6 +377,11 @@ export function insertAlert(
       event.title,
       event.message,
       event.fingerprint,
+      status,
+      suppressed,
+      opts.suppressedReason ?? null,
+      opts.slaDueAt === null || opts.slaDueAt === undefined ? null : toIsoUtc(opts.slaDueAt),
+      opts.assignee ?? null,
     );
     return Number(info.lastInsertRowid);
   });
@@ -390,6 +418,144 @@ export function updateAlert(
 
   values.push(alertId);
   db.prepare(`UPDATE alerts SET ${assignments.join(', ')} WHERE id = ?`).run(...values);
+}
+
+/** Returns one alert by id, or `null` when it does not exist. */
+export function getAlert(db: SqliteDatabase, alertId: number): AlertRow | null {
+  try {
+    const row = db.prepare('SELECT * FROM alerts WHERE id = ?').get(alertId) as
+      | AlertRow
+      | undefined;
+    return row ?? null;
+  } catch (err) {
+    if (isMissingTable(err)) {
+      return null;
+    }
+    throw err;
+  }
+}
+
+function isoOrNow(value: Date | string | undefined): string {
+  return value === undefined ? nowIsoUtc() : toIsoUtc(value);
+}
+
+/** Assigns (or clears) the alert owner. */
+export function assignAlert(
+  db: SqliteDatabase,
+  alertId: number,
+  assignee: string | null,
+  opts: { by?: string; now?: Date } = {},
+): void {
+  db.prepare('UPDATE alerts SET assignee = ? WHERE id = ?').run(assignee, alertId);
+  void opts;
+}
+
+/** Moves an alert to `acknowledged`, recording who/when and optional metadata. */
+export function acknowledgeAlert(
+  db: SqliteDatabase,
+  alertId: number,
+  opts: { by: string; assignee?: string | null; note?: string | null; now?: Date },
+): void {
+  const assignments = ['status = ?', 'ack_at = ?', 'acknowledged_by = ?'];
+  const values: Array<string | number> = ['acknowledged', isoOrNow(opts.now), opts.by];
+  if (opts.assignee !== undefined) {
+    assignments.push('assignee = ?');
+    values.push(opts.assignee as string);
+  }
+  if (opts.note !== undefined && opts.note !== null) {
+    assignments.push('note = ?');
+    values.push(opts.note);
+  }
+  values.push(alertId);
+  db.prepare(`UPDATE alerts SET ${assignments.join(', ')} WHERE id = ?`).run(...values);
+}
+
+/** Moves an alert to `resolved`, recording when and an optional closing note. */
+export function resolveAlert(
+  db: SqliteDatabase,
+  alertId: number,
+  opts: { by?: string; note?: string | null; now?: Date } = {},
+): void {
+  const assignments = ['status = ?', 'resolved_at = ?'];
+  const values: Array<string | number> = ['resolved', isoOrNow(opts.now)];
+  if (opts.note !== undefined && opts.note !== null) {
+    assignments.push('note = ?');
+    values.push(opts.note);
+  }
+  values.push(alertId);
+  db.prepare(`UPDATE alerts SET ${assignments.join(', ')} WHERE id = ?`).run(...values);
+}
+
+/** Records a one-shot escalation, optionally taking ownership of the alert. */
+export function markAlertEscalated(
+  db: SqliteDatabase,
+  alertId: number,
+  opts: { at?: Date | string; assignee?: string | null } = {},
+): void {
+  const assignments = ['escalated_at = ?'];
+  const values: Array<string | number> = [isoOrNow(opts.at)];
+  if (opts.assignee !== undefined && opts.assignee !== null && opts.assignee !== '') {
+    assignments.push('assignee = ?');
+    values.push(opts.assignee);
+  }
+  values.push(alertId);
+  db.prepare(`UPDATE alerts SET ${assignments.join(', ')} WHERE id = ?`).run(...values);
+}
+
+/** Replaces the free-form operator note on an alert. */
+export function setAlertNote(db: SqliteDatabase, alertId: number, note: string | null): void {
+  db.prepare('UPDATE alerts SET note = ? WHERE id = ?').run(note, alertId);
+}
+
+/** One derived workflow event for an alert. */
+export interface AlertTimelineEntry {
+  at: string;
+  kind: 'created' | 'assigned' | 'acknowledged' | 'escalated' | 'resolved';
+  actor: string | null;
+  detail: string | null;
+}
+
+/**
+ * Derives the alert workflow timeline from its own columns. Assignment time is
+ * not stored separately, so the assigned entry shares the acknowledgement (or
+ * creation) instant; the ordering is stable for equal timestamps.
+ */
+export function listAlertTimeline(db: SqliteDatabase, alertId: number): AlertTimelineEntry[] {
+  const row = getAlert(db, alertId);
+  if (row === null) {
+    return [];
+  }
+  const entries: AlertTimelineEntry[] = [
+    { at: row.created_at, kind: 'created', actor: null, detail: row.title },
+  ];
+  if (row.assignee) {
+    entries.push({
+      at: row.ack_at ?? row.created_at,
+      kind: 'assigned',
+      actor: row.acknowledged_by,
+      detail: row.assignee,
+    });
+  }
+  if (row.ack_at) {
+    entries.push({
+      at: row.ack_at,
+      kind: 'acknowledged',
+      actor: row.acknowledged_by,
+      detail: row.note,
+    });
+  }
+  if (row.escalated_at) {
+    entries.push({ at: row.escalated_at, kind: 'escalated', actor: null, detail: null });
+  }
+  if (row.resolved_at) {
+    entries.push({
+      at: row.resolved_at,
+      kind: 'resolved',
+      actor: null,
+      detail: row.note,
+    });
+  }
+  return entries;
 }
 
 /**
@@ -487,6 +653,23 @@ export function listAlerts(db: SqliteDatabase, opts: ListAlertsOptions = {}): Al
   if (since !== null) {
     clauses.push('created_at >= ?');
     params.push(since);
+  }
+  const until = normaliseSince(opts.until);
+  if (until !== null) {
+    clauses.push('created_at <= ?');
+    params.push(until);
+  }
+  if (opts.assignee !== null && opts.assignee !== undefined) {
+    clauses.push('assignee = ?');
+    params.push(opts.assignee);
+  }
+  if (opts.category !== null && opts.category !== undefined) {
+    clauses.push('category = ?');
+    params.push(opts.category);
+  }
+  if (opts.host !== null && opts.host !== undefined) {
+    clauses.push('host_name = ?');
+    params.push(opts.host);
   }
   let sql = 'SELECT * FROM alerts';
   if (clauses.length > 0) {

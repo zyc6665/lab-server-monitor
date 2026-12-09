@@ -60,6 +60,12 @@ describe('DEFAULT_SETTINGS', () => {
       offline_failures: 2,
       aggregate_by_host: true,
       notify_on_recovery: true,
+      escalation_enabled: true,
+      escalation_critical_minutes: 15,
+      escalation_warning_minutes: 60,
+      escalation_assignee: '',
+      capacity_alert_enabled: true,
+      capacity_alert_days: 7,
       consecutive_periods: 2,
       thresholds: {
         cpu_percent: 90,

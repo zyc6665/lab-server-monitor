@@ -24,7 +24,7 @@ import Database from 'better-sqlite3';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 
-import { CREATE_STATEMENTS, SCHEMA_VERSION } from './schema';
+import { ALERT_V2_INDEX_STATEMENTS, CREATE_STATEMENTS, SCHEMA_VERSION } from './schema';
 
 type SqliteDatabase = import('better-sqlite3').Database;
 
@@ -121,6 +121,28 @@ export function migrateLegacy(
     if (!metricColumns.has('temperature_c')) {
       db.exec('ALTER TABLE host_metrics_history ADD COLUMN temperature_c REAL');
       addedColumns.push('host_metrics_history.temperature_c');
+    }
+
+    // Step 2b: alerts v2 workflow columns (all nullable; v1 databases only).
+    const alertColumns = tableColumns(db, 'alerts');
+    for (const [column, ddl] of [
+      ['assignee', 'TEXT'],
+      ['acknowledged_by', 'TEXT'],
+      ['resolved_at', 'TEXT'],
+      ['suppressed', 'INTEGER DEFAULT 0'],
+      ['suppressed_reason', 'TEXT'],
+      ['escalated_at', 'TEXT'],
+      ['sla_due_at', 'TEXT'],
+      ['note', 'TEXT'],
+    ] as const) {
+      if (!alertColumns.has(column)) {
+        db.exec(`ALTER TABLE alerts ADD COLUMN ${column} ${ddl}`);
+        addedColumns.push(`alerts.${column}`);
+      }
+    }
+
+    for (const statement of ALERT_V2_INDEX_STATEMENTS) {
+      db.exec(statement);
     }
 
     // Step 3: host_user_snapshot.usage_readable (base.py:455).

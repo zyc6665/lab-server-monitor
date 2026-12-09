@@ -884,3 +884,57 @@ export function recoveryEvent(hostName: string, category: string): AlertEvent {
     fingerprint: fingerprintFor('recovery', hostName, category),
   });
 }
+
+// ---------------------------------------------------------------------------
+// Capacity rules
+// ---------------------------------------------------------------------------
+
+export interface CapacityRuleOptions {
+  /** Alert when the forecast reaches the threshold within this many days. */
+  days?: number;
+}
+
+/**
+ * Forecast-driven capacity alerts. `critical` forecasts always fire; `warning`
+ * forecasts fire when they land within `days` (default 7). Stable or
+ * insufficient-data metrics never fire.
+ */
+export function evaluateCapacityAlerts(
+  hostName: string,
+  forecasts: ReadonlyArray<{
+    key: string;
+    label?: string;
+    current?: number | null;
+    days_to_threshold: number | null;
+    status: string;
+    threshold: number;
+  }>,
+  options: CapacityRuleOptions = {},
+): AlertEvent[] {
+  const days = Number(options.days ?? 7);
+  const horizon = Number.isFinite(days) && days > 0 ? days : 7;
+  const events: AlertEvent[] = [];
+  for (const item of forecasts) {
+    if (item.status === 'insufficient_data' || item.status === 'stable') {
+      continue;
+    }
+    const due = item.days_to_threshold;
+    const withinHorizon = typeof due === 'number' && Number.isFinite(due) && due <= horizon;
+    if (item.status !== 'critical' && !withinHorizon) {
+      continue;
+    }
+    const label = item.label ?? item.key;
+    const when = due === null || !Number.isFinite(due) ? '即将' : `约 ${Math.max(0, due)} 天后`;
+    events.push(
+      makeEvent({
+        host_name: hostName,
+        category: 'capacity',
+        severity: 'warning',
+        title: `${hostName} ${label}容量预警`,
+        message: `${hostName} 的${label}当前 ${item.current ?? '—'}，预计${when}触达阈值 ${item.threshold}。`,
+        fingerprint: fingerprintFor('capacity', hostName, item.key),
+      }),
+    );
+  }
+  return events;
+}

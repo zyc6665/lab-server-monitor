@@ -45,12 +45,14 @@ import { nowIsoUtc } from '../storage/time';
 import {
   appendUserUsageHistory,
   getHostUserSnapshot,
+  getUserBaseline,
   getUserScanState,
   saveHostUserScanResult,
   saveUserScanState,
   type UserAccountInput,
   type UserRow,
 } from '../storage/users';
+import { evaluateUserAlerts, type AlertEvent } from '../alerts/rules';
 import {
   collectHostUsers,
   type CollectHostUsersOptions,
@@ -116,6 +118,16 @@ export interface ScanProgressUpdate {
   accounts_total?: number;
 }
 
+/** Minimal engine surface used to reconcile user alerts after a scan. */
+export interface UserAlertEngine {
+  process(events: AlertEvent[]): Promise<readonly AlertEvent[]> | readonly AlertEvent[];
+  resolve_missing?(
+    hostName: string,
+    fingerprints: readonly string[],
+    options?: { category?: string; notify?: boolean },
+  ): unknown | Promise<unknown>;
+}
+
 export type ScanProgress = (update: ScanProgressUpdate) => void;
 
 /** The injectable host-scanner (defaults to {@link collectHostUsers}). */
@@ -147,6 +159,8 @@ export interface RunUserScanOptions {
   forceUsage?: boolean;
   /** Optional live progress sink. */
   progress?: ScanProgress | null;
+  /** Shared alert engine; user alerts are skipped when omitted. */
+  alertEngine?: UserAlertEngine | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -413,6 +427,7 @@ interface ScanHostParams {
   momentIso: string;
   forceUsage: boolean;
   reportProgress: ScanProgress | null;
+  alertEngine?: UserAlertEngine | null;
 }
 
 /**
@@ -421,8 +436,18 @@ interface ScanHostParams {
  * and persists the outcome. Returns the normalised accounts.
  */
 async function scanHost(params: ScanHostParams): Promise<HostUserAccount[]> {
-  const { db, host, monitoring, runner, scan, moment, momentIso, forceUsage, reportProgress } =
-    params;
+  const {
+    db,
+    host,
+    monitoring,
+    runner,
+    scan,
+    moment,
+    momentIso,
+    forceUsage,
+    reportProgress,
+    alertEngine,
+  } = params;
   const interval = monitoring.usageIntervalSeconds;
 
   const lastState = getUserScanState(db, host.name);
@@ -512,6 +537,8 @@ async function scanHost(params: ScanHostParams): Promise<HostUserAccount[]> {
 
   const inputs = normalized.map(accountToInput);
 
+  const baselineRows = getUserBaseline(db, host.name);
+
   if (firstScan) {
     // First scan is silent: seed the baseline without emitting alerts.
     saveHostUserScanResult(db, host.name, inputs, {
@@ -528,9 +555,66 @@ async function scanHost(params: ScanHostParams): Promise<HostUserAccount[]> {
     usageRefreshed: result.usageRefreshed,
   });
   appendUserUsageHistory(db, host.name, inputs, { now: moment });
-  // Alert-engine reconciliation (Python's `engine.process` / `resolve_missing`)
-  // is intentionally omitted — see the module-level "deliberate differences".
+  if (alertEngine) {
+    try {
+      await reconcileUserAlerts(host.name, normalized, baselineRows, momentIso, alertEngine);
+    } catch (error) {
+      console.error('用户告警处理失败', host.name, error);
+    }
+  }
   return normalized;
+}
+
+/**
+ * Emits user alerts for one host and resolves the ones that no longer hold.
+ * `user-added` is a one-shot announcement and is excluded from automatic
+ * resolution so it disappears only through retention.
+ */
+async function reconcileUserAlerts(
+  hostName: string,
+  accounts: readonly HostUserAccount[],
+  baselineRows: readonly UserRow[],
+  now: string,
+  engine: UserAlertEngine,
+): Promise<void> {
+  const baseline = new Map<string, UserRow>();
+  for (const row of baselineRows) {
+    baseline.set(String(row.username), row);
+  }
+  const present = new Set(accounts.map((account) => account.username));
+  const events: AlertEvent[] = [];
+  const fingerprints: string[] = [];
+
+  for (const account of accounts) {
+    const accountEvents = evaluateUserAlerts(account, {
+      inBaseline: baseline.has(account.username),
+      missing: false,
+    });
+    for (const event of accountEvents) {
+      events.push(event);
+      if (!event.fingerprint.startsWith('user-added:')) {
+        fingerprints.push(event.fingerprint);
+      }
+    }
+  }
+
+  for (const row of baselineRows) {
+    const username = String(row.username);
+    if (present.has(username)) continue;
+    const account = accountFromBaseline(hostName, row, now);
+    const missingEvents = evaluateUserAlerts(account, { inBaseline: true, missing: true });
+    for (const event of missingEvents) {
+      events.push(event);
+      fingerprints.push(event.fingerprint);
+    }
+  }
+
+  if (events.length > 0) {
+    await engine.process(events);
+  }
+  if (typeof engine.resolve_missing === 'function') {
+    await engine.resolve_missing(hostName, fingerprints, { category: 'user', notify: true });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -628,6 +712,7 @@ export async function runUserScan(options: RunUserScanOptions): Promise<ScanSumm
         momentIso,
         forceUsage,
         reportProgress: progress ? reportAccountProgress : null,
+        alertEngine: options.alertEngine ?? null,
       });
       hostsDone += 1;
       accountsTotal += scanned.length;

@@ -212,6 +212,14 @@ describe('migrateLegacy: fixture copy', () => {
       'host_metrics_history.net_rx_bytes',
       'host_metrics_history.net_tx_bytes',
       'host_metrics_history.temperature_c',
+      'alerts.assignee',
+      'alerts.acknowledged_by',
+      'alerts.resolved_at',
+      'alerts.suppressed',
+      'alerts.suppressed_reason',
+      'alerts.escalated_at',
+      'alerts.sla_due_at',
+      'alerts.note',
       'host_user_snapshot.usage_readable',
     ]);
     expect(result.rebuiltDailySummary).toBe(true);
@@ -366,6 +374,14 @@ describe.skipIf(!existsSync(REAL_DB_PATH))('real data/servermonitor.db copy', ()
       'host_metrics_history.net_rx_bytes',
       'host_metrics_history.net_tx_bytes',
       'host_metrics_history.temperature_c',
+      'alerts.assignee',
+      'alerts.acknowledged_by',
+      'alerts.resolved_at',
+      'alerts.suppressed',
+      'alerts.suppressed_reason',
+      'alerts.escalated_at',
+      'alerts.sla_due_at',
+      'alerts.note',
     ]);
     expect(journalMode(db)).toBe('wal');
     expect(userVersion(db)).toBe(SCHEMA_VERSION);

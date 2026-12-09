@@ -26,13 +26,25 @@ type SqliteDatabase = import('better-sqlite3').Database;
  * Node-side initial version (the full 20-table DDL below). Task 3's migration
  * runner bumps it when a legacy database is upgraded.
  */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 /**
  * Every `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS` statement
  * from `base.py`, flattened one statement per array entry and kept in
  * dependency order. 20 tables + 16 indexes = 36 statements.
  */
+/**
+ * Indexes that depend on `alerts` v2 columns. They are created after the
+ * migration has added those columns, never in the base DDL batch (a legacy
+ * `alerts` table would otherwise make `CREATE INDEX` fail).
+ */
+export const ALERT_V2_INDEX_STATEMENTS: string[] = [
+  `CREATE INDEX IF NOT EXISTS idx_alerts_assignee_status
+    ON alerts(assignee, status);`,
+  `CREATE INDEX IF NOT EXISTS idx_alerts_sla
+    ON alerts(status, sla_due_at);`,
+];
+
 export const CREATE_STATEMENTS: string[] = [
   // --- base.py:_CREATE_TABLE_SQL -------------------------------------------
   `CREATE TABLE IF NOT EXISTS host_metrics_history (
@@ -134,7 +146,15 @@ export const CREATE_STATEMENTS: string[] = [
     fingerprint TEXT,
     status TEXT DEFAULT 'active',
     notified_channels TEXT,
-    ack_at TEXT
+    ack_at TEXT,
+    assignee TEXT,
+    acknowledged_by TEXT,
+    resolved_at TEXT,
+    suppressed INTEGER DEFAULT 0,
+    suppressed_reason TEXT,
+    escalated_at TEXT,
+    sla_due_at TEXT,
+    note TEXT
 );`,
   `CREATE TABLE IF NOT EXISTS task_state (
     task_name TEXT PRIMARY KEY,
@@ -420,6 +440,9 @@ export function initSchema(db: SqliteDatabase, opts: InitSchemaOptions = {}): vo
 
   const apply = db.transaction(() => {
     for (const statement of CREATE_STATEMENTS) {
+      db.exec(statement);
+    }
+    for (const statement of ALERT_V2_INDEX_STATEMENTS) {
       db.exec(statement);
     }
     db.pragma(`user_version = ${SCHEMA_VERSION}`);

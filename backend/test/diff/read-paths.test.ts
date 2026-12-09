@@ -10,7 +10,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { listAlerts } from '../../src/storage/alerts';
+import { listAlerts, type AlertRow } from '../../src/storage/alerts';
 import { openDatabase } from '../../src/storage/db';
 import { getAllHostSnapshots, getHostSnapshot } from '../../src/storage/hosts';
 import { fetchDailyPointsForWeek, fetchHostHistory } from '../../src/storage/metrics-read';
@@ -28,6 +28,22 @@ const describePython = describe;
 /** Clock injected into the metrics readers so cutoffs are reproducible. */
 const NOW = new Date('2026-01-15T12:00:00.000Z');
 const NOW_ISO = '2026-01-15T12:00:00+00:00';
+
+/** Drops the additive v2 workflow columns the Python oracle does not have. */
+function legacyAlert(row: AlertRow): Record<string, unknown> {
+  const {
+    assignee: _assignee,
+    acknowledged_by: _acknowledgedBy,
+    resolved_at: _resolvedAt,
+    suppressed: _suppressed,
+    suppressed_reason: _suppressedReason,
+    escalated_at: _escalatedAt,
+    sla_due_at: _slaDueAt,
+    note: _note,
+    ...rest
+  } = row;
+  return rest;
+}
 
 let fixture: Fixture | null = null;
 
@@ -87,11 +103,11 @@ describePython('storage read paths: Node vs Python oracle', () => {
   it('alerts list (all + status filter + limit)', async () => {
     const { dbPath } = useFixture();
     const cases: QueryCase[] = [
-      { name: 'alerts_all', python: { op: 'alerts' }, node: (db) => listAlerts(db) },
+      { name: 'alerts_all', python: { op: 'alerts' }, node: (db) => listAlerts(db).map(legacyAlert) },
       {
         name: 'alerts_active_top2',
         python: { op: 'alerts', args: { status: 'active', limit: 2 } },
-        node: (db) => listAlerts(db, { status: 'active', limit: 2 }),
+        node: (db) => listAlerts(db, { status: 'active', limit: 2 }).map(legacyAlert),
       },
     ];
     expect(await runDiff(dbPath, cases)).toEqual([]);

@@ -49,6 +49,12 @@ export interface AddSilenceOptions {
   writable?: boolean;
   /** Known hosts, so a `group` scope can resolve to concrete host names. */
   hosts?: ReadonlyArray<SilenceHost> | Record<string, string | null | undefined>;
+  /**
+   * Whether creating the silence also resolves the open alerts it covers.
+   * Defaults to true (legacy silence behaviour); maintenance windows pass false
+   * so the incident stays open while notifications are muted.
+   */
+  resolveOpen?: boolean;
 }
 
 export interface ListSilencesOptions {
@@ -152,7 +158,9 @@ export function addSilence(
   }
 
   const id = insertSilence(db, scopeKind, scopeValue, String(reason ?? ''), start, end, createdBy);
-  resolveOpenAlerts(db, scopeKind, scopeValue, options.hosts);
+  if (options.resolveOpen !== false) {
+    resolveOpenAlerts(db, scopeKind, scopeValue, options.hosts);
+  }
   return id;
 }
 

@@ -50,11 +50,18 @@ import {
 import type { AlertEvent } from '../../alerts/rules';
 import type { SmtpConfig } from '../../alerts/mailer';
 import {
+  acknowledgeAlert,
+  assignAlert,
   countAlertsByStatus,
+  getAlert,
+  listAlertTimeline,
   listAlerts,
+  resolveAlert,
+  setAlertNote,
   updateAlert,
   type AlertRow,
 } from '../../storage/alerts';
+import { fetchAlertContext } from '../../storage/metrics-read';
 import {
   listDeliveryFailures,
   recordDeliveryFailure,
@@ -331,10 +338,24 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
       }
       const since = alertRangeSince(rangeKey);
       const timeZone = readTimezone(db);
-      const alerts = localizeAlerts(listAlerts(db, { status, since }), timeZone);
+      const assignee = String(firstQuery(req.query.assignee) ?? '').trim() || null;
+      const category = String(firstQuery(req.query.category) ?? '').trim() || null;
+      const host = String(firstQuery(req.query.host) ?? '').trim() || null;
+      const from = String(firstQuery(req.query.from) ?? '').trim() || null;
+      const to = String(firstQuery(req.query.to) ?? '').trim() || null;
+      const rows = listAlerts(db, {
+        status,
+        since: from ?? since,
+        until: to,
+        assignee,
+        category,
+        host,
+      });
+      const alerts = localizeAlerts(rows, timeZone);
       res.json({
         alerts,
         counts: countAlertsByStatus(db, { since }),
+        assignees: [...new Set(rows.map((row) => row.assignee).filter((value): value is string => Boolean(value)))].sort(),
         notifications: readNotificationSettings(db),
       });
     }),
@@ -502,12 +523,183 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
     }),
   );
 
+  // --- Maintenance windows (silences that keep alerts open) --------------
+
+  app.post(
+    ENDPOINTS.api_add_maintenance,
+    wrap((req, res) => {
+      if (!isWritable()) {
+        res.status(409).json({ error: 'settings_not_writable' });
+        return;
+      }
+      const payload = jsonBody(req);
+      if (!isPlainObject(payload)) {
+        res.status(400).json({ error: 'invalid_payload' });
+        return;
+      }
+      const scopeType = typeof payload.scope_type === 'string' ? payload.scope_type : '';
+      const scope = typeof payload.scope === 'string' ? payload.scope : null;
+      const reason = typeof payload.reason === 'string' ? payload.reason.trim() : '';
+      const startsAt = typeof payload.starts_at === 'string' ? payload.starts_at : '';
+      const endsAt = typeof payload.ends_at === 'string' ? payload.ends_at : '';
+      if (!reason || !startsAt || !endsAt) {
+        res.status(400).json({ error: 'invalid_payload' });
+        return;
+      }
+      try {
+        const id = addSilence(
+          db,
+          scopeType,
+          scope,
+          reason,
+          startsAt,
+          endsAt,
+          currentUser(req),
+          { writable: true, hosts: hosts(), resolveOpen: false },
+        );
+        res.json({ ok: true, id });
+      } catch (err) {
+        if (err instanceof SilencesError) {
+          res.status(400).json({ error: err.message });
+          return;
+        }
+        throw err;
+      }
+    }),
+  );
+
+  app.delete(
+    routePath(ENDPOINTS.api_delete_maintenance),
+    wrap((req, res) => {
+      if (!isWritable()) {
+        res.status(409).json({ error: 'settings_not_writable' });
+        return;
+      }
+      const silenceId = intParam(req.params.silence_id);
+      if (silenceId === null || !deleteSilence(db, silenceId)) {
+        res.status(404).json({ error: 'not_found' });
+        return;
+      }
+      res.json({ ok: true });
+    }),
+  );
+
+  // --- Alert workflow (detail / assign / ack / resolve / note) -----------
+
+  app.get(
+    routePath(ENDPOINTS.api_alert_detail),
+    wrap((req, res) => {
+      const alertId = intParam(req.params.alert_id);
+      const row = alertId === null ? null : getAlert(db, alertId);
+      if (row === null || alertId === null) {
+        res.status(404).json({ error: 'not_found' });
+        return;
+      }
+      const timeZone = readTimezone(db);
+      res.json({
+        alert: localizeAlerts([row], timeZone)[0],
+        timeline: listAlertTimeline(db, alertId),
+      });
+    }),
+  );
+
+  app.get(
+    routePath(ENDPOINTS.api_alert_context),
+    wrap((req, res) => {
+      const alertId = intParam(req.params.alert_id);
+      const row = alertId === null ? null : getAlert(db, alertId);
+      if (row === null || alertId === null) {
+        res.status(404).json({ error: 'not_found' });
+        return;
+      }
+      const windowRaw = intParam(req.query.window_minutes as string | string[] | undefined);
+      const windowMinutes = windowRaw === null ? 30 : Math.max(1, Math.min(1440, windowRaw));
+      const context = fetchAlertContext(db, row, {
+        windowMinutes,
+        tz: readTimezone(db),
+      });
+      res.json({
+        alert: localizeAlerts([row], readTimezone(db))[0],
+        point: context.point,
+        series: context.series,
+        timeline: listAlertTimeline(db, alertId),
+      });
+    }),
+  );
+
+  app.post(
+    routePath(ENDPOINTS.api_assign_alert),
+    wrap((req, res) => {
+      const alertId = intParam(req.params.alert_id);
+      if (alertId === null || getAlert(db, alertId) === null) {
+        res.status(404).json({ error: 'not_found' });
+        return;
+      }
+      const payload = jsonBody(req);
+      if (!isPlainObject(payload)) {
+        res.status(400).json({ error: 'invalid_payload' });
+        return;
+      }
+      const raw = payload.assignee;
+      if (raw !== null && raw !== undefined && typeof raw !== 'string') {
+        res.status(400).json({ error: 'invalid_payload' });
+        return;
+      }
+      assignAlert(db, alertId, typeof raw === 'string' ? raw.trim() || null : null, {
+        by: currentUser(req) ?? undefined,
+      });
+      res.json({ ok: true });
+    }),
+  );
+
+  app.post(
+    routePath(ENDPOINTS.api_resolve_alert),
+    wrap((req, res) => {
+      const alertId = intParam(req.params.alert_id);
+      if (alertId === null || getAlert(db, alertId) === null) {
+        res.status(404).json({ error: 'not_found' });
+        return;
+      }
+      const payload = jsonBody(req);
+      const note = isPlainObject(payload) && typeof payload.note === 'string' ? payload.note : null;
+      resolveAlert(db, alertId, { by: currentUser(req) ?? undefined, note });
+      res.json({ ok: true });
+    }),
+  );
+
+  app.post(
+    routePath(ENDPOINTS.api_note_alert),
+    wrap((req, res) => {
+      const alertId = intParam(req.params.alert_id);
+      if (alertId === null || getAlert(db, alertId) === null) {
+        res.status(404).json({ error: 'not_found' });
+        return;
+      }
+      const payload = jsonBody(req);
+      if (!isPlainObject(payload) || typeof payload.note !== 'string') {
+        res.status(400).json({ error: 'invalid_payload' });
+        return;
+      }
+      setAlertNote(db, alertId, payload.note);
+      res.json({ ok: true });
+    }),
+  );
+
   app.post(
     routePath(ENDPOINTS.api_ack_alert),
     wrap((req, res) => {
       const alertId = intParam(req.params.alert_id);
       if (alertId !== null) {
-        updateAlert(db, alertId, { status: 'acknowledged', ackAt: nowIsoUtc() });
+        const payload = jsonBody(req);
+        const body = isPlainObject(payload) ? payload : {};
+        const assignee = typeof body.assignee === 'string' ? body.assignee : undefined;
+        const note = typeof body.note === 'string' ? body.note : undefined;
+        acknowledgeAlert(db, alertId, {
+          by: currentUser(req) ?? 'admin',
+          assignee,
+          note,
+          now: new Date(),
+        });
       }
       res.json({ ok: true });
     }),

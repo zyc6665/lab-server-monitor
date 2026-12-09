@@ -439,6 +439,27 @@ export const SETTINGS_SCHEMA: Record<string, SectionSpec> = {
       offline_failures: monField('integer', 2),
       aggregate_by_host: monField('boolean', true),
       notify_on_recovery: monField('boolean', true),
+      escalation_enabled: monField('boolean', true),
+      escalation_critical_minutes: monField('integer', 15, {
+        label: 'alerts.escalation_critical_minutes',
+        min: 1,
+        max: 1440,
+        strictInt: true,
+      }),
+      escalation_warning_minutes: monField('integer', 60, {
+        label: 'alerts.escalation_warning_minutes',
+        min: 1,
+        max: 10080,
+        strictInt: true,
+      }),
+      escalation_assignee: monField('string', ''),
+      capacity_alert_enabled: monField('boolean', true),
+      capacity_alert_days: monField('integer', 7, {
+        label: 'alerts.capacity_alert_days',
+        min: 1,
+        max: 90,
+        strictInt: true,
+      }),
       consecutive_periods: monField('integer', 2, {
         label: 'alerts.consecutive_periods',
         min: 1,

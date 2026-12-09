@@ -92,6 +92,10 @@ export interface AlertsConfig {
   aggregate_by_host?: boolean | null;
   notify_on_recovery?: boolean | null;
   consecutive_periods?: number | string | null;
+  escalation_enabled?: boolean | null;
+  escalation_critical_minutes?: number | null;
+  escalation_warning_minutes?: number | null;
+  escalation_assignee?: string | null;
   thresholds?: Record<string, unknown> | null;
   webhook?: WebhookConfig | null;
 }
@@ -534,6 +538,11 @@ export interface AlertEngineOptions {
   hostGroups?: HostGroupSource | null;
   /** Per-host consecutive-period overrides (optional). */
   perHostRules?: PerHostRules | null;
+  /**
+   * When true, events covered by a silence are persisted as `suppressed` rows
+   * (without notifying) instead of being dropped. Used by maintenance windows.
+   */
+  recordSilenced?: boolean;
 }
 
 /** Options shared by {@link AlertEngine.resolve}. */
@@ -576,6 +585,7 @@ export class AlertEngine {
   private readonly clock: () => Date;
   private readonly hostGroups: HostGroupSource | null;
   private readonly perHostRules: PerHostRules | null;
+  private readonly recordSilenced: boolean;
   /** Per-host fingerprints observed on the previous cycle (for absent detection). */
   private readonly streakSeen = new Map<string, Set<string>>();
 
@@ -588,6 +598,7 @@ export class AlertEngine {
     this.clock = options.now ?? (() => new Date());
     this.hostGroups = options.hostGroups ?? null;
     this.perHostRules = options.perHostRules ?? null;
+    this.recordSilenced = options.recordSilenced === true;
   }
 
   // -- public API --------------------------------------------------------
@@ -604,7 +615,17 @@ export class AlertEngine {
     }
 
     const now = _as_utc(this.clock());
-    const afterSilence = events.filter((event) => !this._is_silenced(event, now));
+    const afterSilence: AlertEvent[] = [];
+    for (const event of events) {
+      const match = this._silence_match(event, now);
+      if (!match.silenced) {
+        afterSilence.push(event);
+        continue;
+      }
+      if (this.recordSilenced) {
+        this._persist_suppressed(event, now, match.reason ?? '维护窗口');
+      }
+    }
     const candidates = this._gate_by_streak(afterSilence).filter(
       (event) => !this._should_skip(event, now),
     );
@@ -906,9 +927,17 @@ export class AlertEngine {
 
   /** `_is_silenced`: true when an active silence covers this event's host. */
   _is_silenced(event: AlertEvent, now: Date): boolean {
+    return this._silence_match(event, now).silenced;
+  }
+
+  /** Silence match (including the reason) for an event, or `{silenced:false}`. */
+  _silence_match(
+    event: AlertEvent,
+    now: Date,
+  ): { silenced: boolean; reason?: string | null } {
     const checker = this.silences;
     if (checker === null) {
-      return false;
+      return { silenced: false };
     }
     try {
       const groups = this._groups_for_host(event.host_name);
@@ -924,12 +953,12 @@ export class AlertEngine {
           now,
         );
         if (hit.silenced) {
-          return true;
+          return { silenced: true, reason: hit.reason ?? null };
         }
       }
-      return false;
+      return { silenced: false };
     } catch {
-      return false;
+      return { silenced: false };
     }
   }
 
@@ -1007,10 +1036,58 @@ export class AlertEngine {
           fingerprint: event.fingerprint,
           reasons: event.reasons,
         },
-        { createdAt: now },
+        {
+          createdAt: now,
+          slaDueAt: this._sla_due(event, now),
+          assignee:
+            typeof this.config.escalation_assignee === 'string' && this.config.escalation_assignee.trim() !== ''
+              ? this.config.escalation_assignee.trim()
+              : null,
+        },
       );
     } catch {
       return null;
+    }
+  }
+
+  /** SLA deadline derived from severity unless escalation is disabled. */
+  private _sla_due(event: AlertEvent, now: Date): Date | null {
+    if (this.config.escalation_enabled === false) {
+      return null;
+    }
+    const minutes =
+      event.severity === 'critical'
+        ? Number(this.config.escalation_critical_minutes ?? 15)
+        : Number(this.config.escalation_warning_minutes ?? 60);
+    if (!Number.isFinite(minutes) || minutes <= 0) {
+      return null;
+    }
+    return new Date(now.getTime() + minutes * 60_000);
+  }
+
+  /** Persists a silenced event as a `suppressed` row (no notification). */
+  private _persist_suppressed(event: AlertEvent, now: Date, reason: string): void {
+    try {
+      insertAlert(
+        this.db,
+        {
+          host_name: event.host_name,
+          category: event.category,
+          severity: event.severity,
+          title: event.title,
+          message: event.message,
+          fingerprint: event.fingerprint,
+          reasons: event.reasons,
+        },
+        {
+          createdAt: now,
+          status: 'suppressed',
+          suppressed: true,
+          suppressedReason: reason,
+        },
+      );
+    } catch {
+      // Suppressed recording must never break alert processing.
     }
   }
 

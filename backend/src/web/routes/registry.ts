@@ -49,7 +49,14 @@ export const ENDPOINTS = {
 
   // --- alerts --------------------------------------------------------------
   api_alerts: '/api/alerts',
+  api_alert_detail: '/api/alerts/{alert_id}',
+  api_alert_context: '/api/alerts/{alert_id}/context',
   api_ack_alert: '/api/alerts/{alert_id}/ack',
+  api_assign_alert: '/api/alerts/{alert_id}/assign',
+  api_resolve_alert: '/api/alerts/{alert_id}/resolve',
+  api_note_alert: '/api/alerts/{alert_id}/note',
+  api_add_maintenance: '/api/alerts/maintenance',
+  api_delete_maintenance: '/api/alerts/maintenance/{silence_id}',
   api_list_silences: '/api/settings/silences',
   api_add_silence: '/api/settings/silences',
   api_delete_silence: '/api/settings/silences/{silence_id}',

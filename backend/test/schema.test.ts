@@ -94,9 +94,11 @@ const EXPECTED_INDEXES = [
   'idx_alert_delivery_failures_alert',
   'idx_alert_delivery_failures_at',
   'idx_alert_silences_ends_at',
+  'idx_alerts_assignee_status',
   'idx_alerts_created_at',
   'idx_alerts_fingerprint',
   'idx_alerts_host_status_category',
+  'idx_alerts_sla',
   'idx_audit_log_action',
   'idx_audit_log_at',
   'idx_config_history_at',
@@ -157,7 +159,7 @@ describe('initSchema on a fresh database', () => {
   it('sets PRAGMA user_version to SCHEMA_VERSION', () => {
     const db = freshDb();
     initSchema(db);
-    expect(SCHEMA_VERSION).toBe(1);
+    expect(SCHEMA_VERSION).toBe(2);
     expect(db.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION);
   });
 });
@@ -208,6 +210,14 @@ describe('initSchema column definitions match the Python DDL', () => {
         ['status', 'TEXT', 0, "'active'", 0],
         ['notified_channels', 'TEXT', 0, null, 0],
         ['ack_at', 'TEXT', 0, null, 0],
+        ['assignee', 'TEXT', 0, null, 0],
+        ['acknowledged_by', 'TEXT', 0, null, 0],
+        ['resolved_at', 'TEXT', 0, null, 0],
+        ['suppressed', 'INTEGER', 0, '0', 0],
+        ['suppressed_reason', 'TEXT', 0, null, 0],
+        ['escalated_at', 'TEXT', 0, null, 0],
+        ['sla_due_at', 'TEXT', 0, null, 0],
+        ['note', 'TEXT', 0, null, 0],
       ]),
     );
   });

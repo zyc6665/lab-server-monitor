@@ -181,6 +181,131 @@ function resendAlert(alertId) {
   });
 }
 
+const MAINTENANCE_MAX_DAYS = 30;
+
+function formatLocal(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? String(value || '') : date.toLocaleString();
+}
+
+function renderMaintenance(silences) {
+  const list = document.getElementById('maintenance-list');
+  if (!list) { return; }
+  list.textContent = '';
+  if (!silences.length) {
+    const empty = document.createElement('li');
+    empty.className = 'muted';
+    empty.textContent = '当前没有活动维护窗口。';
+    list.appendChild(empty);
+    return;
+  }
+  silences.forEach(function (silence) {
+    const item = document.createElement('li');
+    const text = document.createElement('div');
+    const title = document.createElement('div');
+    const scope = silence.scope_type === 'all'
+      ? '全部主机'
+      : (silence.scope_type === 'group' ? '分组 ' : '主机 ') + String(silence.scope || '');
+    title.textContent = scope + ' · ' + String(silence.reason || '维护');
+    const meta = document.createElement('div');
+    meta.className = 'maintenance-meta';
+    meta.textContent = '至 ' + formatLocal(silence.ends_at);
+    text.appendChild(title);
+    text.appendChild(meta);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'btn-secondary';
+    remove.textContent = '结束';
+    remove.addEventListener('click', function () {
+      fetchJson('/api/alerts/maintenance/' + String(silence.id), { method: 'DELETE' }).then(function (data) {
+        if (!data) { failToast('结束维护窗口失败'); return; }
+        showToast('已结束维护窗口', 'success');
+        loadMaintenance();
+      });
+    });
+    item.appendChild(text);
+    item.appendChild(remove);
+    list.appendChild(item);
+  });
+}
+
+function loadMaintenance() {
+  fetchJson('/api/settings/silences?active_only=1').then(function (data) {
+    renderMaintenance(data && Array.isArray(data.silences) ? data.silences : []);
+  });
+}
+
+function initMaintenance() {
+  const dialog = document.getElementById('maintenance-dialog');
+  const open = document.getElementById('maintenance-open');
+  if (!dialog || !open) { return; }
+  const scopeType = document.getElementById('maintenance-scope-type');
+  const scopeField = document.getElementById('maintenance-scope-field');
+  const scope = document.getElementById('maintenance-scope');
+  const start = document.getElementById('maintenance-start');
+  const end = document.getElementById('maintenance-end');
+  const reason = document.getElementById('maintenance-reason');
+
+  function resetTimes() {
+    const now = new Date();
+    const later = new Date(now.getTime() + 2 * 3600 * 1000);
+    function localInput(date) {
+      const pad = function (value) { return String(value).padStart(2, '0'); };
+      return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate())
+        + 'T' + pad(date.getHours()) + ':' + pad(date.getMinutes());
+    }
+    start.value = localInput(now);
+    end.value = localInput(later);
+  }
+
+  open.addEventListener('click', function () {
+    resetTimes();
+    dialog.showModal();
+  });
+  document.getElementById('maintenance-cancel').addEventListener('click', function () {
+    dialog.close();
+  });
+  scopeType.addEventListener('change', function () {
+    scopeField.hidden = scopeType.value === 'all';
+  });
+
+  document.getElementById('maintenance-confirm').addEventListener('click', function () {
+    const kind = scopeType.value;
+    const startsAt = start.value ? new Date(start.value) : null;
+    const endsAt = end.value ? new Date(end.value) : null;
+    const text = reason.value.trim();
+    const target = scope.value.trim();
+    if (kind !== 'all' && !target) { showToast('请填写主机名或分组名', 'error'); return; }
+    if (!startsAt || !endsAt || Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime())) {
+      showToast('请填写有效的开始和结束时间', 'error');
+      return;
+    }
+    if (endsAt.getTime() <= startsAt.getTime()) { showToast('结束时间必须晚于开始时间', 'error'); return; }
+    if (endsAt.getTime() - startsAt.getTime() > MAINTENANCE_MAX_DAYS * 86400000) {
+      showToast('维护窗口最长 ' + String(MAINTENANCE_MAX_DAYS) + ' 天', 'error');
+      return;
+    }
+    if (!text) { showToast('请填写维护原因', 'error'); return; }
+    fetchJson('/api/alerts/maintenance', {
+      method: 'POST',
+      body: JSON.stringify({
+        scope_type: kind,
+        scope: kind === 'all' ? null : target,
+        reason: text,
+        starts_at: startsAt.toISOString(),
+        ends_at: endsAt.toISOString(),
+      }),
+    }).then(function (data) {
+      if (!data) { failToast('创建维护窗口失败'); return; }
+      dialog.close();
+      showToast('维护窗口已创建', 'success');
+      loadMaintenance();
+    });
+  });
+
+  loadMaintenance();
+}
+
 function bind() {
   const silenceButton = document.getElementById('alert-bulk-silence');
   if (silenceButton) {
@@ -222,6 +347,8 @@ function bind() {
 
   syncBulkBar();
   loadFailures();
+  initMaintenance();
+  initAlertDetail();
   window.setInterval(loadFailures, FAILURE_REFRESH_MS);
 }
 
@@ -229,4 +356,142 @@ if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', bind);
 } else {
   bind();
+}
+
+// --- Alert detail drawer ---------------------------------------------------
+
+let detailAlertId = null;
+
+function detailNode(id) {
+  return document.getElementById(id);
+}
+
+function renderTimeline(entries) {
+  const list = detailNode('alert-detail-timeline');
+  if (!list) { return; }
+  while (list.firstChild) { list.removeChild(list.firstChild); }
+  if (!Array.isArray(entries) || entries.length === 0) {
+    const item = document.createElement('li');
+    item.className = 'muted';
+    item.textContent = '暂无轨迹';
+    list.appendChild(item);
+    return;
+  }
+  entries.forEach(function (entry) {
+    const item = document.createElement('li');
+    const at = document.createElement('span');
+    at.className = 'mono';
+    at.textContent = String(entry.at || '');
+    const text = document.createElement('span');
+    text.textContent = ' ' + String(entry.kind || '') + (entry.actor ? ' · ' + entry.actor : '') +
+      (entry.detail ? ' · ' + entry.detail : '');
+    item.appendChild(at);
+    item.appendChild(text);
+    list.appendChild(item);
+  });
+}
+
+function renderChart(series) {
+  const line = detailNode('alert-detail-line');
+  const empty = detailNode('alert-detail-chart-empty');
+  if (!line || !empty) { return; }
+  const values = (Array.isArray(series) ? series : [])
+    .map(function (point) { return Number(point.cpu); })
+    .filter(function (value) { return Number.isFinite(value); });
+  empty.hidden = values.length > 0;
+  if (values.length === 0) {
+    line.setAttribute('points', '');
+    return;
+  }
+  const points = values.map(function (value, index) {
+    const x = values.length === 1 ? 300 : (index / (values.length - 1)) * 600;
+    const y = 116 - Math.max(0, Math.min(100, value)) * 1.12;
+    return x.toFixed(1) + ',' + y.toFixed(1);
+  });
+  line.setAttribute('points', points.join(' '));
+}
+
+function renderDetail(payload) {
+  const alert = payload && payload.alert ? payload.alert : {};
+  detailNode('alert-detail-title').textContent = String(alert.title || '告警详情');
+  detailNode('alert-detail-meta').textContent = [
+    alert.host_name || '', alert.category || '', alert.severity || '',
+    alert.status || '', alert.created_at || '',
+  ].filter(Boolean).join(' · ');
+  detailNode('alert-detail-message').textContent = String(alert.message || '');
+  const snapshot = detailNode('alert-detail-snapshot');
+  while (snapshot.firstChild) { snapshot.removeChild(snapshot.firstChild); }
+  if (payload && payload.point) {
+    ['cpu', 'memory', 'disk', 'gpu_util', 'temperature'].forEach(function (key) {
+      if (payload.point[key] === null || payload.point[key] === undefined) { return; }
+      const chip = document.createElement('span');
+      chip.className = 'alert-detail-chip';
+      chip.textContent = key + ': ' + String(payload.point[key]);
+      snapshot.appendChild(chip);
+    });
+  }
+  renderChart(payload ? payload.series : []);
+  renderTimeline(payload ? payload.timeline : []);
+  detailNode('alert-detail-assignee').value = alert.assignee || '';
+  detailNode('alert-detail-note').value = alert.note || '';
+}
+
+async function openAlertDetail(alertId) {
+  const dialog = detailNode('alert-detail');
+  if (!dialog || !alertId) { return; }
+  detailAlertId = alertId;
+  renderDetail(null);
+  if (typeof dialog.showModal === 'function') { dialog.showModal(); }
+  else { dialog.setAttribute('open', 'open'); }
+  const payload = await fetchJson('/api/alerts/' + alertId + '/context');
+  if (payload && detailAlertId === alertId) { renderDetail(payload); }
+}
+
+function closeAlertDetail() {
+  const dialog = detailNode('alert-detail');
+  detailAlertId = null;
+  if (dialog && typeof dialog.close === 'function') { dialog.close(); }
+  else if (dialog) { dialog.removeAttribute('open'); }
+}
+
+async function detailAction(path, body) {
+  if (!detailAlertId) { return; }
+  const payload = await fetchJson('/api/alerts/' + detailAlertId + '/' + path, {
+    method: 'POST',
+    body: JSON.stringify(body || {}),
+  });
+  if (payload === null) {
+    failToast('操作失败：' + (fetchJson.lastError || '请稍后重试'));
+    return;
+  }
+  showToast('操作已保存', 'success');
+  closeAlertDetail();
+  if (typeof window.refreshAlerts === 'function') { window.refreshAlerts(); }
+}
+
+function initAlertDetail() {
+  const dialog = detailNode('alert-detail');
+  if (!dialog) { return; }
+  detailNode('alert-detail-close').addEventListener('click', closeAlertDetail);
+  detailNode('alert-detail-assign').addEventListener('click', function () {
+    detailAction('assign', { assignee: detailNode('alert-detail-assignee').value.trim() });
+  });
+  detailNode('alert-detail-ack').addEventListener('click', function () {
+    detailAction('ack', {
+      assignee: detailNode('alert-detail-assignee').value.trim(),
+      note: detailNode('alert-detail-note').value.trim(),
+    });
+  });
+  detailNode('alert-detail-resolve').addEventListener('click', function () {
+    detailAction('resolve', { note: detailNode('alert-detail-note').value.trim() });
+  });
+  detailNode('alert-detail-save-note').addEventListener('click', function () {
+    detailAction('note', { note: detailNode('alert-detail-note').value });
+  });
+  document.addEventListener('click', function (event) {
+    const row = event.target && event.target.closest ? event.target.closest('tr[data-alert-row]') : null;
+    if (!row) { return; }
+    if (event.target.closest('button, a, input, select, label')) { return; }
+    openAlertDetail(intAttr(row, 'data-alert-row'));
+  });
 }

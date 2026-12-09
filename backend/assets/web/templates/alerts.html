@@ -4,7 +4,18 @@
 {% block content %}
 <div class="page-head">
   <h1 class="page-title">告警</h1>
+  <button type="button" class="btn-secondary" id="maintenance-open">维护窗口</button>
 </div>
+
+<section class="card" id="maintenance-card">
+  <div class="section-head">
+    <h2>活动维护窗口</h2>
+    <span class="muted">窗口内告警只记录为「已抑制」，不发送通知</span>
+  </div>
+  <ul class="maintenance-list" id="maintenance-list">
+    <li class="muted">加载中…</li>
+  </ul>
+</section>
 
 <section class="card" id="alert-timeline-card">
   <div class="section-head">
@@ -169,6 +180,64 @@
     </table>
   </div>
 </section>
+
+<dialog class="settings-dialog alert-detail-dialog" id="alert-detail">
+  <h2 id="alert-detail-title">告警详情</h2>
+  <p class="muted" id="alert-detail-meta">—</p>
+  <p id="alert-detail-message"></p>
+  <div class="alert-detail-snapshot" id="alert-detail-snapshot"></div>
+  <h3>前后 30 分钟</h3>
+  <svg class="alert-detail-chart" id="alert-detail-chart" viewBox="0 0 600 120" role="img" aria-label="告警时刻 CPU 曲线">
+    <polyline id="alert-detail-line" fill="none" stroke="currentColor" stroke-width="2" points=""></polyline>
+  </svg>
+  <p class="muted" id="alert-detail-chart-empty">该时段没有采集数据。</p>
+  <h3>时间线</h3>
+  <ul class="alert-detail-timeline" id="alert-detail-timeline"></ul>
+  <div class="alert-detail-actions">
+    <label class="field"><span>负责人</span><input id="alert-detail-assignee" type="text" maxlength="120" placeholder="例如：oncall"></label>
+    <button type="button" class="btn-secondary" id="alert-detail-assign">指派</button>
+    <button type="button" class="btn-secondary" id="alert-detail-ack">认领</button>
+    <button type="button" class="btn-secondary" id="alert-detail-resolve">解决</button>
+  </div>
+  <label class="field"><span>备注</span><input id="alert-detail-note" type="text" maxlength="500" placeholder="处理说明"></label>
+  <div class="dialog-actions">
+    <button type="button" class="btn-secondary" id="alert-detail-save-note">保存备注</button>
+    <button type="button" class="btn-secondary" id="alert-detail-close">关闭</button>
+  </div>
+</dialog>
+
+<dialog class="settings-dialog silence-dialog" id="maintenance-dialog">
+  <h2>创建维护窗口</h2>
+  <p class="muted">维护期间命中的告警会落库为「已抑制」，不会发送桌面/邮件/Webhook 通知，也不会自动关闭已有告警。</p>
+  <label class="field">
+    <span>作用范围</span>
+    <select id="maintenance-scope-type">
+      <option value="host">单台主机</option>
+      <option value="group">主机分组</option>
+      <option value="all">全部主机</option>
+    </select>
+  </label>
+  <label class="field" id="maintenance-scope-field">
+    <span>主机名 / 分组名</span>
+    <input id="maintenance-scope" type="text" maxlength="120" placeholder="例如：gpu-01 或 Web">
+  </label>
+  <label class="field">
+    <span>开始时间</span>
+    <input id="maintenance-start" type="datetime-local">
+  </label>
+  <label class="field">
+    <span>结束时间</span>
+    <input id="maintenance-end" type="datetime-local">
+  </label>
+  <label class="field">
+    <span>原因</span>
+    <input id="maintenance-reason" type="text" maxlength="200" placeholder="例如：更换 GPU / 系统升级">
+  </label>
+  <div class="dialog-actions">
+    <button type="button" class="btn-secondary" id="maintenance-cancel">取消</button>
+    <button type="button" class="btn-primary" id="maintenance-confirm">创建窗口</button>
+  </div>
+</dialog>
 
 <dialog class="settings-dialog silence-dialog" id="silence-dialog">
   <h2>静默告警</h2>

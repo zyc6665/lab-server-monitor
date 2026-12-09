@@ -206,6 +206,8 @@ describe('buildScheduledTasks — task set and cadences', () => {
       'daily-report',
       'weekly-report',
       'user-scan',
+      'alert-escalate',
+      'capacity-alert',
       'prune',
       'storage-sample',
     ]);
@@ -227,7 +229,7 @@ describe('buildScheduledTasks — task set and cadences', () => {
     const { db } = freshDb();
     saveAppSettings(db, 'report', { daily_enabled: false, weekly: { enabled: false } });
     const tasks = buildScheduledTasks({ db, config: makeConfig(), deps: inertDeps() });
-    expect(tasks.map((task) => task.name)).toEqual(['collect', 'disk-poll', 'prune', 'storage-sample']);
+    expect(tasks.map((task) => task.name)).toEqual(['collect', 'disk-poll', 'alert-escalate', 'capacity-alert', 'prune', 'storage-sample']);
   });
 
   it('honours a custom poll interval, timezone-driven calendar times remain configurable', () => {
@@ -384,6 +386,8 @@ describe('runPending catch-up semantics', () => {
       'daily-report',
       'weekly-report',
       'user-scan',
+      'alert-escalate',
+      'capacity-alert',
       'prune',
       'storage-sample',
     ]);
