@@ -502,6 +502,7 @@ async function scanHost(params: ScanHostParams): Promise<HostUserAccount[]> {
     sudoAvailable: Boolean(host.sudo_password),
     knownUsage,
     usageProgress,
+    usageCursor: lastState?.usage_cursor ?? null,
   });
 
   const firstScan = lastState === null || !lastState.last_scan_at;
@@ -544,6 +545,7 @@ async function scanHost(params: ScanHostParams): Promise<HostUserAccount[]> {
     saveHostUserScanResult(db, host.name, inputs, {
       now: moment,
       usageRefreshed: result.usageRefreshed,
+      usageCursor: result.usageCursor,
       seedOnly: true,
     });
     appendUserUsageHistory(db, host.name, inputs, { now: moment });
@@ -553,6 +555,7 @@ async function scanHost(params: ScanHostParams): Promise<HostUserAccount[]> {
   saveHostUserScanResult(db, host.name, inputs, {
     now: moment,
     usageRefreshed: result.usageRefreshed,
+    usageCursor: result.usageCursor,
   });
   appendUserUsageHistory(db, host.name, inputs, { now: moment });
   if (alertEngine) {

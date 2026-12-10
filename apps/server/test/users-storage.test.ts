@@ -210,17 +210,22 @@ describe('user scan state', () => {
     const t0 = '2026-01-01T00:00:00.000000+00:00';
     const t1 = '2026-01-02T00:00:00.000000+00:00';
 
-    saveUserScanState(db, 'host-a', { lastScanAt: t0, lastError: '' });
+    saveUserScanState(db, 'host-a', { lastScanAt: t0, lastError: '', usageCursor: 'alice' });
     let state = getUserScanState(db, 'host-a');
     expect(state).not.toBeNull();
     expect(state!.last_scan_at).toBe(t0);
     expect(state!.last_usage_at).toBeNull();
     expect(state!.last_error).toBe('');
+    expect(state!.usage_cursor).toBe('alice');
 
     saveUserScanState(db, 'host-a', { lastUsageAt: t1 });
     state = getUserScanState(db, 'host-a');
     expect(state!.last_scan_at).toBe(t0);
     expect(state!.last_usage_at).toBe(t1);
+    expect(state!.usage_cursor).toBe('alice');
+
+    saveUserScanState(db, 'host-a', { usageCursor: 'bob' });
+    expect(getUserScanState(db, 'host-a')!.usage_cursor).toBe('bob');
 
     saveUserScanState(db, 'host-a', { lastError: 'connection refused' });
     expect(getUserScanState(db, 'host-a')!.last_error).toBe('connection refused');

@@ -14,6 +14,7 @@ import { dirname, join } from 'node:path';
 
 import { protect, unprotect } from '../storage/dpapi';
 import { backupDatabase, restoreDatabase, validateBackupDatabase } from '../storage/runtime';
+import { migrateLegacy } from '../storage/migrate';
 import { initSchema } from '../storage/schema';
 import { getSecret, listSecretNames, setSecret } from '../storage/secrets';
 
@@ -252,7 +253,10 @@ export async function restoreFromUpload(
   mkdirSync(backupDir, { recursive: true });
   await (options.backup ?? backupDatabase)(db, safetyBackup);
   await (options.restore ?? restoreDatabase)(upload, dbPath);
-  (options.initSchema ?? ((database: SqliteDatabase) => initSchema(database)))(db);
+  (options.initSchema ?? ((database: SqliteDatabase) => {
+    migrateLegacy(database);
+    initSchema(database);
+  }))(db);
 
   return {
     ok: true,

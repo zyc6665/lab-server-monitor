@@ -128,6 +128,8 @@ export interface CollectHostUsersOptions {
   knownUsage?: Record<string, KnownUsage> | null;
   /** Python `usage_progress` (default `None`). */
   usageProgress?: UsageProgress | null;
+  /** Last account attempted by the previous round; starts the fair rotation. */
+  usageCursor?: string | null;
 }
 
 /** Result of {@link collectHostUsers} (Python tuple order). */
@@ -135,6 +137,8 @@ export interface CollectHostUsersResult {
   accounts: HostUserAccount[];
   usageReadable: boolean;
   usageRefreshed: boolean;
+  /** Last account attempted by this round, for the next round's rotation. */
+  usageCursor: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -588,6 +592,7 @@ export async function collectHostUsers(
   let sudoAvailable = options.sudoAvailable ?? true;
   const knownUsage = options.knownUsage ?? {};
   const usageProgress = options.usageProgress ?? null;
+  const previousCursor = options.usageCursor ?? null;
 
   const result = await runner.run(buildScanCommand(), commandTimeout);
   if (result.exitStatus !== 0) {
@@ -609,6 +614,7 @@ export async function collectHostUsers(
 
   let usageReadable = true;
   let usageRefreshed = false;
+  let usageCursor: string | null = previousCursor;
   const usageSizes: Record<string, number> = {};
 
   if (usageDue) {
@@ -638,8 +644,27 @@ export async function collectHostUsers(
     // progress of the ones behind it. The whole round shares one budget: when
     // it is gone the remaining accounts simply wait for the next round (partial
     // results are stored).
+    // Rotate the account order after the last attempted account. A huge
+    // directory can consume the whole round budget; starting next time with
+    // the following account prevents the accounts behind it from starving.
+    const accountOrder = users.map((user) => user.username);
+    let start = 0;
+    if (previousCursor !== null && accountOrder.length > 0) {
+      const cursorIndex = accountOrder.indexOf(previousCursor);
+      if (cursorIndex >= 0) {
+        start = (cursorIndex + 1) % accountOrder.length;
+      } else {
+        const next = accountOrder.findIndex((name) => name > previousCursor);
+        start = next >= 0 ? next : 0;
+      }
+    }
+    const orderedUsers = [
+      ...users.slice(start),
+      ...users.slice(0, start),
+    ];
+
     const plan: Array<[string, string[]]> = [];
-    for (const user of users) {
+    for (const user of orderedUsers) {
       const name = user.username;
       const home = user.home;
       const homeMeta = homes[name] ?? ({} as ScanMetadata);
@@ -666,6 +691,7 @@ export async function collectHostUsers(
       const deadline = monotonicSeconds() + budget;
       const total = plan.length;
       const measured = new Set<string>();
+      let lastAttempted: string | null = null;
       for (let index = 0; index < plan.length; index += 1) {
         const [name, paths] = plan[index];
         const remaining = deadline - monotonicSeconds();
@@ -696,6 +722,9 @@ export async function collectHostUsers(
         const inner = `timeout -k 10 ${span} bash -c ${shlexQuote(usageCommand)}`;
         const wrapped = 'bash -lc ' + shlexQuote(inner);
         let usageResult: CommandResult;
+        // Count an attempt before it runs: a timed-out/failed huge directory
+        // must advance the cursor so the next account gets a turn.
+        lastAttempted = name;
         try {
           usageResult = await runner.runSudo(wrapped, span + 15);
         } catch {
@@ -725,6 +754,7 @@ export async function collectHostUsers(
         }
       }
       usageRefreshed = [...planPaths].every((path) => measured.has(path));
+      usageCursor = lastAttempted ?? previousCursor;
     }
   }
 
@@ -795,5 +825,5 @@ export async function collectHostUsers(
     });
   }
 
-  return { accounts, usageReadable, usageRefreshed };
+  return { accounts, usageReadable, usageRefreshed, usageCursor };
 }

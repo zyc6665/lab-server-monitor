@@ -87,6 +87,7 @@ const HOST_DAILY_SUMMARY_INDEX_DDL = createStatement('idx_host_daily_summary_day
  *    already exist — exactly like `init_storage`).
  * 2. Adds the missing `host_metrics_history` columns.
  * 3. Adds the missing `host_user_snapshot.usage_readable` column.
+ * 3b. Adds the missing `host_user_scan_state.usage_cursor` column.
  * 4. Rebuilds `host_daily_summary` when it predates the `tz` column.
  * 5. Sets `PRAGMA user_version = SCHEMA_VERSION`.
  *
@@ -153,6 +154,13 @@ export function migrateLegacy(
           + ' ADD COLUMN usage_readable INTEGER NOT NULL DEFAULT 1',
       );
       addedColumns.push('host_user_snapshot.usage_readable');
+    }
+
+    // Step 3b: host_user_scan_state.usage_cursor for fair du rotation.
+    const scanStateColumns = tableColumns(db, 'host_user_scan_state');
+    if (scanStateColumns.size > 0 && !scanStateColumns.has('usage_cursor')) {
+      db.exec('ALTER TABLE host_user_scan_state ADD COLUMN usage_cursor TEXT');
+      addedColumns.push('host_user_scan_state.usage_cursor');
     }
 
     // Step 4: rebuild host_daily_summary when it lacks `tz` (base.py:568).

@@ -197,6 +197,33 @@ describe('restoreFromUpload', () => {
     ).rejects.toMatchObject({ message: '不是有效的 SQLite 数据库文件', status: 400 });
   });
 
+  it('migrates a restored pre-v5 database before stamping the schema version', async () => {
+    const { db, dbPath } = freshDb();
+    const upload = path.join(path.dirname(dbPath), 'upload-old.db');
+    writeFileSync(upload, 'x');
+
+    db.exec('DROP TABLE host_user_scan_state');
+    db.exec(`
+      CREATE TABLE host_user_scan_state (
+        host_name TEXT PRIMARY KEY,
+        last_scan_at TEXT,
+        last_usage_at TEXT,
+        last_error TEXT
+      );
+    `);
+
+    await restoreFromUpload(db, upload, {
+      validate: () => undefined,
+      backup: async () => undefined,
+      restore: async () => undefined,
+    });
+
+    const columns = (
+      db.prepare('PRAGMA table_info(host_user_scan_state)').all() as Array<{ name: string }>
+    ).map((row) => row.name);
+    expect(columns).toContain('usage_cursor');
+  });
+
   it('takes a safety backup, restores and schedules a restart', async () => {
     const { db, dbPath } = freshDb();
     const dir = path.dirname(dbPath);

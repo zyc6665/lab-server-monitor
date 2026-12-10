@@ -712,6 +712,43 @@ describe('collectHostUsers', () => {
     expect(result.usageRefreshed).toBe(true);
   });
 
+  it('starts a round after the previous usage cursor', async () => {
+    const { runner, sudoCalls } = makeRunner({
+      scan: ok(COLLECT_SCAN),
+      sudo: () => ok('512\t/home/bob\n'),
+    });
+    const result = await collectHostUsers(makeHost(), runner, {
+      now: NOW,
+      usageDue: true,
+      sudoAvailable: true,
+      usageCursor: 'alice',
+    });
+
+    const homeCalls = sudoCalls.filter((command) => command.includes('/home/'));
+    expect(homeCalls[0]).toContain('/home/bob');
+    expect(homeCalls[1]).toContain('/home/alice');
+    expect(result.usageCursor).toBe('alice');
+  });
+
+  it('advances the cursor even when the first account times out', async () => {
+    const { runner } = makeRunner({
+      scan: ok(COLLECT_SCAN),
+      sudo: (command) => {
+        if (command.includes('/home/alice')) {
+          return { stdout: '', stderr: 'timeout', exitStatus: 124 };
+        }
+        return ok('512\t/home/bob\n');
+      },
+    });
+    const result = await collectHostUsers(makeHost(), runner, {
+      now: NOW,
+      usageDue: true,
+      sudoAvailable: true,
+    });
+
+    expect(result.usageCursor).toBe('bob');
+  });
+
   it('propagates a non-zero scan exit status with the verbatim message', async () => {
     const { runner } = makeRunner({
       scan: { stdout: '', stderr: 'boom', exitStatus: 2 },

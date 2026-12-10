@@ -89,6 +89,8 @@ export interface UserScanState {
   last_scan_at: string | null;
   last_usage_at: string | null;
   last_error: string | null;
+  /** Last account attempted by the fair `du` rotation. */
+  usage_cursor: string | null;
 }
 
 /** One `username -> delta` entry (`_deltas_from_samples`). */
@@ -150,6 +152,8 @@ export interface SaveUserScanStateOptions {
   lastScanAt?: Date | string | null;
   lastUsageAt?: Date | string | null;
   lastError?: string | null;
+  /** Next account to try first; `null`/omitted leaves the current value. */
+  usageCursor?: string | null;
 }
 
 /** Options for {@link saveHostUserScanResult}. */
@@ -157,6 +161,8 @@ export interface SaveHostUserScanResultOptions {
   now?: Date | string | null;
   usageRefreshed?: boolean;
   seedOnly?: boolean;
+  /** Last account attempted by this scan's `du` rotation. */
+  usageCursor?: string | null;
 }
 
 /** Options for {@link saveUserOperation}. */
@@ -573,6 +579,9 @@ function writeScanState(
   if (options.lastError !== null && options.lastError !== undefined) {
     updates.push(['last_error', String(options.lastError)]);
   }
+  if (options.usageCursor !== null && options.usageCursor !== undefined) {
+    updates.push(['usage_cursor', String(options.usageCursor)]);
+  }
 
   db.prepare(
     'INSERT INTO host_user_scan_state (host_name) VALUES (?)'
@@ -683,6 +692,7 @@ export function saveHostUserScanResult(
       lastScanAt: moment,
       lastUsageAt: options.usageRefreshed ? moment : null,
       lastError: '',
+      usageCursor: options.usageCursor ?? null,
     });
   }).immediate();
 
@@ -788,7 +798,7 @@ export function getUserScanState(
 ): UserScanState | null {
   const row = db
     .prepare(
-      'SELECT host_name, last_scan_at, last_usage_at, last_error'
+      'SELECT host_name, last_scan_at, last_usage_at, last_error, usage_cursor'
         + ' FROM host_user_scan_state WHERE host_name = ?',
     )
     .get(hostName) as UserScanState | undefined;
@@ -801,7 +811,7 @@ export function getAllUserScanStates(
 ): Record<string, UserScanState> {
   const rows = db
     .prepare(
-      'SELECT host_name, last_scan_at, last_usage_at, last_error'
+      'SELECT host_name, last_scan_at, last_usage_at, last_error, usage_cursor'
         + ' FROM host_user_scan_state',
     )
     .all() as UserScanState[];

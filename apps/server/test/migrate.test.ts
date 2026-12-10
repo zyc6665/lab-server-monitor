@@ -337,6 +337,25 @@ describe('migrateLegacy', () => {
     expect(indexes).toContain('idx_host_user_snapshot_host');
   });
 
+  it('adds usage_cursor to a version-4 host_user_scan_state table', () => {
+    const db = track(new Database(':memory:'));
+    db.exec(`
+      CREATE TABLE host_user_scan_state (
+        host_name TEXT PRIMARY KEY,
+        last_scan_at TEXT,
+        last_usage_at TEXT,
+        last_error TEXT
+      );
+    `);
+    db.pragma('user_version = 4');
+
+    const result = migrateLegacy(db);
+
+    expect(result.addedColumns).toContain('host_user_scan_state.usage_cursor');
+    expect(columnNames(db, 'host_user_scan_state')).toContain('usage_cursor');
+    expect(userVersion(db)).toBe(SCHEMA_VERSION);
+  });
+
   it('sets user_version to SCHEMA_VERSION', () => {
     const db = legacyDb();
     expect(userVersion(db)).toBe(0);

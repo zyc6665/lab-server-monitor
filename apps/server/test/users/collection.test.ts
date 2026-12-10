@@ -28,6 +28,7 @@ import {
   getUserBaseline,
   getUserScanState,
   saveHostUserScanResult,
+  saveUserScanState,
   upsertUserBaseline,
   type UserAccountInput,
 } from '../../src/storage/users';
@@ -89,7 +90,7 @@ function scanResult(
   accounts: HostUserAccount[],
   overrides: Partial<CollectHostUsersResult> = {},
 ): CollectHostUsersResult {
-  return { accounts, usageReadable: true, usageRefreshed: false, ...overrides };
+  return { accounts, usageReadable: true, usageRefreshed: false, usageCursor: null, ...overrides };
 }
 
 /** A snake_case storage input used to pre-seed snapshots/baselines. */
@@ -319,6 +320,30 @@ describe('runUserScan first scan', () => {
 // ---------------------------------------------------------------------------
 
 describe('runUserScan persistence', () => {
+  it('passes the stored usage cursor to the scan and persists the returned cursor', async () => {
+    const { db } = freshDb();
+    saveUserScanState(db, 'host-a', {
+      lastScanAt: NOW_ISO,
+      lastUsageAt: NOW_ISO,
+      usageCursor: 'alice',
+    });
+    const { runScan, calls } = recordingScan(() =>
+      scanResult([account({ username: 'bob' })], { usageCursor: 'bob' }),
+    );
+    const { runnerFactory } = stubRunners();
+
+    await runUserScan({
+      db,
+      config: { servers: [host('host-a')] },
+      runScan,
+      runnerFactory,
+      now: NOW,
+    });
+
+    expect(calls[0]?.options.usageCursor).toBe('alice');
+    expect(getUserScanState(db, 'host-a')?.usage_cursor).toBe('bob');
+  });
+
   it('writes the snapshot, records usage history, and marks fresh usage non-stale', async () => {
     const { db } = freshDb();
     const { runScan } = recordingScan(() =>

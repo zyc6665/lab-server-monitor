@@ -50,7 +50,7 @@ function account(username: string): HostUserAccount {
 }
 
 function result(accounts: HostUserAccount[]): CollectHostUsersResult {
-  return { accounts, usageReadable: true, usageRefreshed: false };
+  return { accounts, usageReadable: true, usageRefreshed: false, usageCursor: null };
 }
 
 function runners(): UserScanRunnerFactory {
