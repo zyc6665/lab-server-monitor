@@ -16,7 +16,7 @@
 | Job | 运行环境 | 内容 |
 | --- | --- | --- |
 | `server` | `windows-latest` | 版本一致性、安装、lint、类型检查、测试 + 覆盖率、构建、生产依赖审计 |
-| `desktop` | `windows-latest` | 安装、测试、类型检查、单元测试、构建主进程、生产依赖审计（阻塞）、全量审计（非阻塞） |
+| `desktop` | `windows-latest` | 安装、测试、类型检查、单元测试、构建主进程、生产依赖审计（阻塞） |
 
 服务端覆盖率报告作为 `server-coverage` artifact 保存 7 天。原生模块（better-sqlite3）和 Electron 打包依赖 Windows，因此当前两个 Job 都跑 Windows；后续服务端容器化后可增加 Linux Job。
 

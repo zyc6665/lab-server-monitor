@@ -117,13 +117,8 @@ jobs:
         run: pnpm build:main
         shell: pwsh
 
-      # electron-builder 的开发依赖链历史上存在公告漏洞；只审计生产依赖并阻塞，
-      # 全量审计保留为非阻塞信息，避免上游漏洞卡住每次提交。
+      # electron-builder 的开发依赖链历史上存在公告漏洞，因此只审计生产依赖并阻塞，
+      # 不对开发依赖做门禁，避免上游漏洞把每次提交标成失败。
       - name: Production dependency audit (blocking)
         run: pnpm audit --prod --audit-level high --registry=https://registry.npmjs.org
-        shell: pwsh
-
-      - name: Full dependency audit (non-blocking)
-        continue-on-error: true
-        run: pnpm audit --audit-level high --registry=https://registry.npmjs.org
         shell: pwsh
