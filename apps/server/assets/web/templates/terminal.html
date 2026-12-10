@@ -8,7 +8,7 @@
 <div class="page-head">
   <div>
     <h1>SSH 终端</h1>
-    <p class="page-subtitle">仅在本机桌面客户端中可用，所有会话会记录元数据审计。</p>
+    <p class="page-subtitle">仅管理员或本机桌面客户端可用，所有会话会记录元数据审计。</p>
   </div>
 </div>
 
@@ -62,6 +62,7 @@
 <script>
   window.__TERMINAL_HOSTS__ = {{ hosts|tojson }};
   window.__TERMINAL_DESKTOP__ = {{ desktop_mode|tojson }};
+  window.__TERMINAL_ALLOWED__ = {{ terminal_allowed|tojson }};
 </script>
 {% endblock %}
 {% block scripts %}

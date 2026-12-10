@@ -29,6 +29,7 @@ import { getAllHostSnapshots } from '../../storage/hosts';
 import { createTemplating, type Templating } from '../templating';
 import { buildMyAccountsPayload } from './users';
 import { ENDPOINTS } from './registry';
+import { canUseTerminal } from '../middleware/authorize';
 
 type SqliteDatabase = import('better-sqlite3').Database;
 type Obj = Record<string, unknown>;
@@ -156,7 +157,7 @@ export function registerPagesRoutes(app: Express, deps: PagesRouteDeps): void {
     res.json(buildMy(db, config));
   });
 
-  app.get(ENDPOINTS.terminal_page, (_req, res) => {
+  app.get(ENDPOINTS.terminal_page, (req, res) => {
     const hosts = config.servers.map((server) => ({
       name: server.name,
       host: server.host,
@@ -166,6 +167,7 @@ export function registerPagesRoutes(app: Express, deps: PagesRouteDeps): void {
       active_page: 'terminal',
       hosts,
       desktop_mode: isDesktopMode(),
+      terminal_allowed: canUseTerminal(db, req),
     });
   });
 }

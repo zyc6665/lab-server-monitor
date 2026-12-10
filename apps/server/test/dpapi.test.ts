@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import {
   configureSecretFallback,
   dpapiAvailable,
+  isDpapiBlob,
   protect,
   unprotect,
   DpapiUnavailableError,
@@ -23,6 +24,17 @@ afterEach(() => {
 describe('dpapi', () => {
   it('reports platform availability as a boolean', () => {
     expect(typeof dpapiAvailable()).toBe('boolean');
+  });
+
+  it('recognizes the Windows DPAPI blob header', () => {
+    const header = Buffer.from([
+      0x01, 0x00, 0x00, 0x00,
+      0xd0, 0x8c, 0x9d, 0xdf, 0x01, 0x15, 0xd1, 0x11,
+      0x8a, 0x39, 0x00, 0xc0, 0x4f, 0xc2, 0x97, 0xeb,
+    ]);
+    expect(isDpapiBlob(Buffer.concat([header, Buffer.from('payload')]))).toBe(true);
+    expect(isDpapiBlob(header.subarray(0, header.length - 1))).toBe(false);
+    expect(isDpapiBlob(Buffer.from('raw-linux-secret'))).toBe(false);
   });
 
   it.skipIf(!supported)('round-trips plaintext through protect/unprotect', () => {

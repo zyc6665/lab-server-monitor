@@ -141,6 +141,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Starte
 
   const httpServer: Server = createServer(app);
   let listening = false;
+  let sshSessionsDisposed = false;
 
   try {
     await new Promise<void>((resolve, reject) => {
@@ -179,6 +180,21 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Starte
       port: boundPort,
       host: requestedHost,
       close: async () => {
+        // Close terminal SSH sessions before draining HTTP: force-closing the
+        // SSE stream alone would leave the ssh2 client alive and skip the
+        // session's audit end row.
+        if (!sshSessionsDisposed) {
+          sshSessionsDisposed = true;
+          const sessions = app.locals?.['sshSessions'] as
+            | { dispose?: () => void }
+            | null
+            | undefined;
+          try {
+            sessions?.dispose?.();
+          } catch (err) {
+            console.error('[server] failed to dispose SSH sessions:', err);
+          }
+        }
         // Stop the scheduler before draining HTTP so no in-flight tick races
         // the shutdown. `stop()` is idempotent.
         if (stopScheduler) {
@@ -188,7 +204,16 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Starte
         if (listening) {
           listening = false;
           await new Promise<void>((resolve, reject) => {
-            httpServer.close((err) => (err ? reject(err) : resolve()));
+            // SSE/terminal streams can keep a connection alive indefinitely.
+            // Give them a short grace period, then force-close so systemd or
+            // Docker can stop the process without waiting for the kill timeout.
+            const timer = setTimeout(() => httpServer.closeAllConnections?.(), 3_000);
+            timer.unref?.();
+            httpServer.close((err) => {
+              clearTimeout(timer);
+              if (err) reject(err);
+              else resolve();
+            });
           });
         }
         if (runtimePath) {

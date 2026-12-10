@@ -242,5 +242,6 @@ describe('pages routes — GET /terminal', () => {
     expect(res.text).toContain('SSH 终端');
     expect(res.text).toContain('alpha');
     expect(res.text).toContain('beta');
+    expect(res.text).toContain('window.__TERMINAL_ALLOWED__ = true');
   });
 });

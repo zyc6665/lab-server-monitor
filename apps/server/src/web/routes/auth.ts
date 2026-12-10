@@ -90,16 +90,32 @@ function tokenEquals(provided: string, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/** True when a proxy added client-address headers we cannot verify locally. */
+function hasForwardedHeaders(req: Request): boolean {
+  return (
+    typeof req.headers['x-forwarded-for'] === 'string' ||
+    typeof req.headers['x-real-ip'] === 'string' ||
+    typeof req.headers['forwarded'] === 'string'
+  );
+}
+
 /**
  * First-run access: loopback by default; when `SERVERMONITOR_SETUP_TOKEN` is
  * set, a matching token also permits setup from another LAN machine. This
  * prevents a reverse proxy (or any early visitor) from claiming the admin
  * account on a fresh deployment.
+ *
+ * Without a token we require an unproxied loopback socket. Checking `req.ip`
+ * alone is unsafe once `trust proxy` is enabled: a direct client can send
+ * `X-Forwarded-For: 127.0.0.1` and make itself look local.
  */
 function setupAccessAllowed(req: Request): boolean {
   const expected = setupToken();
   if (expected === '') {
-    return isLoopback(remoteAddress(req));
+    return (
+      isLoopback(req.socket.remoteAddress ?? '') &&
+      !hasForwardedHeaders(req)
+    );
   }
   const body = (req.body ?? {}) as Record<string, unknown>;
   const queryToken = typeof req.query['token'] === 'string' ? req.query['token'] : '';
@@ -252,11 +268,6 @@ export function setAdminPassword(
   };
   setSecret(db, SECRET_ADMIN, encodeSecret(Buffer.from(JSON.stringify(document), 'utf8')));
   syncAdminCredential(db, targetUser, hashed);
-}
-
-/** Best-effort direct peer address (used for the setup loopback check). */
-function remoteAddress(req: Request): string {
-  return req.ip || req.socket?.remoteAddress || '';
 }
 
 /** Reads a form/body field as a string (empty when absent or not a string). */

@@ -7,7 +7,7 @@
  * session has no `role`, so it resolves to `admin`; restricted user mode keeps
  * its own path allow-list and bypasses role checks.
  */
-import type { RequestHandler } from 'express';
+import type { Request, RequestHandler } from 'express';
 
 import { atLeast, isRole, type Role } from '../../auth/users';
 
@@ -98,6 +98,37 @@ export function roleOf(db: SqliteDatabase, req: { app: { locals: Record<string, 
     }
   }
   return 'admin';
+}
+
+/** True when the process is the local desktop client and the request is loopback. */
+export function isDesktopLoopback(req: Pick<Request, 'socket' | 'ip'>): boolean {
+  if (process.env.SERVERMONITOR_DESKTOP !== '1') return false;
+  const raw = req.socket?.remoteAddress || req.ip || '';
+  const normalized = raw.startsWith('::ffff:') ? raw.slice(7) : raw;
+  return normalized === '127.0.0.1' || normalized === '::1' || normalized === 'localhost';
+}
+
+/**
+ * True when the request carries a signed-in session. `roleOf` deliberately
+ * falls back to `admin` for the legacy single-admin session and for
+ * auth-disabled deployments; terminal access must additionally prove that a
+ * login happened, so anonymous visitors cannot drive SSH/SFTP through the UI.
+ */
+function isSignedIn(req: Request): boolean {
+  const session = req.app.locals.session as
+    | { getSession(req: unknown): { logged_in?: boolean } | null }
+    | undefined;
+  return session?.getSession(req)?.logged_in === true;
+}
+
+/**
+ * Terminal/SFTP access: the local desktop client keeps its loopback bypass,
+ * while a central-server client must be a signed-in administrator. The global
+ * role gate protects mutations; this also covers read/list endpoints.
+ */
+export function canUseTerminal(db: SqliteDatabase, req: Request): boolean {
+  if (isDesktopLoopback(req)) return true;
+  return isSignedIn(req) && roleOf(db, req) === 'admin';
 }
 
 export interface RoleGateOptions {

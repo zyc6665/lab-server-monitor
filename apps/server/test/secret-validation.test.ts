@@ -31,6 +31,8 @@ describe('assertPortableSecretsDecryptable', () => {
       total: 1,
       portable: 0,
       portableNames: [],
+      dpapi: 0,
+      dpapiNames: [],
     });
   });
 
@@ -42,6 +44,8 @@ describe('assertPortableSecretsDecryptable', () => {
       total: 2,
       portable: 2,
       portableNames: ['ADMIN', 'SSH'],
+      dpapi: 0,
+      dpapiNames: [],
     });
   });
 
@@ -50,6 +54,19 @@ describe('assertPortableSecretsDecryptable', () => {
     setSecret(db, 'ADMIN', encodeSecret(Buffer.from('admin'), keys[0]));
     expect(() => assertPortableSecretsDecryptable(db, null)).toThrow(SecretKeyError);
     expect(() => assertPortableSecretsDecryptable(db, null)).toThrow(/no key is configured/);
+  });
+
+  it('refuses Windows DPAPI secrets on a platform that cannot read them', () => {
+    const db = freshDb();
+    const header = Buffer.from([
+      0x01, 0x00, 0x00, 0x00,
+      0xd0, 0x8c, 0x9d, 0xdf, 0x01, 0x15, 0xd1, 0x11,
+      0x8a, 0x39, 0x00, 0xc0, 0x4f, 0xc2, 0x97, 0xeb,
+    ]);
+    setSecret(db, 'ADMIN', Buffer.concat([header, Buffer.from('dpapi-payload')]));
+    expect(() => assertPortableSecretsDecryptable(db, keys[0], false)).toThrow(
+      /Windows DPAPI secret/,
+    );
   });
 
   it('reports the names that a wrong key cannot decrypt', () => {

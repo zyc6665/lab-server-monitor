@@ -5,6 +5,7 @@
 
   const hosts = Array.isArray(window.__TERMINAL_HOSTS__) ? window.__TERMINAL_HOSTS__ : [];
   const isDesktop = window.__TERMINAL_DESKTOP__ === true;
+  const terminalAllowed = window.__TERMINAL_ALLOWED__ === true || isDesktop;
   const tabsEl = document.getElementById("terminal-tabs");
   const panesEl = document.getElementById("terminal-panes");
   const emptyEl = document.getElementById("terminal-empty");
@@ -209,8 +210,8 @@
   }
 
   async function openSessionFor(hostName) {
-    if (!isDesktop) {
-      setStatus("SSH 终端只在桌面客户端中可用", true);
+    if (!terminalAllowed) {
+      setStatus("SSH 终端仅限管理员或本机桌面客户端", true);
       return;
     }
     setStatus("正在连接 " + hostName + "…");

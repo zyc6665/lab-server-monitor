@@ -131,7 +131,7 @@ export function resolveRemoteServerUrl(
 ): RemoteServerResolution {
   const suppliedOnArgv = hasFlag(argv, SERVER_URL_FLAG);
   const fromArgv = parseServerUrlArg(argv);
-  if (suppliedOnArgv && fromArgv === null) {
+  if (suppliedOnArgv && (fromArgv === null || fromArgv.trim() === '')) {
     return { url: null, error: '--server-url 需要一个 http(s) 地址' };
   }
   const raw = fromArgv ?? env['SERVERMONITOR_REMOTE_URL']?.trim() ?? '';
@@ -189,6 +189,66 @@ export function buildLoginItemArgs(serverUrl?: string | null): string[] {
     args.push(SERVER_URL_FLAG, normalized);
   }
   return args;
+}
+
+/** Subset of Electron's `LoginItemSettings` used by the migration decision. */
+export interface LoginItemState {
+  openAtLogin: boolean;
+  /**
+   * Windows-only: false when the Run entry exists but was disabled in Startup
+   * Apps. `openAtLogin` stays true in that state, so rewriting the entry would
+   * silently re-enable an opt-out.
+   */
+  executableWillLaunchAtLogin?: boolean;
+  /** Windows-only registry entries, including their per-entry enabled flag. */
+  launchItems?: Array<{ args: string[]; enabled: boolean }>;
+}
+
+function sameArgs(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((value, index) => value === b[index]);
+}
+
+function matchingLaunchItem(
+  state: LoginItemState,
+  args: readonly string[],
+): { args: string[]; enabled: boolean } | undefined {
+  return state.launchItems?.find(
+    (item) => Array.isArray(item.args) && sameArgs(item.args, args),
+  );
+}
+
+function loginItemActive(state: LoginItemState): boolean {
+  return state.openAtLogin && state.executableWillLaunchAtLogin !== false;
+}
+
+/**
+ * Decide whether a legacy local-backend login item should be rewritten to the
+ * current remote origin.
+ *
+ * - A matching remote item is already correct: do nothing.
+ * - A disabled Windows item must stay disabled: do nothing. `launchItems` is
+ *   checked per matching args because `executableWillLaunchAtLogin` ignores
+ *   args and can be true due to a different enabled Run entry.
+ * - Only migrate when the legacy `--start-hidden` item is actually active.
+ */
+export function shouldMigrateLoginItem(
+  remote: LoginItemState,
+  legacy: LoginItemState,
+  remoteArgs: readonly string[] = [],
+  legacyArgs: readonly string[] = [],
+): boolean {
+  const remoteEntry = matchingLaunchItem(remote, remoteArgs);
+  if (remoteEntry) {
+    return false;
+  }
+  const legacyEntry = matchingLaunchItem(legacy, legacyArgs);
+  if (legacyEntry && !legacyEntry.enabled) {
+    return false;
+  }
+  if (remote.openAtLogin && remote.executableWillLaunchAtLogin === false) {
+    return false;
+  }
+  return !loginItemActive(remote) && loginItemActive(legacy);
 }
 
 // ---------------------------------------------------------------------------

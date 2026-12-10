@@ -9,6 +9,7 @@ import {
   startHidden,
   parseLoginItemArgs,
   buildLoginItemArgs,
+  shouldMigrateLoginItem,
   shouldShowWindow,
   legacyDbCandidates,
   detectLegacyImport,
@@ -145,6 +146,77 @@ describe('parseLoginItemArgs / buildLoginItemArgs', () => {
 
   it('reports startHidden=false when the flag is absent', () => {
     expect(parseLoginItemArgs(['--verbose']).startHidden).toBe(false);
+  });
+});
+
+describe('shouldMigrateLoginItem', () => {
+  it('rewrites an active legacy local item to the remote origin', () => {
+    expect(
+      shouldMigrateLoginItem(
+        { openAtLogin: false, executableWillLaunchAtLogin: false },
+        { openAtLogin: true, executableWillLaunchAtLogin: true },
+      ),
+    ).toBe(true);
+  });
+
+  it('leaves an already-correct remote item alone', () => {
+    expect(
+      shouldMigrateLoginItem(
+        { openAtLogin: true, executableWillLaunchAtLogin: true },
+        { openAtLogin: false, executableWillLaunchAtLogin: false },
+      ),
+    ).toBe(false);
+  });
+
+  it('preserves a Windows Startup Apps opt-out', () => {
+    expect(
+      shouldMigrateLoginItem(
+        { openAtLogin: true, executableWillLaunchAtLogin: false },
+        { openAtLogin: true, executableWillLaunchAtLogin: true },
+      ),
+    ).toBe(false);
+  });
+
+  it('treats a platform without executableWillLaunchAtLogin as active', () => {
+    expect(
+      shouldMigrateLoginItem(
+        { openAtLogin: false },
+        { openAtLogin: true },
+      ),
+    ).toBe(true);
+  });
+
+  it('does not re-enable a disabled legacy entry when another Run entry is enabled', () => {
+    expect(
+      shouldMigrateLoginItem(
+        { openAtLogin: false, executableWillLaunchAtLogin: false },
+        {
+          openAtLogin: true,
+          executableWillLaunchAtLogin: true,
+          launchItems: [
+            { args: ['--start-hidden'], enabled: false },
+            { args: ['--other'], enabled: true },
+          ],
+        },
+        ['--start-hidden', '--server-url', 'https://mon.example.com'],
+        ['--start-hidden'],
+      ),
+    ).toBe(false);
+  });
+
+  it('migrates when the matching legacy entry itself is enabled', () => {
+    expect(
+      shouldMigrateLoginItem(
+        { openAtLogin: false, executableWillLaunchAtLogin: false },
+        {
+          openAtLogin: true,
+          executableWillLaunchAtLogin: true,
+          launchItems: [{ args: ['--start-hidden'], enabled: true }],
+        },
+        ['--start-hidden', '--server-url', 'https://mon.example.com'],
+        ['--start-hidden'],
+      ),
+    ).toBe(true);
   });
 });
 

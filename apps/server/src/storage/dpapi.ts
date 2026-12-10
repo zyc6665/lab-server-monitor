@@ -31,6 +31,24 @@ export class DpapiUnavailableError extends Error {
 
 let fallbackKey: Buffer | null = null;
 
+/**
+ * Windows DPAPI blobs start with a version DWORD followed by the provider GUID
+ * (`CryptProtectData` output). Detecting the header keeps a Windows data
+ * directory from being silently interpreted as raw Linux secrets after a
+ * cross-platform copy.
+ */
+const DPAPI_BLOB_PREFIX = Buffer.from([
+  0x01, 0x00, 0x00, 0x00,
+  0xd0, 0x8c, 0x9d, 0xdf, 0x01, 0x15, 0xd1, 0x11,
+  0x8a, 0x39, 0x00, 0xc0, 0x4f, 0xc2, 0x97, 0xeb,
+]);
+
+/** True when `blob` looks like a Windows DPAPI-protected payload. */
+export function isDpapiBlob(blob: Buffer): boolean {
+  return blob.length >= DPAPI_BLOB_PREFIX.length
+    && blob.subarray(0, DPAPI_BLOB_PREFIX.length).equals(DPAPI_BLOB_PREFIX);
+}
+
 /** True only where the Windows DPAPI binding can actually run. */
 export function isDpapiPlatformSupported(): boolean {
   return isPlatformSupported;
@@ -110,6 +128,11 @@ export function unprotect(blob: Buffer): Buffer {
     return decodeSecret(blob, fallbackKey);
   }
   if (!isPlatformSupported && fallbackKey !== null) {
+    if (isDpapiBlob(blob)) {
+      throw new DpapiUnavailableError(
+        'DPAPI-protected secret cannot be read on this platform; migrate it on Windows first',
+      );
+    }
     // Linux databases written before the portable backend stored raw session
     // secrets. Preserve those values instead of trying (and failing) to hand
     // them to DPAPI.

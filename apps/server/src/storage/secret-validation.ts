@@ -8,6 +8,7 @@
  */
 import type { Database as SqliteDatabase } from 'better-sqlite3';
 
+import { isDpapiBlob, isDpapiPlatformSupported } from './dpapi';
 import { decodeSecret, isEncodedSecret, SecretCodecError } from './secret-codec';
 import { SecretKeyError } from './secret-key';
 import { listSecretEntries } from './secrets';
@@ -20,13 +21,18 @@ export interface PortableSecretScan {
   portable: number;
   /** Names of the portable secrets, in storage order. */
   portableNames: string[];
+  /** Secrets that look like Windows DPAPI payloads (cannot be read on Linux). */
+  dpapi: number;
+  /** Names of the DPAPI payloads, in storage order. */
+  dpapiNames: string[];
 }
 
 /**
  * Ensure every portable secret can be opened with `key`.
  *
- * - No portable secrets: safe to create a new key (fresh database, or a
- *   Windows-only DPAPI database being migrated).
+ * - Windows DPAPI secrets on a platform without DPAPI: fail before the
+ *   service starts; they cannot be interpreted as raw Linux secrets.
+ * - No portable secrets: safe to create a new key (fresh database).
  * - Portable secrets but no key: fail before creating anything; the operator
  *   must restore `secrets.key` or provide `SERVERMONITOR_SECRET_KEY(_FILE)`.
  * - Key present but authentication fails: fail with the affected names so the
@@ -37,13 +43,24 @@ export interface PortableSecretScan {
 export function assertPortableSecretsDecryptable(
   db: SqliteDatabase,
   key: Buffer | null,
+  dpapiSupported: boolean = isDpapiPlatformSupported(),
 ): PortableSecretScan {
   const entries = listSecretEntries(db);
   const portable = entries.filter((entry) => isEncodedSecret(entry.ciphertext));
   const portableNames = portable.map((entry) => entry.name);
+  const dpapi = entries.filter((entry) => isDpapiBlob(entry.ciphertext));
+  const dpapiNames = dpapi.map((entry) => entry.name);
+
+  if (dpapi.length > 0 && !dpapiSupported) {
+    throw new SecretKeyError(
+      `database contains ${dpapi.length} Windows DPAPI secret(s) that cannot be read on ` +
+        `this platform: ${dpapiNames.join(', ')}; migrate them on Windows before copying ` +
+        'the data directory to Linux',
+    );
+  }
 
   if (portable.length === 0) {
-    return { total: entries.length, portable: 0, portableNames: [] };
+    return { total: entries.length, portable: 0, portableNames: [], dpapi: dpapi.length, dpapiNames };
   }
   if (key === null) {
     throw new SecretKeyError(
@@ -70,5 +87,11 @@ export function assertPortableSecretsDecryptable(
         'restore the matching secrets.key or SERVERMONITOR_SECRET_KEY(_FILE)',
     );
   }
-  return { total: entries.length, portable: portable.length, portableNames };
+  return {
+    total: entries.length,
+    portable: portable.length,
+    portableNames,
+    dpapi: dpapi.length,
+    dpapiNames,
+  };
 }

@@ -23,7 +23,7 @@
 - 执行告警规则、升级、通知
 - 校验用户身份与 RBAC 权限
 
-运行形态：无界面常驻进程，目标部署为 Linux Docker / systemd；不依赖 Windows 登录用户、DPAPI 或 Electron。`0.5.2` 起可用 `--serve` 在 Linux 直接启动，密钥默认保存为数据目录下的 AES-256-GCM `secrets.key`（0600）；Windows 桌面端仍优先使用 DPAPI，配置可迁移密钥后新凭据使用 `SMENC1` 格式。服务端启动时会校验已有加密凭据，密钥缺失或错误时拒绝启动。
+运行形态：无界面常驻进程，目标部署为 Linux Docker / systemd；不依赖 Windows 登录用户、DPAPI 或 Electron。`0.5.2` 起可用 `--serve` 在 Linux 直接启动，密钥默认保存为数据目录下的 AES-256-GCM `secrets.key`（0600）；Windows 桌面端仍优先使用 DPAPI，配置可迁移密钥后新凭据使用 `SMENC1` 格式。服务端启动时会校验已有加密凭据，密钥缺失或错误时拒绝启动；若数据目录仍含 Windows DPAPI 凭据，在 Linux 上会拒绝启动并提示先在 Windows 迁移。
 
 ### 2.2 桌面客户端 `apps/desktop`
 
@@ -61,7 +61,7 @@ Electron 支持两种模式：默认内置本地后端（单机）；传入 `--s
 
 - 登录：用户名 + 密码，服务端会话 Cookie（HttpOnly、SameSite；HTTPS 代理下可开 Secure）；
 - 角色：`admin` / `operator` / `viewer`；
-- 权限在 `apps/server/src/web/middleware/authorize.ts` 收口；远程终端 / SFTP 仅 `admin`；
+- 权限在 `apps/server/src/web/middleware/authorize.ts` 收口；远程终端 / SFTP 仅已登录的 `admin`；
 - 所有写操作进入审计日志；
 - 首次部署通过一次性 setup 流程创建管理员；默认仅 loopback，远程初始化需 `SERVERMONITOR_SETUP_TOKEN`。反向代理场景可设置 `SERVERMONITOR_TRUST_PROXY`，默认不信任转发头。
 

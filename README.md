@@ -2,7 +2,7 @@
 
 ServerMonitor 是面向实验室服务器集群的监控与巡检工具：通过 SSH 采集 Linux 主机的 CPU、内存、磁盘、GPU、用户、Slurm 队列等状态，提供告警、容量预测、审计、报表和桌面客户端。
 
-当前版本 **0.5.4**。项目正在从“每台客户端各自轮询”的单机模式，演进为“**中心服务端统一采集 + 多用户客户端查看**”的平台模式。
+当前版本 **0.5.5**。项目正在从“每台客户端各自轮询”的单机模式，演进为“**中心服务端统一采集 + 多用户客户端查看**”的平台模式。
 
 ## 目标架构
 
@@ -31,7 +31,7 @@ ServerMonitor 是面向实验室服务器集群的监控与巡检工具：通过
 4. **共享机队 + 角色权限**：所有用户查看同一批主机，由 `admin` / `operator` / `viewer` 控制操作权限。
 5. **数据只存一份**：历史、告警、审计和配置都保存在中心服务端，客户端不保存业务数据。
 
-> `0.5.2` 起服务端已可在 Linux 无界面运行（`--serve`），并支持跨平台密钥存储；`0.5.3` 起 Electron 可通过 `--server-url` 连接中心服务端，默认仍内置本地后端；`0.5.4` 补齐内部部署所需的密钥校验、远程 setup、远程终端/SFTP 授权、桌面同源隔离与启动/退出健壮性。本 README 中的“目标架构”会随实施进度更新，未完成的能力不会标为已支持。
+> `0.5.2` 起服务端已可在 Linux 无界面运行（`--serve`），并支持跨平台密钥存储；`0.5.3` 起 Electron 可通过 `--server-url` 连接中心服务端，默认仍内置本地后端；`0.5.4` 补齐内部部署所需的密钥校验、远程 setup、远程终端/SFTP 授权、桌面同源隔离与启动/退出健壮性；`0.5.5` 修复 dashboard 部分保存、远程终端入口、DPAPI 跨平台迁移校验与自启动参数。本 README 中的“目标架构”会随实施进度更新，未完成的能力不会标为已支持。
 
 ## 当前已具备的能力
 
@@ -168,8 +168,8 @@ deploy/                   # 目标部署文件（Docker / systemd，规划中）
 - 数据库：SQLite（WAL），默认位于数据目录；生产环境必须定期备份。
 - 凭据：Windows 桌面端默认继续使用 DPAPI；Linux 服务端使用 AES-256-GCM，密钥保存在 `<数据目录>/secrets.key`（权限 0600），必须和数据库一起备份。配置密钥后（`SERVERMONITOR_SECRET_KEY` base64/hex 或 `SERVERMONITOR_SECRET_KEY_FILE`），Windows 上新写入的凭据也使用可迁移的 `SMENC1` 格式。旧 DPAPI 数据仍可在 Windows 上读取。
 - 传输：本项目定位为实验室内部工具，可信内网可直接 HTTP；跨网段访问或网络不完全可信时，应由反向代理提供 HTTPS，并设置 `SERVERMONITOR_TRUST_PROXY` 与 `SERVERMONITOR_COOKIE_SECURE=1`。不要把服务端直接暴露到公网。
-- 首次设置：`/setup` 默认仅本机可访问；远程初始化必须设置一次性 `SERVERMONITOR_SETUP_TOKEN`。
-- 远程终端 / SFTP：中心服务端模式下仅 `admin` 账号可用；桌面本机仍保持 loopback 限制。
+- 首次设置：`/setup` 默认仅本机可访问；远程初始化必须设置一次性 `SERVERMONITOR_SETUP_TOKEN`。启用 `SERVERMONITOR_TRUST_PROXY` 后，未设置令牌的 `/setup` 会拒绝带转发头的请求。
+- 远程终端 / SFTP：中心服务端模式下仅已登录的 `admin` 账号可用；桌面本机仍保持 loopback 限制。
 - 敏感配置不进入仓库：`.env`、`config.yaml`、`secrets.key`、私钥和数据库文件均被 `.gitignore` 排除。
 - 安全问题请按 [SECURITY.md](SECURITY.md) 私下报告，不要公开提交可利用细节。
 

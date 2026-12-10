@@ -1,4 +1,4 @@
-/* SFTP file browser riding on the terminal page (desktop-only, opt-in setting). */
+/* SFTP file browser riding on the terminal page (admin or local desktop, opt-in setting). */
 (function () {
   'use strict';
 
@@ -104,7 +104,8 @@
       option.textContent = host.name + ' · ' + host.host;
       hostSelect.append(option);
     });
-    panel.hidden = window.__TERMINAL_DESKTOP__ !== true;
+    panel.hidden =
+      window.__TERMINAL_ALLOWED__ !== true && window.__TERMINAL_DESKTOP__ !== true;
     if (panel.hidden) return;
     hostSelect.addEventListener('change', function () { load('.'); });
     document.getElementById('sftp-up').addEventListener('click', function () { load(parentOf(current)); });

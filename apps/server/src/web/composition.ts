@@ -65,7 +65,7 @@ import { registerAccessRoutes } from './routes/access';
 import { registerInventoryRoutes } from './routes/inventory';
 import { registerSlurmRoutes } from './routes/slurm';
 import { registerSftpRoutes } from './routes/sftp';
-import { roleOf } from './middleware/authorize';
+import { canUseTerminal } from './middleware/authorize';
 import { registerMetricsRoutes } from './routes/metrics';
 
 type SqliteDatabase = import('better-sqlite3').Database;
@@ -490,14 +490,6 @@ function createSlurmProvider(db: SqliteDatabase): (host: HostConfig) => Promise<
   };
 }
 
-/** Local-desktop gate shared by the terminal and the SFTP browser. */
-function desktopLoopback(req: import('express').Request): boolean {
-  if (process.env.SERVERMONITOR_DESKTOP !== '1') return false;
-  const raw = req.socket?.remoteAddress || req.ip || '';
-  const normalized = raw.startsWith('::ffff:') ? raw.slice(7) : raw;
-  return normalized === '127.0.0.1' || normalized === '::1' || normalized === 'localhost';
-}
-
 /**
  * Terminal/SFTP access for the central server: the local desktop client keeps
  * its historical loopback bypass, while remote clients must be authenticated
@@ -505,7 +497,7 @@ function desktopLoopback(req: import('express').Request): boolean {
  * this gate also protects read endpoints (listing directories, opening SSH).
  */
 function terminalGate(db: SqliteDatabase): (req: import('express').Request) => boolean {
-  return (req) => desktopLoopback(req) || roleOf(db, req) === 'admin';
+  return (req) => canUseTerminal(db, req);
 }
 
 /** Reads the SFTP settings and clamps the upload limit to a sane range. */
@@ -556,8 +548,9 @@ export function createServerApp(opts: CreateServerAppOptions): Express {
   refreshConfig();
 
   const defaults = buildDefaultDeps(db, config);
+  const sshTerminal = { ...defaults.sshTerminal, ...overrides.sshTerminal };
 
-  return createWebApp({
+  const app = createWebApp({
     db,
     config,
     staticDir: opts.staticDir,
@@ -594,8 +587,7 @@ export function createServerApp(opts: CreateServerAppOptions): Express {
       registerDiskHealthRoutes(app, { ...overrides.diskHealth, db, config, appVersion });
       registerSshTerminalRoutes(app, {
         isTerminalAllowed: terminalGate(db),
-        ...defaults.sshTerminal,
-        ...overrides.sshTerminal,
+        ...sshTerminal,
         db,
         config,
         appVersion,
@@ -634,4 +626,8 @@ export function createServerApp(opts: CreateServerAppOptions): Express {
       });
     },
   });
+  // `startServer.close()` uses this to close live SSH sessions (and write their
+  // audit end rows) before the HTTP server finishes shutting down.
+  app.locals.sshSessions = sshTerminal.sshSessions ?? null;
+  return app;
 }

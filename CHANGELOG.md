@@ -1,5 +1,15 @@
 # 更新日志
 
+## v0.5.5 内部部署复查修复
+
+- 设置保存：`dashboard` 部分保存（例如只改登录有效期）时保留已持久化的 `host` / `port` / `auth`，避免重启后监听地址回退到 `0.0.0.0:8080`。
+- 远程终端 / SFTP：服务端页面不再只按“是否桌面客户端”隐藏入口，已登录的 `admin` 可直接使用终端与 SFTP；后端仍以 `canUseTerminal`（桌面 loopback 或已登录 admin）为安全边界，未登录访客即使关闭登录也看不到入口。
+- 远程初始化：启用 `SERVERMONITOR_TRUST_PROXY` 时，未配置 `SERVERMONITOR_SETUP_TOKEN` 的 `/setup` 会拒绝带转发头的请求，避免直连客户端伪造 `X-Forwarded-For: 127.0.0.1` 抢占管理员；反向代理部署应同时设置令牌。
+- 密钥迁移：识别 Windows DPAPI blob；把 Windows 数据目录复制到 Linux 时，若存在 DPAPI 凭据则启动失败并列出名称，避免被当作明文密钥静默读取。启动校验同时报告 portable / DPAPI 数量。
+- 桌面端：自启动登录项按当前模式写入 `--server-url`，并在远程模式启动时修复旧版仅含 `--start-hidden` 的登录项；托盘“开机自启”使用相同 args 查询状态，且不会覆盖 Windows“启动应用”中的禁用状态。
+- 服务端：`close()` 先释放 SSH 终端会话并写入审计结束行，再给 SSE / 终端连接 3 秒宽限期后强制关闭，避免 systemd / Docker 停止时挂住。
+- 版本号 0.5.5。
+
 ## v0.5.4 内部部署加固
 
 - 密钥生命周期：服务端启动时先检查已有 `SMENC1` 凭据，再决定是否创建密钥；密钥丢失或错误时拒绝启动，避免生成新密钥覆盖旧库。Linux 下 `secrets.key` 权限必须为 `0600`；显式 `SERVERMONITOR_SECRET_KEY_FILE` 缺失时不再静默创建。

@@ -100,6 +100,25 @@ describe('saveSection', () => {
     expect(monitoring.poll_interval_seconds).toBe(100);
   });
 
+  it('keeps restart-only dashboard host/port when saving other dashboard fields', () => {
+    const { db } = freshDb();
+    saveSection(db, 'dashboard', {
+      host: '127.0.0.1',
+      port: 9000,
+      session_lifetime_hours: 12,
+      auth: { enabled: false, username: 'root', password_env: 'ROOT_PASSWORD' },
+    });
+
+    saveSection(db, 'dashboard', { session_lifetime_hours: 24 });
+
+    expect(loadAppSettings(db).dashboard).toEqual({
+      host: '127.0.0.1',
+      port: 9000,
+      session_lifetime_hours: 24,
+      auth: { enabled: false, username: 'root', password_env: 'ROOT_PASSWORD' },
+    });
+  });
+
   it('persists a partial nested alerts payload without defaults', () => {
     const { db } = freshDb();
     saveSection(db, 'alerts', { thresholds: { cpu_percent: 77 } });

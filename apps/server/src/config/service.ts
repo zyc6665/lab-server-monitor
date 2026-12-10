@@ -216,7 +216,14 @@ export function saveSection(
     // `{executive: {enabled: X}}` keeps the saved subject_prefix/to_addrs).
     // Keep validated/coerced values, but only for keys the payload submitted.
     let toStore: Record<string, unknown> = projectSubmitted(value, payload);
-    if (section === 'user_monitoring') {
+    if (section === 'dashboard') {
+      // host/port are restart-only fields and are not exposed by the settings
+      // form. Keep previously persisted dashboard fields (including auth) when
+      // a partial save such as `{session_lifetime_hours: 24}` does not mention
+      // them; otherwise the next startup would silently fall back to defaults.
+      const stored = loadAppSettings(db)[section];
+      if (isPlainObject(stored)) toStore = mergeSections(stored, toStore);
+    } else if (section === 'user_monitoring') {
       const stored = loadAppSettings(db)[section];
       if (isPlainObject(stored)) toStore = { ...stored, ...payload };
     } else if (section === 'report') {

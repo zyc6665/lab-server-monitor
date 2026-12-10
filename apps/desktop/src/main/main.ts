@@ -54,6 +54,8 @@ import {
   shutdownPlan,
   legacyDbCandidates,
   detectLegacyImport,
+  buildLoginItemArgs,
+  shouldMigrateLoginItem,
   createTrayGuard,
   applyLoginItem,
   resolveRemoteServerUrl,
@@ -451,7 +453,14 @@ function buildTray(): Tray {
     {
       label: '开机自启',
       type: 'checkbox',
-      checked: app.getLoginItemSettings().openAtLogin,
+      checked: (() => {
+        const item = app.getLoginItemSettings({
+          args: buildLoginItemArgs(remoteServerUrl),
+        });
+        // `openAtLogin` stays true when Windows Startup Apps disables the Run
+        // entry; `executableWillLaunchAtLogin` reflects the actual state.
+        return item.openAtLogin && item.executableWillLaunchAtLogin !== false;
+      })(),
       click: (item) => {
         applyLoginItem(app, item.checked, remoteServerUrl);
       },
@@ -660,6 +669,16 @@ async function main(): Promise<void> {
     // keeps pointing at the same central server.
     currentUrl = remote.url;
     remoteServerUrl = remote.url;
+    // Existing login items created before remote mode may still point at a
+    // local backend. Electron matches `openAtLogin` against the registered
+    // arguments, so check both the new remote form and the legacy local form.
+    const remoteLoginArgs = buildLoginItemArgs(remote.url);
+    const legacyLoginArgs = buildLoginItemArgs();
+    const remoteItem = app.getLoginItemSettings({ args: remoteLoginArgs });
+    const legacyItem = app.getLoginItemSettings({ args: legacyLoginArgs });
+    if (shouldMigrateLoginItem(remoteItem, legacyItem, remoteLoginArgs, legacyLoginArgs)) {
+      applyLoginItem(app, true, remote.url);
+    }
     // eslint-disable-next-line no-console
     console.log(`[remote] using central server ${remote.url}`);
     if (remote.url.startsWith('http:')) {

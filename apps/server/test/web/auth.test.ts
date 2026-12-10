@@ -94,7 +94,6 @@ describe('auth routes', () => {
     process.env.SERVERMONITOR_SETUP_TOKEN = 'lab-setup-token';
     const fresh = freshDb();
     const app = makeApp(fresh);
-
     const denied = await request(app)
       .get('/setup')
       .set('X-Forwarded-For', '203.0.113.9');
@@ -133,6 +132,18 @@ describe('auth routes', () => {
       });
     expect(created.status).toBe(302);
     expect(created.headers.location).toBe('/login');
+  });
+
+  it('does not trust a forwarded loopback address without a setup token', async () => {
+    process.env.SERVERMONITOR_TRUST_PROXY = 'true';
+    const fresh = freshDb();
+    const app = makeApp(fresh);
+
+    const res = await request(app)
+      .get('/setup')
+      .set('X-Forwarded-For', '127.0.0.1');
+    expect(res.status).toBe(403);
+    expect(res.text).toContain('首次设置只允许本机访问');
   });
 
   it('completes first-run setup and stores a verifiable admin credential', async () => {

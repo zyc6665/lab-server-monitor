@@ -2,10 +2,13 @@ import express from 'express';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { requiredRole, roleGate } from '../../src/web/middleware/authorize';
+import { canUseTerminal, requiredRole, roleGate } from '../../src/web/middleware/authorize';
 import { cleanupStorageTests, freshDb } from '../storage-helpers';
 
-afterEach(cleanupStorageTests);
+afterEach(() => {
+  delete process.env.SERVERMONITOR_DESKTOP;
+  cleanupStorageTests();
+});
 
 function buildApp(role: string | null, mode = 'admin') {
   const { db } = freshDb();
@@ -64,5 +67,44 @@ describe('role gate', () => {
     }
     const member = buildApp('viewer', 'user');
     expect((await request(member).post('/api/settings/monitoring')).status).toBe(200);
+  });
+});
+
+describe('terminal gate', () => {
+  function terminalRequest(role: string | null, address = '10.0.0.5', loggedIn = true) {
+    return {
+      app: {
+        locals: {
+          session: {
+            getSession: () =>
+              role === null
+                ? null
+                : { logged_in: loggedIn, username: `u-${role}`, role },
+          },
+        },
+      },
+      socket: { remoteAddress: address },
+      ip: address,
+    } as unknown as Parameters<typeof canUseTerminal>[1];
+  }
+
+  it('allows remote administrators and rejects viewers/operators', () => {
+    const { db } = freshDb();
+    expect(canUseTerminal(db, terminalRequest('admin'))).toBe(true);
+    expect(canUseTerminal(db, terminalRequest('operator'))).toBe(false);
+    expect(canUseTerminal(db, terminalRequest('viewer'))).toBe(false);
+  });
+
+  it('rejects anonymous and signed-out requests even when auth is disabled', () => {
+    const { db } = freshDb();
+    expect(canUseTerminal(db, terminalRequest(null))).toBe(false);
+    expect(canUseTerminal(db, terminalRequest('admin', '10.0.0.5', false))).toBe(false);
+  });
+
+  it('keeps the local desktop loopback bypass', () => {
+    const { db } = freshDb();
+    process.env.SERVERMONITOR_DESKTOP = '1';
+    expect(canUseTerminal(db, terminalRequest('viewer', '127.0.0.1'))).toBe(true);
+    expect(canUseTerminal(db, terminalRequest('viewer', '10.0.0.5'))).toBe(false);
   });
 });
