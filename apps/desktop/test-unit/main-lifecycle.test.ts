@@ -2,6 +2,10 @@ import { describe, it, expect } from 'vitest';
 import {
   buildBackendArgs,
   parseDataDirArg,
+  parseServerUrlArg,
+  normalizeServerUrl,
+  resolveRemoteServerUrl,
+  isSameOrigin,
   startHidden,
   parseLoginItemArgs,
   buildLoginItemArgs,
@@ -62,6 +66,47 @@ describe('parseDataDirArg', () => {
 
   it('does not confuse --data-dir with a longer flag name', () => {
     expect(parseDataDirArg(['--data-directory=E:\\Bogus'])).toBeNull();
+  });
+});
+
+describe('remote server URL', () => {
+  it('parses --server-url in both forms', () => {
+    expect(parseServerUrlArg(['--server-url', 'https://mon.example.com'])).toBe(
+      'https://mon.example.com',
+    );
+    expect(parseServerUrlArg(['--server-url=https://mon.example.com'])).toBe(
+      'https://mon.example.com',
+    );
+    expect(parseServerUrlArg(['--start-hidden'])).toBeNull();
+  });
+
+  it('accepts only clean http(s) origins', () => {
+    expect(normalizeServerUrl('https://mon.example.com/')).toBe('https://mon.example.com');
+    expect(normalizeServerUrl('http://192.0.2.10:8080')).toBe('http://192.0.2.10:8080');
+    expect(normalizeServerUrl('https://user:secret@mon.example.com')).toBeNull();
+    expect(normalizeServerUrl('https://mon.example.com/monitor')).toBeNull();
+    expect(normalizeServerUrl('https://mon.example.com/?x=1')).toBeNull();
+    expect(normalizeServerUrl('file:///etc/passwd')).toBeNull();
+    expect(normalizeServerUrl('mon.example.com')).toBeNull();
+  });
+
+  it('prefers --server-url over the environment and reports invalid input', () => {
+    expect(
+      resolveRemoteServerUrl(['--server-url', 'https://cli.example.com'], {
+        SERVERMONITOR_REMOTE_URL: 'https://env.example.com',
+      }),
+    ).toEqual({ url: 'https://cli.example.com' });
+    expect(resolveRemoteServerUrl([], { SERVERMONITOR_REMOTE_URL: 'https://env.example.com' })).toEqual({
+      url: 'https://env.example.com',
+    });
+    expect(resolveRemoteServerUrl([], {})).toEqual({ url: null });
+    expect(resolveRemoteServerUrl(['--server-url', 'ftp://bad']).error).toContain('无效');
+  });
+
+  it('compares origins, not full URLs', () => {
+    expect(isSameOrigin('https://mon.example.com/login', 'https://mon.example.com/')).toBe(true);
+    expect(isSameOrigin('https://evil.example.com/', 'https://mon.example.com/')).toBe(false);
+    expect(isSameOrigin('not-a-url', 'https://mon.example.com/')).toBe(false);
   });
 });
 

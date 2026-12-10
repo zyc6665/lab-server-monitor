@@ -24,6 +24,7 @@ import {
   Notification,
 } from 'electron';
 import { get as httpGet } from 'node:http';
+import { get as httpsGet } from 'node:https';
 import {
   existsSync,
   mkdirSync,
@@ -56,6 +57,8 @@ import {
   buildLoginItemArgs,
   createTrayGuard,
   applyLoginItem,
+  resolveRemoteServerUrl,
+  isSameOrigin,
 } from './lifecycle';
 import { createUpdater, type AutoUpdaterLike, type UpdaterControl } from './updater';
 import { loadAppIcon } from './icon';
@@ -146,6 +149,15 @@ function initDataDir(): void {
 
   runtimePath = join(dataDir, 'runtime.json');
   mkdirSync(dataDir, { recursive: true });
+  mkdirSync(logsDir(dataDir), { recursive: true });
+}
+
+/**
+ * Remote mode keeps only client-local logs (crash/update); it never creates a
+ * business database or a backend runtime handshake.
+ */
+function initClientDirs(): void {
+  dataDir = app.getPath('userData');
   mkdirSync(logsDir(dataDir), { recursive: true });
 }
 
@@ -331,7 +343,31 @@ function createWindow(): BrowserWindow {
     e.preventDefault();
     w.hide();
   });
+  wireNavigation(w);
   return w;
+}
+
+/**
+ * Keep the trusted app origin in the window and send everything else to the
+ * system browser. This matters most in remote mode, where the loaded origin is
+ * a central server and a stray link must not inherit the preload bridge.
+ */
+function wireNavigation(w: BrowserWindow): void {
+  w.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) {
+      void shell.openExternal(url);
+    }
+    return { action: 'deny' };
+  });
+  w.webContents.on('will-navigate', (event, url) => {
+    if (currentUrl === '' || isSameOrigin(url, currentUrl)) {
+      return;
+    }
+    event.preventDefault();
+    if (/^https?:\/\//i.test(url)) {
+      void shell.openExternal(url);
+    }
+  });
 }
 
 const trayGuard = createTrayGuard(() => buildTray());
@@ -536,6 +572,7 @@ function registerWindowControls(): void {
  */
 function probeBackend(url: string): Promise<boolean> {
   const healthUrl = `${url.replace(/\/+$/, '')}/api/system/health`;
+  const get = healthUrl.startsWith('https:') ? httpsGet : httpGet;
   return new Promise<boolean>((resolve) => {
     let settled = false;
     const finish = (healthy: boolean): void => {
@@ -546,7 +583,7 @@ function probeBackend(url: string): Promise<boolean> {
       resolve(healthy);
     };
     try {
-      const request = httpGet(healthUrl, (response) => {
+      const request = get(healthUrl, (response) => {
         response.resume();
         response.on('end', () => finish(true));
         response.on('error', () => finish(false));
@@ -566,12 +603,39 @@ async function main(): Promise<void> {
   // No native application menu — the in-page title bar is the only chrome.
   Menu.setApplicationMenu(null);
   registerWindowControls();
-  initDataDir();
-  const importLegacy = computeImportLegacy();
+
+  const remote = resolveRemoteServerUrl(process.argv, process.env);
+  if (remote.error) {
+    dialog.showErrorBox('中心服务端地址无效', remote.error);
+    app.quit();
+    return;
+  }
+
+  let importLegacy = false;
+  if (remote.url) {
+    initClientDirs();
+    // eslint-disable-next-line no-console
+    console.log(`[remote] using central server ${remote.url}`);
+  } else {
+    initDataDir();
+    importLegacy = computeImportLegacy();
+  }
 
   win = createWindow();
   createTray();
   initUpdater();
+
+  if (remote.url) {
+    currentUrl = remote.url;
+    const healthy = await probeBackend(remote.url);
+    if (!healthy) {
+      const message = `无法连接中心服务端：${remote.url}`;
+      recordCrash({ kind: 'remote-unreachable', message });
+      dialog.showErrorBox('无法连接中心服务端', `${message}\n请检查网络、地址与 HTTPS 证书。`);
+    }
+    await win.loadURL(remote.url);
+    return;
+  }
 
   const rt = await launchBackend(importLegacy);
   // M11 startup self-check: run once after the backend answered its runtime

@@ -39,6 +39,7 @@ node dist/main.cjs --serve
 - 建议由反向代理监听公网，服务端只绑定 `127.0.0.1`；若直接暴露局域网，显式设置 `SERVERMONITOR_HOST=0.0.0.0` 并配置防火墙。
 - 首次启动会在数据目录创建 SQLite 数据库和 `secrets.key`。
 - `/healthz` 用于免登录存活检查，`SERVER_URL=` / `SERVER_HOST=` 会输出到 stdout；详细健康信息仍由登录后的 `/api/system/health` 提供。
+- 桌面客户端远程连接：`ServerMonitor.exe --server-url https://monitor.example.com`，或设置 `SERVERMONITOR_REMOTE_URL`。远程模式不会启动本地后端，也不创建本地业务数据库；服务端必须由反向代理提供 HTTPS。
 
 ## 4. 配置原则
 

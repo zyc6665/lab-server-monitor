@@ -27,20 +27,17 @@ export const DEFAULT_DB_FILE_NAME = 'servermonitor.db';
 export const START_HIDDEN_FLAG = '--start-hidden';
 /** Flag that lets an operator override the resolved data directory. */
 export const DATA_DIR_FLAG = '--data-dir';
+/** Flag that points the desktop shell at a central server instead of a local backend. */
+export const SERVER_URL_FLAG = '--server-url';
 
-/**
- * Return the value of `--data-dir` from `argv`, supporting both
- * `--data-dir <value>` and `--data-dir=<value>`. Returns `null` when the flag
- * is absent or has no usable value.
- */
-export function parseDataDirArg(argv: readonly string[]): string | null {
-  const prefix = `${DATA_DIR_FLAG}=`;
+function parseFlagValue(argv: readonly string[], flag: string): string | null {
+  const prefix = `${flag}=`;
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
     if (typeof token !== 'string') {
       continue;
     }
-    if (token === DATA_DIR_FLAG) {
+    if (token === flag) {
       const next = argv[i + 1];
       if (typeof next === 'string' && next !== '' && !next.startsWith('--')) {
         return next;
@@ -55,6 +52,88 @@ export function parseDataDirArg(argv: readonly string[]): string | null {
     }
   }
   return null;
+}
+
+/**
+ * Return the value of `--data-dir` from `argv`, supporting both
+ * `--data-dir <value>` and `--data-dir=<value>`. Returns `null` when the flag
+ * is absent or has no usable value.
+ */
+export function parseDataDirArg(argv: readonly string[]): string | null {
+  return parseFlagValue(argv, DATA_DIR_FLAG);
+}
+
+/** Return the raw value of `--server-url` (not yet validated). */
+export function parseServerUrlArg(argv: readonly string[]): string | null {
+  return parseFlagValue(argv, SERVER_URL_FLAG);
+}
+
+/**
+ * Validate and normalise a central-server URL.
+ *
+ * Only absolute `http(s)` origins are accepted. Credentials, query strings,
+ * fragments and sub-paths are rejected because the server's API and assets are
+ * rooted at `/`; silently dropping a path would point the client at the wrong
+ * place.
+ */
+export function normalizeServerUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (trimmed === '') {
+    return null;
+  }
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      return null;
+    }
+    if (url.username !== '' || url.password !== '') {
+      return null;
+    }
+    if (url.pathname !== '/' || url.search !== '' || url.hash !== '') {
+      return null;
+    }
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
+export interface RemoteServerResolution {
+  /** Normalised origin, or null when no remote server was configured. */
+  url: string | null;
+  /** Present when a value was supplied but rejected. */
+  error?: string;
+}
+
+/**
+ * Resolve remote-server mode from `--server-url` or `SERVERMONITOR_REMOTE_URL`.
+ * CLI wins over the environment. An explicitly supplied invalid value produces
+ * `error` so the caller can fail loudly instead of quietly booting a local
+ * backend the operator did not ask for.
+ */
+export function resolveRemoteServerUrl(
+  argv: readonly string[],
+  env: NodeJS.ProcessEnv = {},
+): RemoteServerResolution {
+  const fromArgv = parseServerUrlArg(argv);
+  const raw = fromArgv ?? env['SERVERMONITOR_REMOTE_URL']?.trim() ?? '';
+  if (raw === '') {
+    return { url: null };
+  }
+  const url = normalizeServerUrl(raw);
+  if (url === null) {
+    return { url: null, error: `无效的中心服务端地址：${raw}` };
+  }
+  return { url };
+}
+
+/** True when two absolute URLs share the same origin. */
+export function isSameOrigin(a: string, b: string): boolean {
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch {
+    return false;
+  }
 }
 
 /** True when `argv` requests a hidden tray-only start (`--start-hidden`). */
