@@ -107,6 +107,13 @@ export function createWebApp(options: CreateWebAppOptions): Express {
   const app = express();
   app.disable('x-powered-by');
 
+  // Unauthenticated liveness probe for containers/systemd. Registered before
+  // every gate (setup/CSRF/auth) so it works during first-run too, and kept
+  // deliberately minimal to avoid leaking host/task data.
+  app.get('/healthz', (_req, res) => {
+    res.status(200).json({ status: 'ok' });
+  });
+
   // Body parsing must precede CSRF (it reads the `_csrf` form field).
   app.use(express.json());
   app.use(express.urlencoded({ extended: false }));

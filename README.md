@@ -2,7 +2,7 @@
 
 ServerMonitor 是面向实验室服务器集群的监控与巡检工具：通过 SSH 采集 Linux 主机的 CPU、内存、磁盘、GPU、用户、Slurm 队列等状态，提供告警、容量预测、审计、报表和桌面客户端。
 
-当前版本 **0.5.0**。项目正在从“每台客户端各自轮询”的单机模式，演进为“**中心服务端统一采集 + 多用户客户端查看**”的平台模式。
+当前版本 **0.5.2**。项目正在从“每台客户端各自轮询”的单机模式，演进为“**中心服务端统一采集 + 多用户客户端查看**”的平台模式。
 
 ## 目标架构
 
@@ -31,7 +31,7 @@ ServerMonitor 是面向实验室服务器集群的监控与巡检工具：通过
 4. **共享机队 + 角色权限**：所有用户查看同一批主机，由 `admin` / `operator` / `viewer` 控制操作权限。
 5. **数据只存一份**：历史、告警、审计和配置都保存在中心服务端，客户端不保存业务数据。
 
-> 当前 `0.5.x` 仍是单机 Electron 全栈模式；中心服务端与远程客户端模式在后续版本落地。本 README 中的“目标架构”会随实施进度更新，未完成的能力不会标为已支持。
+> `0.5.2` 起服务端已可在 Linux 无界面运行（`--serve`），并支持跨平台密钥存储；Electron 仍内置本地后端，“远程服务端模式”在后续版本落地。本 README 中的“目标架构”会随实施进度更新，未完成的能力不会标为已支持。
 
 ## 当前已具备的能力
 
@@ -47,7 +47,7 @@ ServerMonitor 是面向实验室服务器集群的监控与巡检工具：通过
 
 ## 快速开始（开发环境）
 
-要求：Node.js 22、pnpm 12、Windows（桌面端）或 Linux（后续服务端）。
+要求：Node.js 22、pnpm 12、Windows（桌面端）或 Linux（中心服务端）。
 
 ```powershell
 corepack enable
@@ -73,6 +73,20 @@ pnpm --dir apps/desktop start
 
 首次启动会进入 `/setup` 设置管理员账号，然后在「设置 → 主机与 SSH」添加服务器。
 
+### 无界面服务端
+
+```bash
+cd apps/server
+pnpm build
+SERVERMONITOR_DATA_DIR=/var/lib/servermonitor \
+SERVERMONITOR_HOST=0.0.0.0 \
+SERVERMONITOR_PORT=8080 \
+node dist/main.cjs --serve
+```
+
+也可以使用 CLI：`node dist/main.cjs --serve --data-dir /var/lib/servermonitor --host 0.0.0.0 --port 8080`。
+`--serve` 默认使用配置中的监听地址（默认 `0.0.0.0`）；桌面端启动仍固定回环地址，不会意外暴露到局域网。
+
 ## 目录结构
 
 ```text
@@ -86,7 +100,7 @@ apps/
       web/                # Express 路由、中间件、页面
     test/                 # 单元 / 集成 / 差分测试
     assets/               # 模板与前端静态资源
-  desktop/                # Electron 桌面客户端
+  desktop/                # Electron 桌面客户端（apps/desktop）
     src/main/             # 主进程、托盘、更新、生命周期
     scripts/              # 构建脚本
     electron-builder.yml  # NSIS 打包配置
@@ -128,7 +142,7 @@ deploy/                   # 目标部署文件（Docker / systemd，规划中）
 ## 数据与安全
 
 - 数据库：SQLite（WAL），默认位于数据目录；生产环境必须定期备份。
-- 凭据：单机模式使用 Windows DPAPI；中心服务端模式将改为服务端密钥存储，不依赖登录用户。
+- 凭据：Windows 桌面端默认继续使用 DPAPI；Linux 服务端使用 AES-256-GCM，密钥保存在 `<数据目录>/secrets.key`（权限 0600），必须和数据库一起备份。配置密钥后（`SERVERMONITOR_SECRET_KEY` base64/hex 或 `SERVERMONITOR_SECRET_KEY_FILE`），Windows 上新写入的凭据也使用可迁移的 `SMENC1` 格式。旧 DPAPI 数据仍可在 Windows 上读取。
 - 传输：中心服务端部署时必须由反向代理提供 HTTPS；客户端不得明文跨公网访问。
 - 敏感配置不进入仓库：`.env`、`config.yaml`、私钥和数据库文件均被 `.gitignore` 排除。
 - 安全问题请按 [SECURITY.md](SECURITY.md) 私下报告，不要公开提交可利用细节。

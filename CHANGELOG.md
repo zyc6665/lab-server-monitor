@@ -1,5 +1,14 @@
 # 更新日志
 
+## v0.5.2 服务端解耦（第一批）
+
+- 服务端新增 `--serve` 无界面模式：读取 `config.host` 监听（默认 `0.0.0.0`），支持 `--host`、`SERVERMONITOR_HOST`；桌面端启动仍固定回环地址。启动时输出 `SERVER_HOST` 与 `SERVER_URL`。
+- 新增免登录存活探针 `GET /healthz`，首次初始化前也可用于 Docker/systemd 健康检查。
+- 跨平台密钥存储：Windows 默认继续使用 DPAPI；Linux/无界面模式使用 AES-256-GCM，密钥保存在 `<数据目录>/secrets.key`（0600），支持 `SERVERMONITOR_SECRET_KEY`（base64/hex）与 `SERVERMONITOR_SECRET_KEY_FILE` 注入。配置密钥后新写入的凭据统一使用可迁移的 `SMENC1` 格式，旧 DPAPI 数据仍可在 Windows 读取；迁移时需同时复制数据库与密钥文件。
+- `resolveRuntimePaths` 支持 `--serve` / `--host`；默认数据目录不再只依赖 `%LOCALAPPDATA%`，Linux 使用 `XDG_DATA_HOME/servermonitor` 或 `~/.local/share/servermonitor`。
+- 文档：README 与部署/架构文档补充无界面启动、密钥备份与迁移要求。
+- 版本号 0.5.2。
+
 ## v0.5.1 工程规范化
 
 - 目录重组：`backend/` → `apps/server/`，`desktop/` → `apps/desktop/`，统一到 `apps/` 下；工作区、版本脚本、打包配置、测试路径和文档同步更新。

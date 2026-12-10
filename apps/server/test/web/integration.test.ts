@@ -69,6 +69,10 @@ describe('P2 composition root integration', () => {
   });
 
   it('gates an uninitialised instance behind first-run setup', async () => {
+    const healthRes = await request(app).get('/healthz');
+    expect(healthRes.status).toBe(200);
+    expect(healthRes.body).toEqual({ status: 'ok' });
+
     const apiRes = await request(app).get('/api/overview');
     expect(apiRes.status).toBe(428);
     expect(apiRes.body).toEqual({ error: 'setup_required' });

@@ -13,6 +13,7 @@ import path from 'node:path';
 import {
   CONFIG_SEED_MARKER,
   LEGACY_IMPORT_MARKER,
+  defaultDataDir,
   extractConfigSections,
   firstRunImport,
   migrateWithBackup,
@@ -90,6 +91,7 @@ describe('parseServerArgv', () => {
       config: 'D:/sm-data/config/config.yaml',
       runtime: 'D:/sm-data/runtime.json',
       importLegacy: true,
+      serve: false,
       port: 8123,
     });
   });
@@ -103,7 +105,13 @@ describe('parseServerArgv', () => {
 
   it('ignores unrelated tokens (node binary / script path)', () => {
     const parsed = parseServerArgv(['C:/node.exe', 'C:/main.cjs']);
-    expect(parsed).toEqual({ importLegacy: false });
+    expect(parsed).toEqual({ importLegacy: false, serve: false });
+  });
+
+  it('parses --serve and --host for headless mode', () => {
+    const parsed = parseServerArgv(['--serve', '--host', '0.0.0.0']);
+    expect(parsed.serve).toBe(true);
+    expect(parsed.host).toBe('0.0.0.0');
   });
 
   it('rejects an out-of-range or non-integer --port', () => {
@@ -157,6 +165,33 @@ describe('resolveRuntimePaths', () => {
   it('treats --import-legacy as a bootstrap flag', () => {
     const resolved = resolveRuntimePaths(['--import-legacy'], { LOCALAPPDATA: tempDir() });
     expect(resolved.importLegacy).toBe(true);
+  });
+
+  it('recognises --serve and SERVERMONITOR_SERVE, and reads SERVERMONITOR_HOST', () => {
+    expect(resolveRuntimePaths(['--serve'], {}).serve).toBe(true);
+    expect(resolveRuntimePaths([], { SERVERMONITOR_SERVE: 'true' }).serve).toBe(true);
+    expect(resolveRuntimePaths([], { SERVERMONITOR_HOST: '192.0.2.10' }).host).toBe('192.0.2.10');
+    expect(resolveRuntimePaths(['--host', '0.0.0.0'], {}).host).toBe('0.0.0.0');
+  });
+});
+
+describe('defaultDataDir', () => {
+  it('uses XDG_DATA_HOME on non-Windows platforms', () => {
+    expect(defaultDataDir({ XDG_DATA_HOME: '/srv/xdg' }, 'linux')).toBe(
+      path.join('/srv/xdg', 'servermonitor'),
+    );
+  });
+
+  it('uses ~/.local/share on non-Windows when XDG_DATA_HOME is unset', () => {
+    expect(defaultDataDir({ HOME: '/home/monitor' }, 'linux')).toBe(
+      path.join('/home/monitor', '.local', 'share', 'servermonitor'),
+    );
+  });
+
+  it('keeps %LOCALAPPDATA%\\ServerMonitor on Windows', () => {
+    expect(defaultDataDir({ LOCALAPPDATA: 'C:\\Users\\a\\AppData\\Local' }, 'win32')).toBe(
+      path.join('C:\\Users\\a\\AppData\\Local', 'ServerMonitor'),
+    );
   });
 });
 

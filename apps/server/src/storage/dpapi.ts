@@ -14,7 +14,14 @@
  */
 import { Dpapi, isPlatformSupported } from '@primno/dpapi';
 
-/** Thrown when DPAPI is not available (e.g. running on non-Windows). */
+import {
+  SECRET_KEY_BYTES,
+  decodeSecret,
+  encodeSecret,
+  isEncodedSecret,
+} from './secret-codec';
+
+/** Thrown when no secret backend is available (e.g. non-Windows without a key). */
 export class DpapiUnavailableError extends Error {
   constructor(message = 'Windows DPAPI is not available on this platform') {
     super(message);
@@ -22,9 +29,28 @@ export class DpapiUnavailableError extends Error {
   }
 }
 
-/** Matches `security.dpapi_available()`: true only where DPAPI can run. */
-export function dpapiAvailable(): boolean {
+let fallbackKey: Buffer | null = null;
+
+/** True only where the Windows DPAPI binding can actually run. */
+export function isDpapiPlatformSupported(): boolean {
   return isPlatformSupported;
+}
+
+/**
+ * Install the portable AES-256-GCM key used when DPAPI is unavailable (Linux
+ * headless server) or when reading a blob that was written by that backend.
+ * Pass `null` to disable the fallback (used by tests).
+ */
+export function configureSecretFallback(key: Buffer | null): void {
+  if (key !== null && key.length !== SECRET_KEY_BYTES) {
+    throw new DpapiUnavailableError(`secret fallback key must be ${SECRET_KEY_BYTES} bytes`);
+  }
+  fallbackKey = key;
+}
+
+/** True when either Windows DPAPI or a portable fallback key can protect data. */
+export function dpapiAvailable(): boolean {
+  return isPlatformSupported || fallbackKey !== null;
 }
 
 function requireDpapi(): void {
@@ -57,17 +83,32 @@ function asDpapiInput(data: Buffer): Uint8Array {
  * opaque ciphertext blob. Matches `security.protect_secret`.
  */
 export function protect(plain: Buffer): Buffer {
-  requireDpapi();
-  const encrypted = Dpapi.protectData(asDpapiInput(plain), null, 'CurrentUser');
-  return Buffer.from(encrypted);
+  // Prefer the portable backend whenever a key is configured, even on Windows:
+  // this keeps newly written secrets migratable to a Linux server. Existing
+  // DPAPI blobs are still readable through unprotect().
+  if (fallbackKey !== null) {
+    return encodeSecret(plain, fallbackKey);
+  }
+  if (isPlatformSupported) {
+    const encrypted = Dpapi.protectData(asDpapiInput(plain), null, 'CurrentUser');
+    return Buffer.from(encrypted);
+  }
+  throw new DpapiUnavailableError();
 }
 
 /**
  * Decrypts a blob produced by {@link protect} (or by Python's
- * `protect_secret`) for the current Windows user. Matches
- * `security.unprotect_secret`.
+ * `protect_secret`) for the current Windows user. Portable `SMENC1` blobs are
+ * decoded with the configured fallback key regardless of platform, so a data
+ * directory can move between Windows and Linux.
  */
 export function unprotect(blob: Buffer): Buffer {
+  if (isEncodedSecret(blob)) {
+    if (fallbackKey === null) {
+      throw new DpapiUnavailableError('portable secret key is not configured');
+    }
+    return decodeSecret(blob, fallbackKey);
+  }
   requireDpapi();
   const decrypted = Dpapi.unprotectData(asDpapiInput(blob), null, 'CurrentUser');
   return Buffer.from(decrypted);

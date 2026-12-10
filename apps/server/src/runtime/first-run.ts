@@ -86,6 +86,8 @@ export interface ParsedServerArgv {
   config?: string;
   runtime?: string;
   importLegacy: boolean;
+  serve: boolean;
+  host?: string;
   port?: number;
 }
 
@@ -124,7 +126,7 @@ function readArgValue(argv: readonly string[], index: number): ArgValue {
  * raw `process.argv`. `--import-legacy` is a bare boolean switch.
  */
 export function parseServerArgv(argv: readonly string[]): ParsedServerArgv {
-  const parsed: ParsedServerArgv = { importLegacy: false };
+  const parsed: ParsedServerArgv = { importLegacy: false, serve: false };
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
     const eq = token.indexOf('=');
@@ -134,6 +136,12 @@ export function parseServerArgv(argv: readonly string[]): ParsedServerArgv {
       const { value, next } = readArgValue(argv, i);
       if (value !== undefined && value !== '') parsed.dataDir = value;
       i = next;
+    } else if (name === '--host') {
+      const { value, next } = readArgValue(argv, i);
+      if (value !== undefined && value !== '') parsed.host = value;
+      i = next;
+    } else if (name === '--serve') {
+      parsed.serve = true;
     } else if (name === '--config') {
       const { value, next } = readArgValue(argv, i);
       if (value !== undefined && value !== '') parsed.config = value;
@@ -160,18 +168,50 @@ export interface ResolvedRuntimePaths {
   configSeedPath?: string;
   runtimePath?: string;
   importLegacy: boolean;
+  /** Explicit headless-server mode (`--serve` or `SERVERMONITOR_SERVE=1`). */
+  serve: boolean;
+  /** `--host` or `SERVERMONITOR_HOST`; undefined means the caller's default. */
+  host?: string;
   /** `--port` when supplied (0 = OS-assigned); the caller keeps its default otherwise. */
   port?: number;
 }
 
-function defaultDataDir(env: NodeJS.ProcessEnv): string {
+function envFlag(value: string | undefined): boolean {
+  if (value === undefined) return false;
+  const normalized = value.trim().toLowerCase();
+  return normalized === '1' || normalized === 'true' || normalized === 'yes' || normalized === 'on';
+}
+
+/**
+ * Pick a platform-appropriate default data directory.
+ *
+ * Explicit `SERVERMONITOR_DATA_DIR` always wins. Windows keeps the historical
+ * `%LOCALAPPDATA%\ServerMonitor` location; other platforms follow the XDG base
+ * directory spec / `~/.local/share/servermonitor`. A production systemd unit
+ * should still set `SERVERMONITOR_DATA_DIR=/var/lib/servermonitor` explicitly.
+ */
+export function defaultDataDir(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+): string {
   const fromEnv = env['SERVERMONITOR_DATA_DIR']?.trim();
   if (fromEnv) {
     return path.resolve(fromEnv);
   }
-  const localAppData = env['LOCALAPPDATA']?.trim();
-  if (localAppData) {
-    return path.join(localAppData, 'ServerMonitor');
+  if (platform === 'win32') {
+    const localAppData = env['LOCALAPPDATA']?.trim();
+    if (localAppData) {
+      return path.join(localAppData, 'ServerMonitor');
+    }
+  } else {
+    const xdgDataHome = env['XDG_DATA_HOME']?.trim();
+    if (xdgDataHome) {
+      return path.join(xdgDataHome, 'servermonitor');
+    }
+    const home = env['HOME']?.trim();
+    if (home) {
+      return path.join(home, '.local', 'share', 'servermonitor');
+    }
   }
   // Fall back to the pure `paths.ts` layout (`<installDir>/data`).
   return path.resolve(resolvePaths({ installDir: env['SERVERMONITOR_APP_DIR']?.trim() }).dataDir);
@@ -205,6 +245,7 @@ export function resolveRuntimePaths(
   }
 
   const runtimePath = parsed.runtime !== undefined ? path.resolve(parsed.runtime) : undefined;
+  const host = parsed.host ?? env['SERVERMONITOR_HOST']?.trim() ?? undefined;
 
   return {
     dataDir,
@@ -212,6 +253,8 @@ export function resolveRuntimePaths(
     configSeedPath,
     runtimePath,
     importLegacy: parsed.importLegacy,
+    serve: parsed.serve || envFlag(env['SERVERMONITOR_SERVE']),
+    host: host === '' ? undefined : host,
     port: parsed.port,
   };
 }

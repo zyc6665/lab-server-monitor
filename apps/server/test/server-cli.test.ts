@@ -37,7 +37,7 @@ describe('server CLI argument parsing', () => {
 
   it('parses equals form and ignores the node/script prefix', () => {
     const parsed = parseServerArgv(['node', 'main.cjs', '--data-dir=D:/sm', '--port=5433']);
-    expect(parsed).toEqual({ dataDir: 'D:/sm', port: 5433, importLegacy: false });
+    expect(parsed).toEqual({ dataDir: 'D:/sm', port: 5433, importLegacy: false, serve: false });
   });
 
   it('rejects an invalid port', () => {

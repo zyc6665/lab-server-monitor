@@ -15,6 +15,12 @@ export function createApp(): Express {
   const app = express();
   app.use(express.json());
 
+  // Unauthenticated liveness probe for containers/systemd. Kept intentionally
+  // minimal; the detailed /api/system/health stays behind login.
+  app.get('/healthz', (_req, res) => {
+    res.status(200).json({ status: 'ok', version: APP_VERSION });
+  });
+
   app.get('/api/system/health', (_req, res) => {
     res.status(200).json({ status: 'ok', version: APP_VERSION });
   });
@@ -25,6 +31,12 @@ export function createApp(): Express {
 export interface StartServerOptions {
   /** Port to bind; 0 (default) lets the OS pick a free port. */
   port?: number;
+  /**
+   * Interface to listen on. Defaults to loopback so the Electron-hosted backend
+   * is never exposed by accident; headless deployments pass `0.0.0.0` or a
+   * specific LAN address.
+   */
+  host?: string;
   /**
    * Optional path for a runtime handshake file. When given, the file is
    * written (JSON `{ url, port, pid }`, UTF-8) after the server starts
@@ -59,15 +71,26 @@ function isTestEnvironment(): boolean {
 export interface StartedServer {
   url: string;
   port: number;
+  host: string;
   close: () => Promise<void>;
 }
 
+/** Turn a bind address into a URL-safe host (`0.0.0.0` → loopback). */
+function advertisedHost(bindHost: string): string {
+  if (bindHost === '0.0.0.0' || bindHost === '::' || bindHost === '') {
+    return '127.0.0.1';
+  }
+  return bindHost.includes(':') ? `[${bindHost}]` : bindHost;
+}
+
 /**
- * Starts the HTTP server on 127.0.0.1 and resolves once it is listening.
+ * Starts the HTTP server and resolves once it is listening. It binds loopback
+ * unless {@link StartServerOptions.host} explicitly requests another interface.
  * The returned `close()` shuts the server down and resolves when done.
  */
 export async function startServer(opts: StartServerOptions = {}): Promise<StartedServer> {
   const requestedPort = opts.port ?? 0;
+  const requestedHost = opts.host ?? '127.0.0.1';
 
   // Full composition when a database + config are injected; otherwise the
   // P0 health-only app (default Electron boot). The composition module is
@@ -119,7 +142,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Starte
     };
     server.once('error', onError);
     server.once('listening', onListening);
-    server.listen(requestedPort, '127.0.0.1');
+    server.listen(requestedPort, requestedHost);
   });
 
   const address = server.address();
@@ -129,7 +152,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Starte
   }
 
   const boundPort = (address as AddressInfo).port;
-  const url = `http://127.0.0.1:${boundPort}`;
+  const url = `http://${advertisedHost(requestedHost)}:${boundPort}`;
   const { runtimePath } = opts;
 
   // Handshake: let a parent process (Electron main) discover the bound port.
@@ -142,6 +165,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Starte
   return {
     url,
     port: boundPort,
+    host: requestedHost,
     close: async () => {
       // Stop the scheduler before draining HTTP so no in-flight tick races the
       // shutdown. `stop()` is idempotent.
@@ -178,9 +202,29 @@ async function runBootstrapCli(): Promise<void> {
   const { openDatabase } = await import('./storage/db');
   const { initSchema } = await import('./storage/schema');
   const { loadConfig } = await import('./config/config');
+  const { configureSecretFallback, isDpapiPlatformSupported } = await import('./storage/dpapi');
+  const { resolveSecretKey } = await import('./storage/secret-key');
 
   const resolved = resolveRuntimePaths(process.argv, process.env);
   await mkdir(resolved.dataDir, { recursive: true });
+
+  // Headless Linux has no DPAPI: create/load a 0600 AES key in the data
+  // directory. On Windows we only load a key when one was explicitly supplied
+  // or already exists (e.g. a database migrated from a Linux server).
+  const secret = resolveSecretKey({
+    dataDir: resolved.dataDir,
+    env: process.env,
+    create:
+      !isDpapiPlatformSupported() ||
+      Boolean(
+        process.env['SERVERMONITOR_SECRET_KEY']?.trim() ||
+          process.env['SERVERMONITOR_SECRET_KEY_FILE']?.trim(),
+      ),
+  });
+  if (secret.key !== null) {
+    configureSecretFallback(secret.key);
+    console.log(`[secrets] portable secret backend loaded from ${secret.path}`);
+  }
 
   const legacyCandidates = resolved.importLegacy
     ? resolveLegacyCandidates(resolved.dataDir, process.env)
@@ -215,6 +259,7 @@ async function runBootstrapCli(): Promise<void> {
 
     started = await startServer({
       port: resolved.port ?? config.port,
+      host: resolved.host ?? (resolved.serve ? config.host : undefined),
       runtimePath: resolved.runtimePath,
       db,
       config,
@@ -228,6 +273,7 @@ async function runBootstrapCli(): Promise<void> {
     throw err;
   }
 
+  console.log('SERVER_HOST=' + started.host);
   console.log('SERVER_URL=' + started.url);
 }
 
@@ -238,12 +284,19 @@ async function runBootstrapCli(): Promise<void> {
 // bare `--port`/`--runtime` invocation keeps the historical health-only
 // behaviour so the packaged smoke test still passes.
 if (require.main === module) {
-  const wantsBootstrap = process.argv.some(
-    (token) =>
-      token === '--data-dir' ||
-      token.startsWith('--data-dir=') ||
-      token === '--import-legacy',
-  );
+  const serveEnv = (process.env['SERVERMONITOR_SERVE'] ?? '').trim().toLowerCase();
+  const wantsBootstrap =
+    process.argv.some(
+      (token) =>
+        token === '--data-dir' ||
+        token.startsWith('--data-dir=') ||
+        token === '--import-legacy' ||
+        token === '--serve',
+    ) ||
+    serveEnv === '1' ||
+    serveEnv === 'true' ||
+    serveEnv === 'yes' ||
+    serveEnv === 'on';
 
   if (wantsBootstrap) {
     runBootstrapCli().catch((err) => {
@@ -256,7 +309,9 @@ if (require.main === module) {
     const port = portIdx >= 0 ? Number(argv[portIdx + 1]) : 0;
     const runtimeIdx = argv.indexOf('--runtime');
     const runtimePath = runtimeIdx >= 0 ? argv[runtimeIdx + 1] : undefined;
-    startServer({ port, runtimePath })
+    const hostIdx = argv.indexOf('--host');
+    const host = hostIdx >= 0 ? argv[hostIdx + 1] : undefined;
+    startServer({ port, host, runtimePath })
       .then((s) => console.log('SERVER_URL=' + s.url))
       .catch((err) => {
         console.error('[server] startup failed:', err);
