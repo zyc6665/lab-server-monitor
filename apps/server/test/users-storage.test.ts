@@ -350,6 +350,62 @@ describe('user usage history', () => {
     expect(deltas.bob.points).toBe(1);
   });
 
+  it('handles usernames that collide with object prototype properties', () => {
+    const { db } = freshDb();
+    appendUserUsageHistory(
+      db,
+      'host-a',
+      [sampleAccount({ username: 'constructor', home_size_bytes: 100 })],
+      { now: utc(2026, 1, 2), minIntervalHours: 0 },
+    );
+    appendUserUsageHistory(
+      db,
+      'host-a',
+      [sampleAccount({ username: 'constructor', home_size_bytes: 400 })],
+      { now: utc(2026, 1, 4), minIntervalHours: 0 },
+    );
+
+    const deltas = getUserUsageDeltas(db, 'host-a', { now: utc(2026, 1, 6) });
+    expect(deltas['constructor']).toMatchObject({
+      delta: 300,
+      base: 100,
+      current: 400,
+      points: 2,
+    });
+    expect(topUserGrowth(db, { now: utc(2026, 1, 6) })[0].delta).toBe(300);
+  });
+
+  it('does not treat a missing measurement as zero-byte growth', () => {
+    const { db } = freshDb();
+    appendUserUsageHistory(
+      db,
+      'host-a',
+      [sampleAccount({ username: 'alice', home_size_bytes: 100 })],
+      { now: utc(2026, 1, 2), minIntervalHours: 0 },
+    );
+    db.prepare(
+      'INSERT INTO host_user_usage_history'
+        + ' (host_name, username, collected_at, home_size_bytes, data_size_bytes)'
+        + " VALUES ('host-a', 'alice', '2026-01-03T00:00:00.000000+00:00', NULL, NULL)",
+    ).run();
+    appendUserUsageHistory(
+      db,
+      'host-a',
+      [sampleAccount({ username: 'alice', home_size_bytes: 400 })],
+      { now: utc(2026, 1, 4), minIntervalHours: 0 },
+    );
+
+    expect(getUserUsageDeltas(db, 'host-a', { now: utc(2026, 1, 6) }).alice).toMatchObject({
+      delta: 300,
+      base: 100,
+      current: 400,
+      points: 2,
+    });
+    expect(topUserGrowth(db, { now: utc(2026, 1, 6) })).toEqual([
+      expect.objectContaining({ account: 'alice', delta: 300, base: 100, current: 400 }),
+    ]);
+  });
+
   it('groups fleet deltas by host', () => {
     const { db } = freshDb();
     appendUserUsageHistory(db, 'host-a', [sampleAccount({ home_size_bytes: 100 })], {
@@ -465,6 +521,28 @@ describe('user usage history', () => {
       'alice',
     ]);
     expect(topUserGrowth(db, { now: utc(2026, 1, 5), limit: 0 })).toEqual([]);
+  });
+
+  it('breaks equal growth by host name using text order', () => {
+    const { db } = freshDb();
+    for (const host of ['2', '10']) {
+      appendUserUsageHistory(
+        db,
+        host,
+        [sampleAccount({ username: 'alice', home_size_bytes: 100 })],
+        { now: utc(2026, 1, 2), minIntervalHours: 0 },
+      );
+      appendUserUsageHistory(
+        db,
+        host,
+        [sampleAccount({ username: 'alice', home_size_bytes: 400 })],
+        { now: utc(2026, 1, 3), minIntervalHours: 0 },
+      );
+    }
+
+    const growth = topUserGrowth(db, { now: utc(2026, 1, 5), limit: 1 });
+    expect(growth).toHaveLength(1);
+    expect(growth[0].host).toBe('10');
   });
 
   it('ignores samples outside the window', () => {

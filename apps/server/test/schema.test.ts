@@ -120,20 +120,21 @@ const EXPECTED_INDEXES = [
   'idx_task_runs_started',
   'idx_task_runs_task_started',
   'idx_user_usage_history',
+  'idx_user_usage_history_collected_at',
   'idx_web_users_username',
 ];
 
 describe('schema DDL constants', () => {
-  it('contains 28 CREATE TABLE and 26 CREATE INDEX statements (54 total)', () => {
+  it('contains 28 CREATE TABLE and 27 CREATE INDEX statements (55 total)', () => {
     const tables = CREATE_STATEMENTS.filter((sql) =>
       /^CREATE TABLE IF NOT EXISTS/i.test(sql.trim()),
     );
     const indexes = CREATE_STATEMENTS.filter((sql) =>
       /^CREATE INDEX IF NOT EXISTS/i.test(sql.trim()),
     );
-    expect(CREATE_STATEMENTS).toHaveLength(54);
+    expect(CREATE_STATEMENTS).toHaveLength(55);
     expect(tables).toHaveLength(28);
-    expect(indexes).toHaveLength(26);
+    expect(indexes).toHaveLength(27);
   });
 });
 

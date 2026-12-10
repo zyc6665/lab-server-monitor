@@ -71,11 +71,20 @@ export interface CalendarSpec {
  * check to report semantics. Exactly one of them is expected to be set.
  * `run` may be synchronous or async; its return value is advisory (the success
  * marker persisted to `last_result` is always `"ok"`, mirroring Python).
+ *
+ * `background` marks a long-running interval task that must not hold up the
+ * scheduler loop. It is started and tracked, but `runPending()` returns without
+ * awaiting it; the next tick can still start collection, alerting and
+ * maintenance tasks. Its `last_run_at` is recorded when it finishes, so it
+ * gets a full quiet period instead of instantly becoming due again. Calendar
+ * tasks cannot opt in: a catch-up run ending after its slot would otherwise
+ * either skip that slot or run it twice.
  */
 export interface ScheduledTask {
   name: string;
   intervalSeconds?: number;
   calendar?: CalendarSpec;
+  background?: boolean;
   run: () => Promise<string> | string;
 }
 
@@ -197,6 +206,13 @@ export class Scheduler {
 
   constructor(tasks: ScheduledTask[], options: SchedulerOptions) {
     this.tasks = [...tasks];
+    for (const task of this.tasks) {
+      if (task.background === true && task.calendar !== undefined) {
+        throw new Error(
+          `background task "${task.name}" cannot use a calendar schedule`,
+        );
+      }
+    }
     this.db = options.db;
     this.tz = options.tz;
     this.now = options.now ?? (() => new Date());
@@ -252,6 +268,13 @@ export class Scheduler {
       }
       if (!invoked.includes(task.name)) {
         invoked.push(task.name);
+      }
+      if (task.background === true) {
+        // Long-running tasks (currently the per-host user scan) must not block
+        // collection/alerting on future ticks. Keep the single-flight slot and
+        // track the promise so waitForIdle()/shutdown can still observe it.
+        this.track(started.done);
+        continue;
       }
       await started.done;
     }
@@ -491,7 +514,15 @@ export class Scheduler {
             ? { status: 'error', error: result.slice(0, MAX_RESULT_LENGTH) }
             : { status: 'ok' },
         );
-        this.record(task.name, instant, result);
+        // A background run may outlive its interval. Record its finish time so
+        // the next run starts after a full quiet period, not immediately.
+        this.record(
+          task.name,
+          task.background === true && task.calendar === undefined
+            ? this.now()
+            : instant,
+          result,
+        );
       } finally {
         this.running.delete(task.name);
       }

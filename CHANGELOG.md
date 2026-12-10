@@ -1,5 +1,14 @@
 # 更新日志
 
+## v0.6.1 调度与用户历史查询性能
+
+- 用户扫描后台化：`user-scan` 标记为 `background`，`runPending()` 启动后不再等待它结束，采集、告警、容量预警、资产与清理任务不会再被数小时的 `du` 扫描阻塞；后台任务完成时才记录 `last_run_at`，避免扫描超过间隔后立即重跑。
+- 后台日历任务在构造时直接拒绝：日历任务若在下一时段开始前补跑、结束后又跨过该时段，会漏跑或重跑；当前仅间隔任务允许后台执行。
+- 用户历史查询改为按主机窗口查询：`getAllUserUsageDeltas` 先按 `collected_at` 范围发现窗口内有数据的主机，再逐主机利用 `(host_name, collected_at)` 索引读取，避免每次概览/用户页都扫描全部保留历史；新增覆盖索引 `idx_user_usage_history_collected_at(collected_at, host_name)`。
+- `topUserGrowth` 复用同一份按主机增量结果，不再重复做第二次全局扫描；修复用户名为 `constructor` 等对象原型属性时的异常、`NULL` 测量被当成 0 字节导致的虚假增长，以及并列增长的文本排序稳定性。
+- 定向与全量测试：后端 2295 passed / 3 skipped，typecheck 与 lint 通过。
+- 版本号 0.6.1。
+
 ## v0.6.0 纯远程客户端
 
 - 桌面端只保留远程模式：首次启动弹出“连接中心服务器”窗口，地址保存到 Electron `userData/client-config.json`；托盘菜单新增“切换中心服务器”，`--server-url` / `SERVERMONITOR_REMOTE_URL` 可覆盖已保存地址。

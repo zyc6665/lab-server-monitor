@@ -952,6 +952,7 @@ export function buildUserScanTask(
   return {
     name: 'user-scan',
     intervalSeconds,
+    background: true,
     run: async () => {
       const summary = await runScan({ db, config, alertEngine: deps.alertEngine ?? null });
       return `user scan: ${summary.hosts_done}/${summary.hosts_total} host(s), ${summary.accounts} account(s), ${summary.hosts_failed} failed`;

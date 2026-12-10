@@ -594,31 +594,37 @@ function writeScanState(
  * `[(collected_at, total)]` into `{delta, base, current, since, points}`.
  */
 function deltasFromSamples(
-  samples: Record<string, Array<[string, number]>>,
+  samples: ReadonlyMap<string, Array<[string, number]>>,
 ): Record<string, UserUsageDelta> {
-  const deltas: Record<string, UserUsageDelta> = {};
-  for (const [username, points] of Object.entries(samples)) {
-    if (points.length < 2) {
-      deltas[username] = {
-        delta: null,
-        base: points.length ? points[0][1] : null,
-        current: points.length ? points[points.length - 1][1] : null,
-        since: points.length ? points[0][0] : null,
+  // Build an ordinary object with own properties. Assigning usernames such
+  // as `__proto__` directly would mutate the prototype instead of creating
+  // a data property.
+  return Object.fromEntries(
+    [...samples].map(([username, points]) => {
+      if (points.length < 2) {
+        return [username, {
+          delta: null,
+          base: points.length ? points[0][1] : null,
+          current: points.length ? points[points.length - 1][1] : null,
+          since: points.length ? points[0][0] : null,
+          points: points.length,
+        } satisfies UserUsageDelta];
+      }
+      const base = points[0][1];
+      const current = points[points.length - 1][1];
+      return [username, {
+        delta: current - base,
+        base,
+        current,
+        since: points[0][0],
         points: points.length,
-      };
-      continue;
-    }
-    const base = points[0][1];
-    const current = points[points.length - 1][1];
-    deltas[username] = {
-      delta: current - base,
-      base,
-      current,
-      since: points[0][0],
-      points: points.length,
-    };
-  }
-  return deltas;
+      } satisfies UserUsageDelta];
+    }),
+  );
+}
+
+function compareUtf8(a: string, b: string): number {
+  return Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
 }
 
 // --- snapshots --------------------------------------------------------------
@@ -916,50 +922,68 @@ export function getUserUsageDeltas(
       data_size_bytes: number | null;
     }>;
 
-  const samples: Record<string, Array<[string, number]>> = {};
+  const samples = new Map<string, Array<[string, number]>>();
   for (const row of rows) {
+    // A row with both columns NULL is a missing measurement, not a zero-byte
+    // reading. Treating it as zero would turn the next valid sample into
+    // "growth" in the top-growth ranking.
+    if (row.home_size_bytes === null && row.data_size_bytes === null) {
+      continue;
+    }
     const total = intOrZero(row.home_size_bytes) + intOrZero(row.data_size_bytes);
-    (samples[String(row.username)] ??= []).push([row.collected_at, total]);
+    const points = samples.get(String(row.username));
+    if (points) {
+      points.push([row.collected_at, total]);
+    } else {
+      samples.set(String(row.username), [[row.collected_at, total]]);
+    }
   }
   return deltasFromSamples(samples);
 }
 
-/** Returns per-host usage deltas for the whole fleet in one query. */
+/**
+ * Returns per-host usage deltas for the whole fleet.
+ *
+ * The old implementation ran one global window scan ordered by
+ * `(host_name, username, collected_at)`. SQLite therefore walked the whole
+ * history PK, even for a seven-day window, and the JS side then grouped every
+ * row. On a fleet with dozens of hosts and hundreds of accounts that grows
+ * linearly with retained history.
+ *
+ * Querying one host at a time hits `idx_user_usage_history(host_name,
+ * collected_at)`, so each query touches only that host's window. The extra
+ * `DISTINCT host_name` lookup is a cheap index scan; the win on real fleets is
+ * several-fold and stays flat as old history accumulates.
+ */
 export function getAllUserUsageDeltas(
   db: SqliteDatabase,
   options: UsageDeltasOptions = {},
 ): Record<string, Record<string, UserUsageDelta>> {
+  // Read the clock once. Calling getUserUsageDeltas with `now` omitted would
+  // let each host see a slightly different window boundary.
+  const reference = options.now ?? nowIsoUtc();
   const days = Math.max(1, Math.trunc(options.days ?? 7));
-  const since = shiftInstant(parseInstant(momentString(options.now)), -days * 86_400_000);
-
-  const rows = db
+  const since = shiftInstant(parseInstant(momentString(reference)), -days * 86_400_000);
+  // Bound host discovery to the same window. The covering
+  // (collected_at, host_name) index avoids walking all retained history; the
+  // per-host queries below then read the window through the host index.
+  const hostRows = db
     .prepare(
-      'SELECT host_name, username, collected_at, home_size_bytes, data_size_bytes'
-        + ' FROM host_user_usage_history'
-        + ' WHERE collected_at >= ?'
-        + ' ORDER BY host_name, username, collected_at',
+      'SELECT DISTINCT host_name FROM host_user_usage_history WHERE collected_at >= ?',
     )
-    .all(since) as Array<{
-      host_name: string;
-      username: string;
-      collected_at: string;
-      home_size_bytes: number | null;
-      data_size_bytes: number | null;
-    }>;
+    .all(since) as Array<{ host_name: string }>;
 
-  const grouped: Record<string, Record<string, Array<[string, number]>>> = {};
-  for (const row of rows) {
-    const total = intOrZero(row.home_size_bytes) + intOrZero(row.data_size_bytes);
+  const hostOptions: UsageDeltasOptions = { ...options, now: reference };
+  const result: Array<[string, Record<string, UserUsageDelta>]> = [];
+  for (const row of hostRows) {
     const host = String(row.host_name);
-    const username = String(row.username);
-    ((grouped[host] ??= {})[username] ??= []).push([row.collected_at, total]);
+    const deltas = getUserUsageDeltas(db, host, hostOptions);
+    // Preserve the old "only hosts with samples in the window" shape.
+    if (Object.keys(deltas).length > 0) {
+      result.push([host, deltas]);
+    }
   }
-
-  const result: Record<string, Record<string, UserUsageDelta>> = {};
-  for (const [host, samples] of Object.entries(grouped)) {
-    result[host] = deltasFromSamples(samples);
-  }
-  return result;
+  return Object.fromEntries(result);
 }
 
 /** Returns down-sampled usage history per account for the last `days` days. */
@@ -1099,26 +1123,12 @@ export function topUserGrowth(
   if (limit <= 0) {
     return [];
   }
-  const reference = parseInstant(momentString(options.now));
-  const cutoff = shiftInstant(reference, -days * 86_400_000);
 
-  let rows: Array<{
-    host_name: string;
-    username: string;
-    collected_at: string;
-    home_size_bytes: number | null;
-    data_size_bytes: number | null;
-  }>;
+  let byHost: Record<string, Record<string, UserUsageDelta>>;
   try {
-    rows = db
-      .prepare(
-        `SELECT host_name, username, collected_at,
-                home_size_bytes, data_size_bytes
-           FROM host_user_usage_history
-          WHERE collected_at >= ?
-          ORDER BY host_name, username, collected_at`,
-      )
-      .all(cutoff) as typeof rows;
+    // Reuse the per-host indexed window queries instead of a second global
+    // scan over the same history rows.
+    byHost = getAllUserUsageDeltas(db, { days, now: options.now });
   } catch (err) {
     if (err instanceof Error && /no such table/i.test(err.message)) {
       return [];
@@ -1126,43 +1136,37 @@ export function topUserGrowth(
     throw err;
   }
 
-  const buckets = new Map<string, typeof rows>();
-  for (const row of rows) {
-    if (row.home_size_bytes === null && row.data_size_bytes === null) {
-      continue;
-    }
-    const key = `${row.host_name}\u0000${row.username}`;
-    const list = buckets.get(key);
-    if (list) {
-      list.push(row);
-    } else {
-      buckets.set(key, [row]);
-    }
-  }
-
   const items: UserGrowthItem[] = [];
-  for (const points of buckets.values()) {
-    if (points.length < 2) {
-      continue;
+  for (const [host, accounts] of Object.entries(byHost)) {
+    for (const [account, delta] of Object.entries(accounts)) {
+      if (delta.delta === null || delta.delta <= 0) {
+        continue;
+      }
+      items.push({
+        host,
+        account,
+        delta: delta.delta,
+        base: delta.base ?? 0,
+        current: delta.current ?? 0,
+        since: delta.since ?? '',
+      });
     }
-    const first = points[0];
-    const last = points[points.length - 1];
-    const base = intOrZero(first.home_size_bytes) + intOrZero(first.data_size_bytes);
-    const current = intOrZero(last.home_size_bytes) + intOrZero(last.data_size_bytes);
-    const delta = current - base;
-    if (delta <= 0) {
-      continue;
-    }
-    items.push({
-      host: first.host_name,
-      account: first.username,
-      delta,
-      base,
-      current,
-      since: first.collected_at,
-    });
   }
-  items.sort((a, b) => b.delta - a.delta);
+  items.sort((a, b) => {
+    if (a.delta !== b.delta) {
+      return b.delta - a.delta;
+    }
+    // Keep the old SQL ordering for equal growth: host name, then account,
+    // both compared as SQLite's UTF-8 BINARY collation rather than JS UTF-16
+    // (which orders supplementary characters before some BMP characters).
+    if (a.host !== b.host) {
+      return compareUtf8(a.host, b.host);
+    }
+    if (a.account !== b.account) {
+      return compareUtf8(a.account, b.account);
+    }
+    return 0;
+  });
   return items.slice(0, limit);
 }
 

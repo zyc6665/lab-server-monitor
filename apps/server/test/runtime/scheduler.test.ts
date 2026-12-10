@@ -131,6 +131,91 @@ describe('Scheduler — interval tasks', () => {
   });
 });
 
+describe('Scheduler — background tasks', () => {
+  it('rejects background calendar tasks instead of skipping a slot', () => {
+    expect(
+      () => new Scheduler([
+        {
+          name: 'daily-report',
+          calendar: { kind: 'daily', hhmm: '09:00' },
+          background: true,
+          run: () => 'ok',
+        },
+      ], { db: makeDb(), tz: 'UTC' }),
+    ).toThrow('background task "daily-report" cannot use a calendar schedule');
+  });
+
+  it('starts a background task without blocking later tasks or the next tick', async () => {
+    const db = makeDb();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const order: string[] = [];
+    const scheduler = new Scheduler([
+      {
+        name: 'user-scan',
+        intervalSeconds: 300,
+        background: true,
+        run: async () => {
+          order.push('scan-start');
+          await gate;
+          order.push('scan-end');
+          return 'ok';
+        },
+      },
+      intervalTask('collect', 0, () => {
+        order.push('collect');
+        return 'ok';
+      }),
+    ], { db, tz: 'UTC', now: () => wall(2026, 11, 26, 9, 0) });
+
+    await expect(scheduler.runPending()).resolves.toEqual(['user-scan', 'collect']);
+    expect(order).toEqual(['scan-start', 'collect']);
+    expect(scheduler.isRunning('user-scan')).toBe(true);
+
+    // A later tick can still start short tasks while the scan is in flight.
+    await expect(scheduler.runPending()).resolves.toEqual(['collect']);
+    expect(order).toEqual(['scan-start', 'collect', 'collect']);
+
+    release();
+    await scheduler.waitForIdle();
+    expect(order).toEqual(['scan-start', 'collect', 'collect', 'scan-end']);
+    expect(scheduler.isRunning('user-scan')).toBe(false);
+  });
+
+  it('records a background run at finish time so it gets a full quiet period', async () => {
+    const db = makeDb();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let clock = wall(2026, 11, 26, 9, 0);
+    const scheduler = new Scheduler([
+      {
+        name: 'user-scan',
+        intervalSeconds: 300,
+        background: true,
+        run: async () => {
+          await gate;
+          return 'ok';
+        },
+      },
+    ], { db, tz: 'UTC', now: () => clock });
+
+    await scheduler.runPending();
+    clock = wall(2026, 11, 26, 9, 10); // the scan took ten minutes
+    release();
+    await scheduler.waitForIdle();
+
+    expect(stateOf(db, 'user-scan').last_run_at).toBe(
+      '2026-11-26T09:10:00.000000+00:00',
+    );
+    clock = wall(2026, 11, 26, 9, 11);
+    await expect(scheduler.runPending()).resolves.toEqual([]);
+  });
+});
+
 describe('Scheduler — daily calendar tasks', () => {
   const daily = (hhmm = '09:00'): ScheduledTask => ({
     name: 'daily-report',

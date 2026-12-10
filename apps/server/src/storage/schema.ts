@@ -398,6 +398,8 @@ export const CREATE_STATEMENTS: string[] = [
 );`,
   `CREATE INDEX IF NOT EXISTS idx_user_usage_history
     ON host_user_usage_history (host_name, collected_at);`,
+  `CREATE INDEX IF NOT EXISTS idx_user_usage_history_collected_at
+    ON host_user_usage_history (collected_at, host_name);`,
   `CREATE TABLE IF NOT EXISTS inventory_snapshot (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     host_name TEXT NOT NULL,
