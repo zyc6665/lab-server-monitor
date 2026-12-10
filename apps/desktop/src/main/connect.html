@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
+    />
+    <title>连接中心服务器</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font-family: "Microsoft YaHei", "Segoe UI", sans-serif;
+      }
+      body {
+        margin: 0;
+        padding: 28px 30px;
+        background: #f5f7fb;
+        color: #1f2937;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 20px;
+      }
+      p {
+        margin: 0 0 20px;
+        color: #5b6472;
+        font-size: 13px;
+        line-height: 1.6;
+      }
+      label {
+        display: block;
+        margin-bottom: 8px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      input {
+        box-sizing: border-box;
+        width: 100%;
+        padding: 10px 12px;
+        border: 1px solid #c7ceda;
+        border-radius: 8px;
+        font-size: 14px;
+        outline: none;
+      }
+      input:focus {
+        border-color: #2f6fed;
+        box-shadow: 0 0 0 3px rgba(47, 111, 237, 0.15);
+      }
+      .hint {
+        margin-top: 8px;
+        color: #7b8492;
+        font-size: 12px;
+      }
+      .error {
+        min-height: 20px;
+        margin-top: 10px;
+        color: #b42318;
+        font-size: 12px;
+        line-height: 1.5;
+      }
+      .actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 10px;
+        margin-top: 18px;
+      }
+      button {
+        padding: 9px 18px;
+        border: 1px solid #c7ceda;
+        border-radius: 8px;
+        background: #fff;
+        color: #1f2937;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      button.primary {
+        border-color: #2f6fed;
+        background: #2f6fed;
+        color: #fff;
+      }
+      button:disabled {
+        opacity: 0.6;
+        cursor: default;
+      }
+      @media (prefers-color-scheme: dark) {
+        body {
+          background: #151a23;
+          color: #e5e9f0;
+        }
+        p,
+        .hint {
+          color: #9aa4b2;
+        }
+        input,
+        button {
+          border-color: #3b4555;
+          background: #1d2430;
+          color: #e5e9f0;
+        }
+        button.primary {
+          border-color: #4c8dff;
+          background: #4c8dff;
+          color: #fff;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <h1>连接中心服务器</h1>
+    <p>本客户端不采集数据，只显示中心服务器统一采集的结果。请输入实验室中心服务器的地址。</p>
+    <label for="server-url">服务器地址</label>
+    <input id="server-url" type="url" spellcheck="false" placeholder="http://192.168.1.10:8080" />
+    <div class="hint">填写协议、主机和端口，例如 http://192.168.1.10:8080；不要带路径或查询参数。</div>
+    <div id="error" class="error" role="alert"></div>
+    <div class="actions">
+      <button id="cancel" type="button">取消</button>
+      <button id="connect" class="primary" type="button">连接</button>
+    </div>
+    <script>
+      const params = new URLSearchParams(location.search);
+      const input = document.getElementById('server-url');
+      const error = document.getElementById('error');
+      const connect = document.getElementById('connect');
+      const cancel = document.getElementById('cancel');
+      const bridge = window.desktopBridge;
+      if (!bridge) {
+        error.textContent = '桌面桥接加载失败，请重新安装客户端。';
+        connect.disabled = true;
+        cancel.disabled = true;
+      }
+      input.value = params.get('url') || '';
+      error.textContent = params.get('error') || '';
+
+      async function submit() {
+        connect.disabled = true;
+        cancel.disabled = true;
+        error.textContent = '';
+        try {
+          const result = await bridge.saveServerUrl(input.value);
+          if (!result || !result.ok) {
+            error.textContent = (result && result.error) || '连接失败，请重试';
+            connect.disabled = false;
+            cancel.disabled = false;
+          }
+        } catch (err) {
+          error.textContent = String(err);
+          connect.disabled = false;
+          cancel.disabled = false;
+        }
+      }
+
+      connect.addEventListener('click', submit);
+      input.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') submit();
+      });
+      cancel.addEventListener('click', () => bridge.cancelServerUrl());
+      input.focus();
+    </script>
+  </body>
+</html>

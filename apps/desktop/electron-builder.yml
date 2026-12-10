@@ -7,16 +7,6 @@ files:
   - dist/**/*
   - package.json
 extraResources:
-  - from: ../server/dist/main.cjs
-    to: backend/main.cjs
-  - from: ../server/assets
-    to: backend/assets
-    filter:
-      - "**/*"
-  - from: .vendor-stage/pkgs
-    to: backend/node_modules
-    filter:
-      - "**/*"
   - from: build/icon.ico
     to: icon.ico
 win:

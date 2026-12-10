@@ -2,7 +2,7 @@
 
 ServerMonitor 是面向实验室服务器集群的监控与巡检工具：通过 SSH 采集 Linux 主机的 CPU、内存、磁盘、GPU、用户、Slurm 队列等状态，提供告警、容量预测、审计、报表和桌面客户端。
 
-当前版本 **0.5.5**。项目正在从“每台客户端各自轮询”的单机模式，演进为“**中心服务端统一采集 + 多用户客户端查看**”的平台模式。
+当前版本 **0.6.0**。桌面客户端已改为**纯远程客户端**：它不启动本地后端、不创建本地业务数据库，只连接实验室中心服务端。
 
 ## 目标架构
 
@@ -14,7 +14,7 @@ ServerMonitor 是面向实验室服务器集群的监控与巡检工具：通过
                     │  - REST API + SSE 实时推送    │
                     │  - 多用户 RBAC / 会话         │
                     └──────────────┬───────────────┘
-                                   │ HTTPS
+                                   │ HTTP/HTTPS（内网可 HTTP）
                     ┌──────────────┴───────────────┐
                     │      Electron 桌面客户端       │
                     │  - 只读展示 / 操作入口         │
@@ -31,7 +31,7 @@ ServerMonitor 是面向实验室服务器集群的监控与巡检工具：通过
 4. **共享机队 + 角色权限**：所有用户查看同一批主机，由 `admin` / `operator` / `viewer` 控制操作权限。
 5. **数据只存一份**：历史、告警、审计和配置都保存在中心服务端，客户端不保存业务数据。
 
-> `0.5.2` 起服务端已可在 Linux 无界面运行（`--serve`），并支持跨平台密钥存储；`0.5.3` 起 Electron 可通过 `--server-url` 连接中心服务端，默认仍内置本地后端；`0.5.4` 补齐内部部署所需的密钥校验、远程 setup、远程终端/SFTP 授权、桌面同源隔离与启动/退出健壮性；`0.5.5` 修复 dashboard 部分保存、远程终端入口、DPAPI 跨平台迁移校验与自启动参数。本 README 中的“目标架构”会随实施进度更新，未完成的能力不会标为已支持。
+> `0.5.2` 起服务端可在 Linux 无界面运行（`--serve`）；`0.5.3` 起 Electron 可通过 `--server-url` 连接中心服务端；`0.5.4`–`0.5.5` 补齐密钥校验、远程 setup、终端/SFTP 授权、同源隔离与自启动；`0.6.0` 起桌面端只保留远程模式，安装包不再携带后端、SQLite 或本地数据目录。
 
 ## 当前已具备的能力
 
@@ -65,13 +65,13 @@ pnpm --dir apps/desktop typecheck
 pnpm --dir apps/desktop build:main
 ```
 
-启动本地开发客户端：
+启动开发客户端：
 
 ```powershell
 pnpm --dir apps/desktop start
 ```
 
-首次启动会进入 `/setup` 设置管理员账号，然后在「设置 → 主机与 SSH」添加服务器。
+首次启动会弹出“连接中心服务器”窗口，填写服务端地址（如 `http://192.168.1.10:8080`）。连接成功后由服务端完成 `/setup` 管理员初始化，再在「设置 → 主机与 SSH」添加服务器。
 
 ### 无界面服务端
 
@@ -85,7 +85,7 @@ node dist/main.cjs --serve
 ```
 
 也可以使用 CLI：`node dist/main.cjs --serve --data-dir /var/lib/servermonitor --host 0.0.0.0 --port 8080`。
-`--serve` 默认使用持久化的「设置 → 系统」监听地址（默认 `0.0.0.0`）；桌面端启动仍固定回环地址，且会忽略环境中的 `SERVERMONITOR_SERVE`，不会意外暴露到局域网。
+`--serve` 默认使用持久化的「设置 → 系统」监听地址（默认 `0.0.0.0`）。服务端与桌面客户端是两个独立程序，客户端不再启动任何本地服务。
 
 首次初始化管理员时，`/setup` 默认只允许本机访问。若要在另一台机器上完成首次设置，先设置一次性令牌：
 
@@ -98,18 +98,19 @@ SERVERMONITOR_SETUP_TOKEN=<随机长字符串> node dist/main.cjs --serve ...
 
 ### 远程客户端模式
 
-桌面端可以直接连接中心服务端，不再启动本地后端：
+桌面端是纯远程客户端：
 
 ```powershell
-# 打包后的客户端
-ServerMonitor.exe --server-url https://monitor.example.com
+# 打包后的客户端（不带参数会弹出连接窗口）
+ServerMonitor.exe
 
-# 或用环境变量
+# 也可用命令行或环境变量覆盖已保存的地址
+ServerMonitor.exe --server-url https://monitor.example.com
 $env:SERVERMONITOR_REMOTE_URL = "https://monitor.example.com"
 pnpm --dir apps/desktop start
 ```
 
-远程模式只接受干净的 `http(s)` 源地址，不创建本地业务数据库；登录、采集、历史和告警都来自中心服务端。实验室可信内网可直接使用 `http://192.168.x.x:8080`，客户端会在非回环 HTTP 时输出警告；跨网段或不完全可信的网络仍建议使用 HTTPS。当前仍需通过命令行/环境变量配置地址，客户端内的「服务端连接设置」界面在后续版本提供。开启「开机自启」时，当前远程地址会一并写入登录项，下次登录仍连接同一服务端。
+首次启动会要求填写中心服务端地址，并保存到 Electron `userData/client-config.json`；托盘菜单可随时“切换中心服务器”。客户端只接受干净的 `http(s)` 源地址，不创建本地业务数据库，也不打包后端；登录、采集、历史和告警都来自中心服务端。实验室可信内网可直接使用 `http://192.168.x.x:8080`，客户端会在非回环 HTTP 时输出警告；跨网段或不完全可信的网络仍建议使用 HTTPS。开启「开机自启」时，当前远程地址会一并写入登录项，下次登录仍连接同一服务端。
 
 ## 目录结构
 
@@ -149,7 +150,7 @@ deploy/                   # 目标部署文件（Docker / systemd，规划中）
 | `pnpm lint` | 后端代码规则检查 |
 | `pnpm test:desktop` | 桌面端测试 |
 | `pnpm build` | 后端生产构建 |
-| `node scripts/bump-version.mjs 0.5.1` | 同步三个 package.json 版本 |
+| `node scripts/bump-version.mjs 0.6.0` | 同步三个 package.json 版本 |
 | `node scripts/bump-version.mjs --check` | 校验版本一致性 |
 | `pnpm --filter servermonitor-backend api:doc` | 重新生成 `docs/API.md` |
 
@@ -166,10 +167,10 @@ deploy/                   # 目标部署文件（Docker / systemd，规划中）
 ## 数据与安全
 
 - 数据库：SQLite（WAL），默认位于数据目录；生产环境必须定期备份。
-- 凭据：Windows 桌面端默认继续使用 DPAPI；Linux 服务端使用 AES-256-GCM，密钥保存在 `<数据目录>/secrets.key`（权限 0600），必须和数据库一起备份。配置密钥后（`SERVERMONITOR_SECRET_KEY` base64/hex 或 `SERVERMONITOR_SECRET_KEY_FILE`），Windows 上新写入的凭据也使用可迁移的 `SMENC1` 格式。旧 DPAPI 数据仍可在 Windows 上读取。
+- 凭据：只保存在中心服务端。Linux 服务端使用 AES-256-GCM，密钥保存在 `<数据目录>/secrets.key`（权限 0600），必须和数据库一起备份。配置密钥后（`SERVERMONITOR_SECRET_KEY` base64/hex 或 `SERVERMONITOR_SECRET_KEY_FILE`），Windows 服务端上新写入的凭据也使用可迁移的 `SMENC1` 格式；旧 DPAPI 数据只能在 Windows 上读取。桌面客户端不保存业务凭据。
 - 传输：本项目定位为实验室内部工具，可信内网可直接 HTTP；跨网段访问或网络不完全可信时，应由反向代理提供 HTTPS，并设置 `SERVERMONITOR_TRUST_PROXY` 与 `SERVERMONITOR_COOKIE_SECURE=1`。不要把服务端直接暴露到公网。
 - 首次设置：`/setup` 默认仅本机可访问；远程初始化必须设置一次性 `SERVERMONITOR_SETUP_TOKEN`。启用 `SERVERMONITOR_TRUST_PROXY` 后，未设置令牌的 `/setup` 会拒绝带转发头的请求。
-- 远程终端 / SFTP：中心服务端模式下仅已登录的 `admin` 账号可用；桌面本机仍保持 loopback 限制。
+- 远程终端 / SFTP：仅已登录的 `admin` 账号可用，权限在服务端校验。
 - 敏感配置不进入仓库：`.env`、`config.yaml`、`secrets.key`、私钥和数据库文件均被 `.gitignore` 排除。
 - 安全问题请按 [SECURITY.md](SECURITY.md) 私下报告，不要公开提交可利用细节。
 

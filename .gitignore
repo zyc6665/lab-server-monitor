@@ -10,7 +10,6 @@ dist/
 
 # Desktop build outputs
 release-electron/
-.vendor-stage/
 vendor/
 release/
 .tmp/

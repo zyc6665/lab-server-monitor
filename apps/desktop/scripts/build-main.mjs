@@ -2,6 +2,7 @@
 // the new single-stack entry can be launched without touching the legacy
 // electron/main.js entrypoint. Run via `pnpm build:main`.
 import { build } from 'esbuild';
+import { copyFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -31,3 +32,11 @@ await build({
   outfile: 'dist/preload.cjs',
   sourcemap: false,
 });
+
+// First-run / switch-server dialog. Kept as a separate local file (rather than
+// a data: URL) so the preload bridge and CSP behave like a normal page.
+mkdirSync(path.join(desktopDir, 'dist'), { recursive: true });
+copyFileSync(
+  path.join(desktopDir, 'src/main/connect.html'),
+  path.join(desktopDir, 'dist/connect.html'),
+);

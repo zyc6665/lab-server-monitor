@@ -95,16 +95,6 @@ jobs:
           "prerelease=$prerelease" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
         shell: pwsh
 
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile --config.strictDepBuilds=false
-        shell: pwsh
-
-      - name: Build backend bundle
-        # apps/server/src/server.ts -> apps/server/dist/main.cjs; electron-builder
-        # extraResources copies it to resources/backend/main.cjs.
-        run: pnpm --filter servermonitor-backend build
-        shell: pwsh
-
       - name: Install desktop dependencies
         working-directory: apps/desktop
         run: pnpm install --frozen-lockfile --config.strictDepBuilds=false

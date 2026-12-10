@@ -23,7 +23,7 @@
 - 执行告警规则、升级、通知
 - 校验用户身份与 RBAC 权限
 
-运行形态：无界面常驻进程，目标部署为 Linux Docker / systemd；不依赖 Windows 登录用户、DPAPI 或 Electron。`0.5.2` 起可用 `--serve` 在 Linux 直接启动，密钥默认保存为数据目录下的 AES-256-GCM `secrets.key`（0600）；Windows 桌面端仍优先使用 DPAPI，配置可迁移密钥后新凭据使用 `SMENC1` 格式。服务端启动时会校验已有加密凭据，密钥缺失或错误时拒绝启动；若数据目录仍含 Windows DPAPI 凭据，在 Linux 上会拒绝启动并提示先在 Windows 迁移。
+运行形态：无界面常驻进程，目标部署为 Linux Docker / systemd；不依赖 Windows 登录用户、DPAPI 或 Electron。`0.5.2` 起可用 `--serve` 在 Linux 直接启动，密钥默认保存为数据目录下的 AES-256-GCM `secrets.key`（0600）；Windows 服务端仍优先使用 DPAPI，配置可迁移密钥后新凭据使用 `SMENC1` 格式。服务端启动时会校验已有加密凭据，密钥缺失或错误时拒绝启动；若数据目录仍含 Windows DPAPI 凭据，在 Linux 上会拒绝启动并提示先在 Windows 迁移。
 
 ### 2.2 桌面客户端 `apps/desktop`
 
@@ -34,7 +34,7 @@
 - 提供托盘、桌面通知、自动更新
 - 不直接轮询被监控服务器，不保存业务数据库
 
-Electron 支持两种模式：默认内置本地后端（单机）；传入 `--server-url` 或 `SERVERMONITOR_REMOTE_URL` 后进入远程模式，只加载中心服务端地址，不启动本地后端、不创建本地业务数据库。远程模式目前通过命令行/环境变量配置，客户端内的连接设置界面和 SSE 推送仍在后续阶段。远程地址会写入开机自启登录项，窗口导航和 IPC 均校验同源；跨源重定向会被拦截。
+Electron 只支持远程模式：首次启动弹出连接窗口，地址保存到 `userData/client-config.json`；`--server-url` / `SERVERMONITOR_REMOTE_URL` 可覆盖已保存地址，托盘菜单可切换服务器。客户端不启动本地后端、不创建本地业务数据库，安装包也不再携带后端、SQLite 或 `assets`。远程地址会写入开机自启登录项；窗口导航、重定向和 IPC 均校验同源，跨源重定向会被拦截。全局 SSE 推送仍在后续阶段，当前页面按轮询刷新。
 
 ### 2.3 共享契约 `packages/shared`（规划）
 

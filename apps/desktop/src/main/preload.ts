@@ -1,10 +1,11 @@
 /**
- * Renderer bridge for the single-stack desktop shell.
+ * Renderer bridge for the remote-only desktop client.
  *
- * Exposes `window.desktopBridge` (contract inherited from the removed legacy
- * `desktop/electron/preload.js`) so `backend/assets/web/static/settings-update.js`
- * can drive electron-updater through the `update:*` IPC channels registered in
- * `./updater.ts`. Nothing from Node or Electron internals leaks to the page.
+ * Exposes `window.desktopBridge` so the central server's pages can use window
+ * controls, desktop notifications and electron-updater (through the `update:*`
+ * IPC channels registered in `./updater.ts`). The same bridge also backs the
+ * local first-run/switch-server dialog. Nothing from Node or Electron internals
+ * leaks to the page.
  */
 import { contextBridge, ipcRenderer } from 'electron';
 
@@ -31,5 +32,7 @@ contextBridge.exposeInMainWorld('desktopBridge', {
   onUpdateStatus: (callback: (payload: unknown) => void) => subscribe('update:status', callback),
   notify: (title: string, message: string) =>
     ipcRenderer.invoke('notification:show', { title, body: message }),
+  saveServerUrl: (url: string) => ipcRenderer.invoke('client-config:save', url),
+  cancelServerUrl: () => ipcRenderer.invoke('client-config:cancel'),
   update,
 });

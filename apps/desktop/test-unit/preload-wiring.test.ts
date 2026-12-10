@@ -12,15 +12,17 @@ describe('renderer preload wiring', () => {
     expect(main).toMatch(/contextIsolation:\s*true/);
   });
 
-  it('backend child is spawned in desktop mode', () => {
+  it('main process never spawns a local backend', () => {
     const main = read('src/main/main.ts');
-    expect(main).toMatch(/SERVERMONITOR_DESKTOP:\s*'1'/);
+    expect(main).not.toContain('utilityProcess');
+    expect(main).not.toContain('SERVERMONITOR_DESKTOP');
   });
 
-  it('build script bundles src/main/preload.ts to dist/preload.cjs', () => {
+  it('build script bundles preload and copies the connect page', () => {
     const build = read('scripts/build-main.mjs');
     expect(build).toContain("entryPoints: ['src/main/preload.ts']");
     expect(build).toContain("outfile: 'dist/preload.cjs'");
+    expect(build).toContain("src/main/connect.html");
   });
 
   it('preload exposes desktop notifications through the main process', () => {

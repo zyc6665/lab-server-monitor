@@ -44,7 +44,7 @@ node dist/main.cjs --serve
 - 使用反向代理时设置 `SERVERMONITOR_TRUST_PROXY=loopback`（或代理地址），否则审计/限流看到的是代理 IP；HTTPS 代理再设置 `SERVERMONITOR_COOKIE_SECURE=1`。
 - `/healthz` 用于免登录存活检查，`SERVER_URL=` / `SERVER_HOST=` 会输出到 stdout；详细健康信息仍由登录后的 `/api/system/health` 提供。
 - 服务端收到 `SIGTERM` / `SIGINT` 后会停止调度器并关闭 HTTP；SSE / 终端连接最多等待 3 秒，随后强制断开，适合 systemd / Docker 的默认停止流程。
-- 桌面客户端远程连接：`ServerMonitor.exe --server-url http://192.168.1.10:8080`，或设置 `SERVERMONITOR_REMOTE_URL`。远程模式不会启动本地后端，也不创建本地业务数据库。可信内网允许 HTTP；跨网段或不可信网络建议 HTTPS。
+- 桌面客户端：首次启动弹出连接窗口，填写 `http://192.168.1.10:8080` 并保存到 `userData/client-config.json`；也可用 `ServerMonitor.exe --server-url ...` 或 `SERVERMONITOR_REMOTE_URL` 覆盖。托盘菜单可切换服务器。客户端不启动本地后端、不创建本地业务数据库，安装包不携带后端与 SQLite。可信内网允许 HTTP；跨网段或不可信网络建议 HTTPS。
 - 远程终端和 SFTP 仅对已登录的 `admin` 角色开放；`operator` / `viewer` 不可用。关闭登录（`dashboard.auth.enabled=false`）也不会向匿名访客开放终端。
 
 ## 4. 配置原则

@@ -30,9 +30,11 @@ describe('applyLoginItem', () => {
 });
 
 describe('installer.nsh', () => {
-  it('is wired via nsis.include and keeps extraResources', () => {
+  it('is wired via nsis.include and does not package a local backend', () => {
     expect(yml).toMatch(/nsis:[\s\S]*include: build\/installer\.nsh/);
-    expect(yml).toMatch(/extraResources:/);
+    expect(yml).not.toMatch(/backend\/main\.cjs/);
+    expect(yml).not.toMatch(/vendor-stage/);
+    expect(yml).toMatch(/from: build\/icon\.ico/);
   });
   it('asks before deleting data, default No, silent keeps', () => {
     expect(nsh).toMatch(/MB_YESNO\|MB_DEFBUTTON2/);

@@ -31,7 +31,7 @@
 触发：推送 `v*` 标签或手动输入版本。
 
 1. `test` Job 作为发布门禁：版本校验、服务端 lint/类型检查/测试、桌面测试/类型检查；
-2. `build-and-release`：同步版本、构建服务端 bundle、构建 Electron 主进程、electron-builder 打 NSIS 包；
+2. `build-and-release`：同步版本、安装桌面端依赖、构建 Electron 主进程、electron-builder 打 NSIS 包（不再构建或打包服务端）；
 3. 校验 `Setup.exe`、`latest.yml`、`.blockmap` 与 sha512；
 4. 发布 GitHub Release，自动更新依赖 `latest.yml`。
 
@@ -83,7 +83,7 @@ pnpm audit --prod --audit-level high --registry=https://registry.npmjs.org
 | `ERR_PNPM_OUTDATED_LOCKFILE` | 在对应目录执行 `pnpm install` 后提交 lockfile |
 | `ERR_PNPM_IGNORED_BUILDS` | 在 `pnpm-workspace.yaml` 的 `allowBuilds` 中显式允许该包 |
 | 审计 405 / 无法访问 | 使用 `--registry=https://registry.npmjs.org` |
-| 桌面打包找不到 `../server/dist/main.cjs` | 先执行服务端 `pnpm build`，确认 `apps/server/dist/main.cjs` 存在 |
+| 桌面打包缺少连接页 | 确认 `apps/desktop/dist/connect.html` 存在；`pnpm build:main` 会从 `src/main/connect.html` 复制 |
 | 测试找不到仓库根 | 确认 `findRepoRoot` 从 `apps/server` 向上查找 `pnpm-workspace.yaml` 与 `apps/server/src/storage` |
 
 ## 7. 后续增强

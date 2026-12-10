@@ -1,9 +1,6 @@
 // Stage the runtime dependencies that build.mjs keeps external (native or
-// otherwise unbundleable) into dist/vendor/node_modules, dereferenced so that
-// electron-builder can copy them as plain files into the packaged app.
-//
-// require('better-sqlite3') / '@primno/dpapi' / 'ssh2' / 'nodemailer' from
-// resources/backend/main.cjs then resolves through resources/backend/node_modules.
+// otherwise unbundleable) into dist/vendor/node_modules for standalone server
+// deployments. The desktop client no longer packages a backend.
 import { createRequire } from 'node:module';
 import { realpathSync } from 'node:fs';
 import fs from 'node:fs';
@@ -64,11 +61,3 @@ if (fs.existsSync(bsq)) {
 
 console.log(`[stage-vendor] staged ${copied.size} packages -> ${path.relative(pkgRoot, outRoot)}`);
 for (const name of [...copied].sort()) console.log(`  - ${name}`);
-
-// electron-builder copies extraResources relative to the app (desktop) dir and
-// skips sources outside it, so also stage a copy there.
-const desktopVendor = path.resolve(pkgRoot, '..', 'desktop', '.vendor-stage');
-fs.rmSync(desktopVendor, { recursive: true, force: true });
-fs.mkdirSync(path.dirname(desktopVendor), { recursive: true });
-fs.cpSync(path.join(pkgRoot, 'dist', 'vendor', 'node_modules'), path.join(desktopVendor, 'pkgs'), { recursive: true, dereference: true });
-console.log(`[stage-vendor] mirrored -> ${path.relative(path.resolve(pkgRoot, '..'), desktopVendor)}`);

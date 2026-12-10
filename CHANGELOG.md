@@ -1,5 +1,14 @@
 # 更新日志
 
+## v0.6.0 纯远程客户端
+
+- 桌面端只保留远程模式：首次启动弹出“连接中心服务器”窗口，地址保存到 Electron `userData/client-config.json`；托盘菜单新增“切换中心服务器”，`--server-url` / `SERVERMONITOR_REMOTE_URL` 可覆盖已保存地址。
+- 删除单机离线能力：主进程不再 `utilityProcess.fork` 本地后端，不再解析数据目录、导入旧库、等待 runtime 握手或优雅关闭子进程；`backend-process`、`paths`、`startup-check` 及其测试移除。
+- 打包瘦身：`electron-builder.yml` 不再复制 `backend/main.cjs`、`backend/assets`、`backend/node_modules`；`stage-vendor` 不再镜像到桌面端；发布工作流不再构建后端包。
+- 保留远程安全边界：连接地址只接受干净的 `http(s)` 源；服务端 `/healthz` 探测失败时要求重新输入地址；导航、重定向、窗口控制、通知和更新 IPC 仍校验同源。
+- 文档与测试同步：README、架构、部署说明改为“中心服务端 + 纯远程客户端”；新增客户端配置读写测试，更新生命周期、预加载与安装包断言。
+- 版本号 0.6.0。
+
 ## v0.5.5 内部部署复查修复
 
 - 设置保存：`dashboard` 部分保存（例如只改登录有效期）时保留已持久化的 `host` / `port` / `auth`，避免重启后监听地址回退到 `0.0.0.0:8080`。
