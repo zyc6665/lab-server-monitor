@@ -1,10 +1,18 @@
 {
   "name": "servermonitor",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "packageManager": "pnpm@12.14.0",
   "scripts": {
     "test": "pnpm --filter servermonitor-backend test",
-    "typecheck": "pnpm --filter servermonitor-backend typecheck"
+    "test:coverage": "pnpm --filter servermonitor-backend test:coverage",
+    "typecheck": "pnpm --filter servermonitor-backend typecheck",
+    "lint": "pnpm --filter servermonitor-backend lint",
+    "build": "pnpm --filter servermonitor-backend build",
+    "test:desktop": "pnpm --dir apps/desktop test",
+    "typecheck:desktop": "pnpm --dir apps/desktop typecheck",
+    "build:desktop": "pnpm --dir apps/desktop build:main",
+    "version:check": "node scripts/bump-version.mjs --check",
+    "test:scripts": "node --test scripts/bump-version.test.mjs"
   }
 }

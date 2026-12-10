@@ -1,83 +1,156 @@
-# 服务器 HTML 日报巡检工具（ServerMonitor）
+# ServerMonitor 实验室服务器监控平台
 
-Windows 桌面客户端：对多台 Linux 服务器做每日巡检，采集资源指标并生成 HTML 日报邮件。自 **v0.2.0** 起为**单栈安装版**：Electron 桌面端 + Node 后端，通过 NSIS 安装程序 `ServerMonitor-<版本>-Setup.exe` 分发，程序内自动更新。
+ServerMonitor 是面向实验室服务器集群的监控与巡检工具：通过 SSH 采集 Linux 主机的 CPU、内存、磁盘、GPU、用户、Slurm 队列等状态，提供告警、容量预测、审计、报表和桌面客户端。
 
-## 版本与更新记录
+当前版本 **0.5.0**。项目正在从“每台客户端各自轮询”的单机模式，演进为“**中心服务端统一采集 + 多用户客户端查看**”的平台模式。
 
-- **更新历史**：见 [CHANGELOG.md](CHANGELOG.md)。
-- **版本号规则**：以根目录、`backend/`、`desktop/` 三个 `package.json` 的 `version` 为准，由 `node scripts/bump-version.mjs <版本>` 同步，`node scripts/bump-version.mjs --check` 校验；对外发布对应 GitHub Release 标签 `v*`（带 `-rc.N` 等后缀的为 prerelease）。
-- **当前版本**：`0.2.0`。
+## 目标架构
 
-## 它做什么
-
-- 通过 SSH 连接多台 Linux 服务器
-- 采集 CPU、内存、磁盘、在线用户、进程、NVIDIA GPU 信息
-- 每天定时把一封 HTML 巡检日报发送到指定收件人
-- 桌面窗口 + 内置调度器 + 本地看板；关闭窗口后驻留系统托盘，后台继续监测
-- 凭据（SSH 密码/私钥、邮箱密码、Webhook）用当前 Windows 账户的 DPAPI 加密保存在本地数据库，界面不回显明文
-
-## 你需要提前准备什么
-
-- 一台 Windows 10/11 电脑
-- 一个可发邮件的 SMTP 邮箱账号及 SMTP 授权码
-- 至少一台能通过 SSH 登录的 Linux 服务器（私钥登录则准备私钥文件）
-
-## 安装与使用
-
-### 1. 下载并安装
-
-从 [GitHub Releases](https://github.com/zyc6665/lab-server-monitor/releases) 下载最新的 `ServerMonitor-<版本>-Setup.exe` 并运行：
-
-1. 选择**安装目录**（默认 `D:\Tools\ServerMonitor`，无 D 盘时为 `%LOCALAPPDATA%\Programs\ServerMonitor`）；
-2. 选择**数据目录**（存放数据库、日志、运行时文件，升级/卸载默认保留）；
-3. 完成后从开始菜单或桌面快捷方式启动。
-
-静默安装：`ServerMonitor-<版本>-Setup.exe /S /D=<安装目录>`。
-
-### 2. 首次启动
-
-1. 首次启动自动进入 `/setup`，设置管理员用户名和密码后登录；
-2. 「设置 → 主机与 SSH」添加服务器（也可从 `.ssh\config` 批量导入）；
-3. 「设置 → 通知 / 报告」填写 SMTP 与收件人、每日发送时间；
-4. 回到「概览」查看主机状态。
-
-关闭窗口 = 最小化到托盘；彻底退出请用托盘菜单「退出」。开机自启可在设置页/托盘开关（登录后仅托盘运行、不弹窗）。
-
-### 3. 自动更新
-
-「设置 → 看板与安全 → 软件更新」检查更新；程序通过 electron-updater 从 GitHub Release 下载新安装包（`latest.yml` 校验 sha512）并安装重启，数据目录保留。
-
-### 4. 卸载
-
-「设置 → 应用」或控制面板卸载。卸载时会询问是否删除数据目录，**默认保留**；静默卸载（`/S`）一律保留数据。
-
-## 从旧绿色包（v0.1.x zip）迁移
-
-旧绿色包内置的更新器无法升级到安装版，需要**手动下载一次** `ServerMonitor-<版本>-Setup.exe` 安装。安装版首次启动会自动导入旧目录中的 `data\servermonitor.db`（主机、历史、凭据；凭据须同一 Windows 账户才能解密）。确认无误后退出旧程序，备份旧目录的 `config\`、`data\`、`logs\` 后即可删除旧文件夹；旧的启动/停止/自启脚本不再需要。
-
-## 开发
-
-需要 Node.js 22 与 pnpm（`corepack enable`）：
-
-```powershell
-pnpm install                          # 安装工作区依赖
-pnpm test                             # 后端测试（vitest）
-pnpm --filter servermonitor-backend build
-cd desktop; pnpm install; pnpm test; pnpm test:unit
-pnpm --filter server-monitor-desktop build   # 产出 desktop/release-electron/ 下 Setup.exe、latest.yml、blockmap
-node scripts/bump-version.mjs 0.2.1   # 同步版本号
+```text
+                    ┌──────────────────────────────┐
+                    │        中心服务端            │
+                    │  - 唯一采集调度器 / SSH 连接  │
+                    │  - SQLite 历史、告警、审计    │
+                    │  - REST API + SSE 实时推送    │
+                    │  - 多用户 RBAC / 会话         │
+                    └──────────────┬───────────────┘
+                                   │ HTTPS
+                    ┌──────────────┴───────────────┐
+                    │      Electron 桌面客户端       │
+                    │  - 只读展示 / 操作入口         │
+                    │  - 托盘、桌面通知、自动更新     │
+                    │  - 不直接轮询被监控服务器       │
+                    └──────────────────────────────┘
 ```
 
-发布：推送 `v*` 标签或手动触发 `release-windows` 工作流，CI 跑 Node 门禁后打包 NSIS 安装包，校验 `latest.yml` 的 sha512 与 Setup.exe 一致，再上传 Setup.exe、`latest.yml`、`.blockmap` 三件到 GitHub Release。
+核心原则：
 
-## 常见报错怎么处理
+1. **轮询只发生一次**：中心服务端是唯一调度器，客户端不直接连接被监控服务器，避免重复 SSH 采集。
+2. **服务端无界面运行**：中心服务端作为 Linux Docker / systemd 服务运行，不依赖 Windows 登录用户或 DPAPI。
+3. **客户端优先**：最终用户使用 Electron 客户端；服务端只提供 API，不把浏览器页面作为主要产品入口。
+4. **共享机队 + 角色权限**：所有用户查看同一批主机，由 `admin` / `operator` / `viewer` 控制操作权限。
+5. **数据只存一份**：历史、告警、审计和配置都保存在中心服务端，客户端不保存业务数据。
 
-- **SMTP 认证失败**：核对「设置 → 通知」中地址、端口（多数 465/SSL）与 **SMTP 授权码**（不是网页登录密码）。
-- **SSH 登录失败**：先在电脑上 `ssh 用户名@地址` 手动验证，再核对「设置 → 主机」字段。
-- **私钥不存在**：日志出现 `SSH key path does not exist` 时改为真实私钥路径，带口令的同时填写口令。
-- **收不到邮件**：检查收件人、垃圾箱、数据目录下 `logs` 中的日志、发送时间。
-- **看板打不开 / 端口占用**：托盘「复制看板地址」查看当前地址，关闭占用程序后重启客户端。
+> 当前 `0.5.x` 仍是单机 Electron 全栈模式；中心服务端与远程客户端模式在后续版本落地。本 README 中的“目标架构”会随实施进度更新，未完成的能力不会标为已支持。
 
-## 最后提醒
+## 当前已具备的能力
 
-- 需要长期保留的是数据目录；换电脑后 DPAPI 加密的凭据无法解密，需在「设置」页重新填写。
+- SSH 多主机采集：CPU、内存、磁盘、负载、网络、GPU、在线用户、进程
+- 主机可用性、数据陈旧、离线、容量预测告警
+- 告警认领 / 指派 / 解决 / 备注、维护窗口、SLA 升级
+- 邮件日报 / 周报 / 月报、Webhook、桌面通知
+- 磁盘健康趋势、90 天历史曲线、降采样
+- 审计日志中心、主机账号监控、资产清单与漂移
+- Slurm 队列查看、终端 SSH、SFTP（默认关闭）
+- 多账号 RBAC、Prometheus `/metrics`（默认关闭）
+- Windows Electron 客户端：托盘驻留、自动更新、NSIS 安装包
+
+## 快速开始（开发环境）
+
+要求：Node.js 22、pnpm 12、Windows（桌面端）或 Linux（后续服务端）。
+
+```powershell
+corepack enable
+pnpm install
+
+# 后端：类型检查 + 测试 + 构建
+pnpm --filter servermonitor-backend typecheck
+pnpm --filter servermonitor-backend test
+pnpm --filter servermonitor-backend build
+
+# 桌面端
+pnpm --dir apps/desktop install --frozen-lockfile --config.strictDepBuilds=false
+pnpm --dir apps/desktop test
+pnpm --dir apps/desktop typecheck
+pnpm --dir apps/desktop build:main
+```
+
+启动本地开发客户端：
+
+```powershell
+pnpm --dir apps/desktop start
+```
+
+首次启动会进入 `/setup` 设置管理员账号，然后在「设置 → 主机与 SSH」添加服务器。
+
+## 目录结构
+
+```text
+apps/
+  server/                 # 中心服务端 / 采集器 / REST API / 模板页面
+    src/
+      collect/            # SSH 采集与解析
+      storage/            # SQLite 数据访问与迁移
+      alerts/             # 告警规则、引擎、升级
+      runtime/            # 调度任务与运行时接线
+      web/                # Express 路由、中间件、页面
+    test/                 # 单元 / 集成 / 差分测试
+    assets/               # 模板与前端静态资源
+  desktop/                # Electron 桌面客户端
+    src/main/             # 主进程、托盘、更新、生命周期
+    scripts/              # 构建脚本
+    electron-builder.yml  # NSIS 打包配置
+
+docs/
+  API.md                  # 自动生成的 HTTP API 清单
+  architecture/           # 架构与关键决策
+  operations/             # 部署、备份、升级
+  plans/archive/          # 历史实施计划（只读归档）
+  superpowers/            # 历史规格与验收记录
+
+scripts/                  # 版本同步等仓库级脚本
+deploy/                   # 目标部署文件（Docker / systemd，规划中）
+```
+
+## 常用命令
+
+| 命令 | 说明 |
+| --- | --- |
+| `pnpm test` | 后端全部测试 |
+| `pnpm typecheck` | 后端类型检查 |
+| `pnpm lint` | 后端代码规则检查 |
+| `pnpm test:desktop` | 桌面端测试 |
+| `pnpm build` | 后端生产构建 |
+| `node scripts/bump-version.mjs 0.5.1` | 同步三个 package.json 版本 |
+| `node scripts/bump-version.mjs --check` | 校验版本一致性 |
+| `pnpm --filter servermonitor-backend api:doc` | 重新生成 `docs/API.md` |
+
+## 多用户与权限
+
+| 角色 | 查看 | 主机操作 | 告警处理 | 用户 / 系统设置 |
+| --- | --- | --- | --- | --- |
+| `viewer` | 全部主机 | 否 | 否 | 否 |
+| `operator` | 全部主机 | 是 | 是 | 否 |
+| `admin` | 全部主机 | 是 | 是 | 是 |
+
+权限由 `apps/server/src/web/middleware/authorize.ts` 统一收口；未授权 API 返回 `403 {"error":"forbidden","required":...}`，页面跳转首页。
+
+## 数据与安全
+
+- 数据库：SQLite（WAL），默认位于数据目录；生产环境必须定期备份。
+- 凭据：单机模式使用 Windows DPAPI；中心服务端模式将改为服务端密钥存储，不依赖登录用户。
+- 传输：中心服务端部署时必须由反向代理提供 HTTPS；客户端不得明文跨公网访问。
+- 敏感配置不进入仓库：`.env`、`config.yaml`、私钥和数据库文件均被 `.gitignore` 排除。
+- 安全问题请按 [SECURITY.md](SECURITY.md) 私下报告，不要公开提交可利用细节。
+
+## CI / 发布
+
+- `.github/workflows/ci.yml`：每次 push / PR 执行版本校验、lint、类型检查、测试、覆盖率、构建与生产依赖审计。
+- `.github/workflows/codeql.yml`：JavaScript / TypeScript 静态安全扫描。
+- `.github/workflows/release-windows.yml`：推送 `v*` 标签后打包 NSIS 安装包并发布 GitHub Release。
+- `.github/dependabot.yml`：每周检查 npm 与 GitHub Actions 依赖更新。
+
+发布流程、分支与提交规范见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+## 文档索引
+
+- [架构总览](docs/architecture/overview.md)
+- [部署与运维](docs/operations/deployment.md)
+- [CI 与发布](docs/operations/ci.md)
+- [HTTP API](docs/API.md)
+- [版本规则](docs/VERSIONING.md)
+- [更新日志](CHANGELOG.md)
+
+## 许可
+
+内部实验室项目，暂未声明开源许可证；对外分发前请先补充许可证与合规说明。

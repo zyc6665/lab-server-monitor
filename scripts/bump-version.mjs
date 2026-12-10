@@ -5,14 +5,14 @@
 //   node scripts/bump-version.mjs 0.2.0     # write version
 //   node scripts/bump-version.mjs --check   # verify all files agree (exit 1 if not)
 //
-// backend/src/version.ts reads backend/package.json (or the esbuild-injected
+// apps/server/src/version.ts reads apps/server/package.json (or the esbuild-injected
 // __APP_VERSION__), so it needs no literal rewrite.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = process.env.BUMP_VERSION_ROOT || join(dirname(fileURLToPath(import.meta.url)), '..');
-export const FILES = ['package.json', 'backend/package.json', 'desktop/package.json'];
+export const FILES = ['package.json', 'apps/server/package.json', 'apps/desktop/package.json'];
 export const VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
 function readPkg(rel) {

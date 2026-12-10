@@ -1,5 +1,14 @@
 # 更新日志
 
+## v0.5.1 工程规范化
+
+- 目录重组：`backend/` → `apps/server/`，`desktop/` → `apps/desktop/`，统一到 `apps/` 下；工作区、版本脚本、打包配置、测试路径和文档同步更新。
+- 仓库整理：历史使用说明归档到 `docs/archive/`，历史实施计划统一归档到 `docs/plans/archive/`，新增 `docs/README.md` 文档索引。
+- README 重写：明确“中心服务端统一采集 + 多用户 Electron 客户端”的目标架构、目录结构、常用命令、权限模型与安全边界。
+- CI 完善：服务端增加 lint、类型检查、覆盖率产物、构建与生产依赖审计；桌面端增加生产依赖阻塞审计；新增 CodeQL、Dependabot、PR 模板与贡献/安全说明。
+- 桌面端补充 `pnpm-workspace.yaml` 构建许可，修复 pnpm 12 下 esbuild / electron-winstaller 安装脚本被忽略的问题。
+- 版本号 0.5.1。
+
 ## v0.5.0 平台能力
 
 - 多账号与 RBAC：新增 `web_users` 表（schema v3），角色 `admin` / `operator` / `viewer`；旧管理员密码继续可用，首次登录自动镜像为管理员账号。写接口按角色默认拒绝，新增 `/access`「用户与权限」页面管理账号（至少保留一个启用的管理员）。

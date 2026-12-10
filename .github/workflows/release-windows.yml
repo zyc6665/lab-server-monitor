@@ -43,19 +43,20 @@ jobs:
         run: pnpm install --frozen-lockfile --config.strictDepBuilds=false
         shell: pwsh
 
-      - name: Backend typecheck + tests
+      - name: Backend lint + typecheck + tests
         run: |
+          pnpm --filter servermonitor-backend lint
           pnpm --filter servermonitor-backend typecheck
           pnpm --filter servermonitor-backend test
         shell: pwsh
 
       - name: Install desktop dependencies
-        working-directory: desktop
+        working-directory: apps/desktop
         run: pnpm install --frozen-lockfile --config.strictDepBuilds=false
         shell: pwsh
 
       - name: Desktop tests
-        working-directory: desktop
+        working-directory: apps/desktop
         run: |
           pnpm test
           pnpm typecheck
@@ -99,18 +100,18 @@ jobs:
         shell: pwsh
 
       - name: Build backend bundle
-        # backend/src/server.ts -> backend/dist/main.cjs; electron-builder
+        # apps/server/src/server.ts -> apps/server/dist/main.cjs; electron-builder
         # extraResources copies it to resources/backend/main.cjs.
         run: pnpm --filter servermonitor-backend build
         shell: pwsh
 
       - name: Install desktop dependencies
-        working-directory: desktop
+        working-directory: apps/desktop
         run: pnpm install --frozen-lockfile --config.strictDepBuilds=false
         shell: pwsh
 
       - name: Build main bundle
-        working-directory: desktop
+        working-directory: apps/desktop
         run: pnpm build:main
         shell: pwsh
 
@@ -118,7 +119,7 @@ jobs:
         # --publish never: electron-builder still emits latest.yml and the
         # .blockmap; the explicit upload step below is the single source of
         # truth for Release assets.
-        working-directory: desktop
+        working-directory: apps/desktop
         env:
           ELECTRON_MIRROR: https://npmmirror.com/mirrors/electron/
           ELECTRON_BUILDER_BINARIES_MIRROR: https://npmmirror.com/mirrors/electron-builder-binaries/
@@ -127,7 +128,7 @@ jobs:
 
       - name: Verify release artifacts (presence + sha512)
         run: |
-          $dir = 'desktop/release-electron'
+          $dir = 'apps/desktop/release-electron'
           $setup = Get-ChildItem -LiteralPath $dir -Filter "ServerMonitor-*-Setup.exe" | Select-Object -First 1
           if (-not $setup) { throw "Setup.exe not found in $dir" }
           $latest = Join-Path $dir 'latest.yml'
@@ -179,6 +180,6 @@ jobs:
           draft: false
           prerelease: ${{ steps.version.outputs.prerelease == 'true' }}
           files: |
-            desktop/release-electron/ServerMonitor-*-Setup.exe
-            desktop/release-electron/ServerMonitor-*-Setup.exe.blockmap
-            desktop/release-electron/latest.yml
+            apps/desktop/release-electron/ServerMonitor-*-Setup.exe
+            apps/desktop/release-electron/ServerMonitor-*-Setup.exe.blockmap
+            apps/desktop/release-electron/latest.yml

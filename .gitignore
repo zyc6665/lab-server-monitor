@@ -1,6 +1,7 @@
 # Test and coverage artifacts
+coverage/
 
-# Node dependencies (root + backend workspace)
+# Node dependencies (workspace packages)
 node_modules/
 
 # Build artifacts
@@ -8,8 +9,9 @@ build/
 dist/
 
 # Desktop build outputs
-desktop/node_modules/
-desktop/release-electron/
+release-electron/
+.vendor-stage/
+vendor/
 release/
 .tmp/
 .superpowers/
@@ -30,12 +32,10 @@ backup_*/
 .env
 config.yaml
 /ssh/
-!backend/src/ssh/
-!backend/test/ssh/
+!apps/server/src/ssh/
+!apps/server/test/ssh/
 
 # IDE and OS files
 .DS_Store
 .idea/
 .vscode/
-desktop/vendor/
-desktop/.vendor-stage/

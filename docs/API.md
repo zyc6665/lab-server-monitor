@@ -1,7 +1,7 @@
 # HTTP API 文档
 
 > 自动生成，请勿手工编辑。运行 `pnpm --filter servermonitor-backend run api:doc` 重新生成。
-> 端点注册表来源：`backend/src/web/routes/registry.ts`。
+> 端点注册表来源：`apps/server/src/web/routes/registry.ts`。
 
 - API 端点：91 个
 - 页面路由：22 个

@@ -21,28 +21,28 @@ const run = (root, ...args) =>
   spawnSync(process.execPath, [SCRIPT, ...args], { env: { ...process.env, BUMP_VERSION_ROOT: root }, encoding: 'utf8' });
 
 test('--check passes when consistent', () => {
-  const root = fixture({ 'package.json': '0.2.0', 'backend/package.json': '0.2.0', 'desktop/package.json': '0.2.0' });
+  const root = fixture({ 'package.json': '0.2.0', 'apps/server/package.json': '0.2.0', 'apps/desktop/package.json': '0.2.0' });
   const r = run(root, '--check');
   assert.equal(r.status, 0);
   assert.match(r.stdout, /version consistent: 0\.2\.0/);
 });
 
 test('--check exits 1 when inconsistent', () => {
-  const root = fixture({ 'package.json': '0.2.0', 'backend/package.json': '0.1.9', 'desktop/package.json': '0.2.0' });
+  const root = fixture({ 'package.json': '0.2.0', 'apps/server/package.json': '0.1.9', 'apps/desktop/package.json': '0.2.0' });
   const r = run(root, '--check');
   assert.equal(r.status, 1);
   assert.match(r.stderr, /disagree/);
 });
 
 test('bump writes all three package.json', () => {
-  const root = fixture({ 'package.json': '0.1.0', 'backend/package.json': '0.1.0', 'desktop/package.json': '0.1.0' });
+  const root = fixture({ 'package.json': '0.1.0', 'apps/server/package.json': '0.1.0', 'apps/desktop/package.json': '0.1.0' });
   assert.equal(run(root, '0.2.0-rc.1').status, 0);
-  for (const rel of ['package.json', 'backend/package.json', 'desktop/package.json']) {
+  for (const rel of ['package.json', 'apps/server/package.json', 'apps/desktop/package.json']) {
     assert.equal(JSON.parse(readFileSync(join(root, rel), 'utf8')).version, '0.2.0-rc.1');
   }
 });
 
 test('rejects invalid version', () => {
-  const root = fixture({ 'package.json': '0.1.0', 'backend/package.json': '0.1.0', 'desktop/package.json': '0.1.0' });
+  const root = fixture({ 'package.json': '0.1.0', 'apps/server/package.json': '0.1.0', 'apps/desktop/package.json': '0.1.0' });
   assert.equal(run(root, 'v1').status, 1);
 });

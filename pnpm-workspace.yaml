@@ -1,5 +1,5 @@
 packages:
-  - backend
+  - apps/server
 
 # pnpm >= 10 reads the build-script allow-list from here (not package.json).
 # esbuild ships a postinstall; better-sqlite3 uses prebuilt binaries but is
