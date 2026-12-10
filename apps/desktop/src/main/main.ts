@@ -54,7 +54,6 @@ import {
   shutdownPlan,
   legacyDbCandidates,
   detectLegacyImport,
-  buildLoginItemArgs,
   createTrayGuard,
   applyLoginItem,
   resolveRemoteServerUrl,
@@ -75,6 +74,7 @@ let retryAttempt = 0;
 let quitting = false;
 let shuttingDown = false;
 let currentUrl = '';
+let remoteServerUrl: string | null = null;
 let dataDir = '';
 let runtimePath = '';
 
@@ -352,6 +352,23 @@ function createWindow(): BrowserWindow {
  * system browser. This matters most in remote mode, where the loaded origin is
  * a central server and a stray link must not inherit the preload bridge.
  */
+type SenderEvent = {
+  senderFrame?: { url?: string } | null;
+  sender?: { getURL?: () => string };
+};
+
+/**
+ * Only the loaded app origin may use the preload bridge. A cross-origin page
+ * that somehow reached the window (redirect, injected frame) must not be able
+ * to open/close windows, raise notifications or drive the updater.
+ */
+function isTrustedSender(event: SenderEvent): boolean {
+  const frameUrl = event.senderFrame?.url ?? '';
+  const senderUrl = event.sender?.getURL?.() ?? '';
+  const candidate = frameUrl || senderUrl;
+  return candidate !== '' && currentUrl !== '' && isSameOrigin(candidate, currentUrl);
+}
+
 function wireNavigation(w: BrowserWindow): void {
   w.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) {
@@ -359,7 +376,7 @@ function wireNavigation(w: BrowserWindow): void {
     }
     return { action: 'deny' };
   });
-  w.webContents.on('will-navigate', (event, url) => {
+  const guardNavigation = (event: { preventDefault(): void }, url: string): void => {
     if (currentUrl === '' || isSameOrigin(url, currentUrl)) {
       return;
     }
@@ -367,7 +384,12 @@ function wireNavigation(w: BrowserWindow): void {
     if (/^https?:\/\//i.test(url)) {
       void shell.openExternal(url);
     }
-  });
+  };
+  // `will-redirect` is a separate event: an HTTP 3xx from a compromised or
+  // misconfigured server would otherwise replace the trusted page while the
+  // preload bridge stays attached.
+  w.webContents.on('will-navigate', guardNavigation);
+  w.webContents.on('will-redirect', guardNavigation);
 }
 
 const trayGuard = createTrayGuard(() => buildTray());
@@ -431,7 +453,7 @@ function buildTray(): Tray {
       type: 'checkbox',
       checked: app.getLoginItemSettings().openAtLogin,
       click: (item) => {
-        applyLoginItem(app, item.checked);
+        applyLoginItem(app, item.checked, remoteServerUrl);
       },
     },
     { type: 'separator' },
@@ -459,6 +481,7 @@ function initUpdater(): void {
       autoUpdater,
       currentVersion: app.getVersion(),
       ipcMain,
+      isTrustedSender: (event) => isTrustedSender(event as SenderEvent),
       logDir: logsDir(dataDir),
       log: (message) => {
         // eslint-disable-next-line no-console
@@ -528,6 +551,9 @@ function requestGracefulShutdown(): Promise<'graceful' | 'forced'> {
 /** Wire the custom title bar's window buttons (minimize/maximize/close). */
 function registerWindowControls(): void {
   ipcMain.handle('window:action', (event, action: unknown) => {
+    if (!isTrustedSender(event)) {
+      return { ok: false };
+    }
     const target = BrowserWindow.fromWebContents(event.sender) ?? win;
     if (!target) {
       return { ok: false };
@@ -552,7 +578,10 @@ function registerWindowControls(): void {
     return { ok: true, maximized: target.isMaximized() };
   });
 
-  ipcMain.handle('notification:show', (_event, payload: unknown) => {
+  ipcMain.handle('notification:show', (event, payload: unknown) => {
+    if (!isTrustedSender(event)) {
+      return false;
+    }
     if (!Notification.isSupported()) {
       return false;
     }
@@ -567,32 +596,45 @@ function registerWindowControls(): void {
 /**
  * Backend liveness probe used by the startup self-check.
  *
- * Any HTTP response (even 401/428 from the auth/setup middleware) proves the
- * backend is serving; only a connection error/timeout counts as unhealthy.
+ * `/healthz` is the unauthenticated liveness endpoint and returns 200 only
+ * while the HTTP stack is actually serving. Requiring a 2xx avoids treating a
+ * proxy's 502/503 error page as a healthy backend; the overall deadline also
+ * covers DNS/TCP stalls that a socket timeout does not.
  */
 function probeBackend(url: string): Promise<boolean> {
-  const healthUrl = `${url.replace(/\/+$/, '')}/api/system/health`;
+  const healthUrl = `${url.replace(/\/+$/, '')}/healthz`;
   const get = healthUrl.startsWith('https:') ? httpsGet : httpGet;
   return new Promise<boolean>((resolve) => {
     let settled = false;
+    let timer: NodeJS.Timeout | undefined;
     const finish = (healthy: boolean): void => {
       if (settled) {
         return;
       }
       settled = true;
+      if (timer) {
+        clearTimeout(timer);
+      }
       resolve(healthy);
     };
     try {
       const request = get(healthUrl, (response) => {
         response.resume();
-        response.on('end', () => finish(true));
-        response.on('error', () => finish(false));
+        finish(
+          response.statusCode !== undefined &&
+            response.statusCode >= 200 &&
+            response.statusCode < 300,
+        );
       });
       request.on('error', () => finish(false));
       request.setTimeout(2000, () => {
         request.destroy();
         finish(false);
       });
+      timer = setTimeout(() => {
+        request.destroy();
+        finish(false);
+      }, 3000);
     } catch {
       finish(false);
     }
@@ -614,8 +656,21 @@ async function main(): Promise<void> {
   let importLegacy = false;
   if (remote.url) {
     initClientDirs();
+    // Set the trusted origin before the tray/login-item is built so autostart
+    // keeps pointing at the same central server.
+    currentUrl = remote.url;
+    remoteServerUrl = remote.url;
     // eslint-disable-next-line no-console
     console.log(`[remote] using central server ${remote.url}`);
+    if (remote.url.startsWith('http:')) {
+      const hostname = new URL(remote.url).hostname;
+      const loopback =
+        hostname === '127.0.0.1' || hostname === '::1' || hostname === 'localhost';
+      if (!loopback) {
+        // eslint-disable-next-line no-console
+        console.warn('[remote] 当前使用 HTTP，登录凭据在实验室内网明文传输；建议启用 HTTPS。');
+      }
+    }
   } else {
     initDataDir();
     importLegacy = computeImportLegacy();
@@ -626,7 +681,6 @@ async function main(): Promise<void> {
   initUpdater();
 
   if (remote.url) {
-    currentUrl = remote.url;
     const healthy = await probeBackend(remote.url);
     if (!healthy) {
       const message = `无法连接中心服务端：${remote.url}`;
@@ -670,7 +724,19 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   installCrashHandlers();
 
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, commandLine) => {
+    // A second launch that explicitly names a different central server cannot
+    // be honoured by the single-instance app; say so instead of silently
+    // focusing a window connected elsewhere.
+    const requested = resolveRemoteServerUrl(commandLine, {});
+    if (requested.error) {
+      dialog.showErrorBox('中心服务端地址无效', requested.error);
+    } else if (requested.url && currentUrl && !isSameOrigin(requested.url, currentUrl)) {
+      dialog.showErrorBox(
+        '客户端已在运行',
+        `当前已连接 ${currentUrl}；如需切换到 ${requested.url}，请先退出托盘中的客户端。`,
+      );
+    }
     showWindow();
   });
 
@@ -705,7 +771,14 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on('before-quit', (event) => {
     quitting = true;
-    if (shuttingDown || !backendProc) {
+    if (shuttingDown) {
+      return;
+    }
+    if (!backendProc) {
+      // Remote mode has no child process to drain. Force the exit so a page
+      // `beforeunload` handler cannot cancel 退出/update-install.
+      event.preventDefault();
+      app.exit(0);
       return;
     }
     // Hold the quit until the backend has been shut down gracefully (or

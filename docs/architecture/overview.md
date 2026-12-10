@@ -5,7 +5,7 @@
 把 ServerMonitor 从“每台客户端各自运行后端并轮询服务器”的单机工具，改造成：
 
 - **一个中心服务端**：唯一负责 SSH 采集、调度、存储、告警和报表；
-- **多个客户端**：Electron 客户端通过 HTTPS 访问中心服务端；
+- **多个客户端**：Electron 客户端通过实验室内部网络访问中心服务端（可信内网可 HTTP，跨网段建议 HTTPS）；
 - **一套账号体系**：所有用户共享同一批主机，按角色控制操作权限。
 
 这样每台被监控服务器只会被中心服务端连接一次，不会因为用户数量增加而重复消耗 SSH、CPU 和网络资源。
@@ -23,7 +23,7 @@
 - 执行告警规则、升级、通知
 - 校验用户身份与 RBAC 权限
 
-运行形态：无界面常驻进程，目标部署为 Linux Docker / systemd；不依赖 Windows 登录用户、DPAPI 或 Electron。`0.5.2` 起可用 `--serve` 在 Linux 直接启动，密钥默认保存为数据目录下的 AES-256-GCM `secrets.key`；Windows 桌面端仍优先使用 DPAPI。
+运行形态：无界面常驻进程，目标部署为 Linux Docker / systemd；不依赖 Windows 登录用户、DPAPI 或 Electron。`0.5.2` 起可用 `--serve` 在 Linux 直接启动，密钥默认保存为数据目录下的 AES-256-GCM `secrets.key`（0600）；Windows 桌面端仍优先使用 DPAPI，配置可迁移密钥后新凭据使用 `SMENC1` 格式。服务端启动时会校验已有加密凭据，密钥缺失或错误时拒绝启动。
 
 ### 2.2 桌面客户端 `apps/desktop`
 
@@ -34,7 +34,7 @@
 - 提供托盘、桌面通知、自动更新
 - 不直接轮询被监控服务器，不保存业务数据库
 
-Electron 支持两种模式：默认内置本地后端（单机）；传入 `--server-url` 或 `SERVERMONITOR_REMOTE_URL` 后进入远程模式，只加载中心服务端地址，不启动本地后端、不创建本地业务数据库。远程模式目前通过命令行/环境变量配置，客户端内的连接设置界面和 SSE 推送仍在后续阶段。
+Electron 支持两种模式：默认内置本地后端（单机）；传入 `--server-url` 或 `SERVERMONITOR_REMOTE_URL` 后进入远程模式，只加载中心服务端地址，不启动本地后端、不创建本地业务数据库。远程模式目前通过命令行/环境变量配置，客户端内的连接设置界面和 SSE 推送仍在后续阶段。远程地址会写入开机自启登录项，窗口导航和 IPC 均校验同源；跨源重定向会被拦截。
 
 ### 2.3 共享契约 `packages/shared`（规划）
 
@@ -47,7 +47,7 @@ Electron 支持两种模式：默认内置本地后端（单机）；传入 `--s
    ▲ SSH（仅中心服务端发起）
    │
 中心服务端 ── SQLite
-   │  REST / SSE（HTTPS）
+   │  REST（HTTP/HTTPS；SSE 规划中）
    ├── Electron 客户端 A
    ├── Electron 客户端 B
    └── 自动化脚本 / Prometheus
@@ -59,22 +59,22 @@ Electron 支持两种模式：默认内置本地后端（单机）；传入 `--s
 
 ## 4. 认证与权限
 
-- 登录：用户名 + 密码，服务端会话 Cookie（HTTPS、HttpOnly、SameSite）；
+- 登录：用户名 + 密码，服务端会话 Cookie（HttpOnly、SameSite；HTTPS 代理下可开 Secure）；
 - 角色：`admin` / `operator` / `viewer`；
-- 权限在 `apps/server/src/web/middleware/authorize.ts` 收口；
+- 权限在 `apps/server/src/web/middleware/authorize.ts` 收口；远程终端 / SFTP 仅 `admin`；
 - 所有写操作进入审计日志；
-- 首次部署通过一次性 setup 流程创建管理员，之后关闭 setup 入口。
+- 首次部署通过一次性 setup 流程创建管理员；默认仅 loopback，远程初始化需 `SERVERMONITOR_SETUP_TOKEN`。反向代理场景可设置 `SERVERMONITOR_TRUST_PROXY`，默认不信任转发头。
 
 ## 5. 部署边界
 
 - 中心服务端不暴露数据库文件；
-- 只暴露 HTTPS API 端口，前面必须有反向代理；
+- 服务定位为实验室内部工具，只允许实验室网段访问 API 端口，不映射公网；跨网段访问时使用反向代理 + HTTPS；
 - 备份、日志、数据目录挂载到宿主机；
 - 客户端只保存服务端地址和会话，不保存 SSH/SMTP 凭据。
 
 ## 6. 演进阶段
 
 1. **工程规范化**：CI、目录、README、发布流程（已完成）
-2. **服务端解耦**：去掉 Electron/DPAPI 强绑定，支持无界面运行（进行中：`--serve`、host 绑定、跨平台密钥已完成）
-3. **远程客户端**：Electron 远程模式已支持 CLI/环境变量接入（进行中），后续增加连接设置界面并用 SSE 替代高频轮询
+2. **服务端解耦**：去掉 Electron/DPAPI 强绑定，支持无界面运行（`0.5.4` 完成基础能力：`--serve`、持久化 host、跨平台密钥、密钥校验、优雅退出、远程 setup）
+3. **远程客户端**：Electron 远程模式已支持 CLI/环境变量接入（进行中），已补同源导航/IPC、远程自启动、健康探测；后续增加连接设置界面并用 SSE 替代高频轮询
 4. **多用户完善**：用户管理、可见范围、审计、部署与升级

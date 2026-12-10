@@ -119,68 +119,94 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Starte
       }
     }
 
-    const { createServerApp } = await import('./web/composition');
-    app = createServerApp({
-      db: opts.db,
-      config: opts.config,
-      deps: schedulerForTasks ? { tasks: { scheduler: schedulerForTasks } } : undefined,
-    });
-  } else {
-    app = createApp();
-  }
-
-  const server: Server = createServer(app);
-
-  await new Promise<void>((resolve, reject) => {
-    const onError = (err: Error): void => {
-      server.removeListener('listening', onListening);
-      reject(err);
-    };
-    const onListening = (): void => {
-      server.removeListener('error', onError);
-      resolve();
-    };
-    server.once('error', onError);
-    server.once('listening', onListening);
-    server.listen(requestedPort, requestedHost);
-  });
-
-  const address = server.address();
-  if (address === null || typeof address === 'string') {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    throw new Error('startServer: failed to determine bound address');
-  }
-
-  const boundPort = (address as AddressInfo).port;
-  const url = `http://${advertisedHost(requestedHost)}:${boundPort}`;
-  const { runtimePath } = opts;
-
-  // Handshake: let a parent process (Electron main) discover the bound port.
-  if (runtimePath) {
-    await mkdir(path.dirname(runtimePath), { recursive: true });
-    const runtime = { url, port: boundPort, pid: process.pid };
-    await writeFile(runtimePath, JSON.stringify(runtime), 'utf8');
-  }
-
-  return {
-    url,
-    port: boundPort,
-    host: requestedHost,
-    close: async () => {
-      // Stop the scheduler before draining HTTP so no in-flight tick races the
-      // shutdown. `stop()` is idempotent.
+    try {
+      const { createServerApp } = await import('./web/composition');
+      app = createServerApp({
+        db: opts.db,
+        config: opts.config,
+        deps: schedulerForTasks ? { tasks: { scheduler: schedulerForTasks } } : undefined,
+      });
+    } catch (err) {
+      // The scheduler is already live at this point; do not leave it ticking
+      // behind a failed composition.
       if (stopScheduler) {
         stopScheduler();
         stopScheduler = null;
       }
-      await new Promise<void>((resolve, reject) => {
-        server.close((err) => (err ? reject(err) : resolve()));
-      });
-      if (runtimePath) {
-        await rm(runtimePath, { force: true });
-      }
-    },
-  };
+      throw err;
+    }
+  } else {
+    app = createApp();
+  }
+
+  const httpServer: Server = createServer(app);
+  let listening = false;
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const onError = (err: Error): void => {
+        httpServer.removeListener('listening', onListening);
+        reject(err);
+      };
+      const onListening = (): void => {
+        httpServer.removeListener('error', onError);
+        resolve();
+      };
+      httpServer.once('error', onError);
+      httpServer.once('listening', onListening);
+      httpServer.listen(requestedPort, requestedHost);
+    });
+    listening = true;
+
+    const address = httpServer.address();
+    if (address === null || typeof address === 'string') {
+      throw new Error('startServer: failed to determine bound address');
+    }
+
+    const boundPort = (address as AddressInfo).port;
+    const url = `http://${advertisedHost(requestedHost)}:${boundPort}`;
+    const { runtimePath } = opts;
+
+    // Handshake: let a parent process (Electron main) discover the bound port.
+    if (runtimePath) {
+      await mkdir(path.dirname(runtimePath), { recursive: true });
+      const runtime = { url, port: boundPort, pid: process.pid };
+      await writeFile(runtimePath, JSON.stringify(runtime), 'utf8');
+    }
+
+    return {
+      url,
+      port: boundPort,
+      host: requestedHost,
+      close: async () => {
+        // Stop the scheduler before draining HTTP so no in-flight tick races
+        // the shutdown. `stop()` is idempotent.
+        if (stopScheduler) {
+          stopScheduler();
+          stopScheduler = null;
+        }
+        if (listening) {
+          listening = false;
+          await new Promise<void>((resolve, reject) => {
+            httpServer.close((err) => (err ? reject(err) : resolve()));
+          });
+        }
+        if (runtimePath) {
+          await rm(runtimePath, { force: true });
+        }
+      },
+    };
+  } catch (err) {
+    // A half-started server must not keep listening after bootstrap fails.
+    if (stopScheduler) {
+      stopScheduler();
+      stopScheduler = null;
+    }
+    if (listening) {
+      await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    }
+    throw err;
+  }
 }
 
 /**
@@ -204,26 +230,22 @@ async function runBootstrapCli(): Promise<void> {
   const { loadConfig } = await import('./config/config');
   const { configureSecretFallback, isDpapiPlatformSupported } = await import('./storage/dpapi');
   const { resolveSecretKey } = await import('./storage/secret-key');
+  const { assertPortableSecretsDecryptable } = await import('./storage/secret-validation');
+  const { loadAppSettings } = await import('./storage/settings');
 
   const resolved = resolveRuntimePaths(process.argv, process.env);
   await mkdir(resolved.dataDir, { recursive: true });
 
-  // Headless Linux has no DPAPI: create/load a 0600 AES key in the data
-  // directory. On Windows we only load a key when one was explicitly supplied
-  // or already exists (e.g. a database migrated from a Linux server).
-  const secret = resolveSecretKey({
+  // Load an existing key before touching the database. Explicit key paths must
+  // already exist; never create a fresh key over an existing database.
+  let secretKey = resolveSecretKey({
     dataDir: resolved.dataDir,
     env: process.env,
-    create:
-      !isDpapiPlatformSupported() ||
-      Boolean(
-        process.env['SERVERMONITOR_SECRET_KEY']?.trim() ||
-          process.env['SERVERMONITOR_SECRET_KEY_FILE']?.trim(),
-      ),
-  });
-  if (secret.key !== null) {
-    configureSecretFallback(secret.key);
-    console.log(`[secrets] portable secret backend loaded from ${secret.path}`);
+    create: false,
+  }).key;
+  if (secretKey !== null) {
+    configureSecretFallback(secretKey);
+    console.log('[secrets] portable secret backend loaded');
   }
 
   const legacyCandidates = resolved.importLegacy
@@ -249,17 +271,60 @@ async function runBootstrapCli(): Promise<void> {
     await migrateWithBackup(resolved.dbPath, db);
     initSchema(db);
 
-    const config = loadConfig({
-      ...process.env,
-      SERVERMONITOR_DATA_DIR: resolved.dataDir,
-    });
+    // Only create a key when the database has no portable payloads. A missing
+    // key over existing SMENC1 secrets would silently make passwords and SSH
+    // credentials undecryptable.
+    const scan = assertPortableSecretsDecryptable(db, secretKey);
+    if (secretKey === null && scan.portable === 0) {
+      const explicitKey = Boolean(
+        process.env['SERVERMONITOR_SECRET_KEY']?.trim() ||
+          process.env['SERVERMONITOR_SECRET_KEY_FILE']?.trim(),
+      );
+      if (!isDpapiPlatformSupported() || explicitKey) {
+        const created = resolveSecretKey({
+          dataDir: resolved.dataDir,
+          env: process.env,
+          create: true,
+        });
+        secretKey = created.key;
+        if (secretKey !== null) {
+          configureSecretFallback(secretKey);
+          console.log(`[secrets] created portable secret key at ${created.path}`);
+        }
+      }
+    }
+
+    const storedDashboard = loadAppSettings(db)['dashboard'] ?? {};
+    const dashboardHost =
+      typeof storedDashboard['host'] === 'string' && storedDashboard['host'].trim()
+        ? storedDashboard['host']
+        : undefined;
+    const dashboardPort =
+      typeof storedDashboard['port'] === 'number' &&
+      Number.isInteger(storedDashboard['port']) &&
+      storedDashboard['port'] >= 0 &&
+      storedDashboard['port'] <= 65535
+        ? storedDashboard['port']
+        : undefined;
+    const config = loadConfig(
+      {
+        ...process.env,
+        SERVERMONITOR_DATA_DIR: resolved.dataDir,
+      },
+      dashboardHost !== undefined || dashboardPort !== undefined
+        ? { dashboard: { host: dashboardHost, port: dashboardPort } }
+        : undefined,
+    );
     if (resolved.port !== undefined) {
       config.port = resolved.port;
     }
 
     started = await startServer({
       port: resolved.port ?? config.port,
-      host: resolved.host ?? (resolved.serve ? config.host : undefined),
+      // Electron-hosted backends must stay on loopback even if the user's
+      // environment exports SERVERMONITOR_HOST; only explicit headless mode
+      // may expose another interface.
+      host: resolved.serve ? (resolved.host ?? config.host) : undefined,
       runtimePath: resolved.runtimePath,
       db,
       config,
@@ -273,6 +338,31 @@ async function runBootstrapCli(): Promise<void> {
     throw err;
   }
 
+  let shuttingDown = false;
+  const shutdown = async (): Promise<void> => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    try {
+      await started.close();
+    } finally {
+      try {
+        db.close();
+      } catch {
+        /* already closed */
+      }
+    }
+  };
+  const onSignal = (signal: NodeJS.Signals): void => {
+    shutdown()
+      .then(() => process.exit(0))
+      .catch((err) => {
+        console.error(`[server] shutdown after ${signal} failed:`, err);
+        process.exit(1);
+      });
+  };
+  process.once('SIGTERM', onSignal);
+  process.once('SIGINT', onSignal);
+
   console.log('SERVER_HOST=' + started.host);
   console.log('SERVER_URL=' + started.url);
 }
@@ -285,18 +375,25 @@ async function runBootstrapCli(): Promise<void> {
 // behaviour so the packaged smoke test still passes.
 if (require.main === module) {
   const serveEnv = (process.env['SERVERMONITOR_SERVE'] ?? '').trim().toLowerCase();
+  const desktopHosted = (process.env['SERVERMONITOR_DESKTOP'] ?? '').trim() === '1';
+  const hasDataDir = process.argv.some(
+    (token) =>
+      token === '--data-dir' ||
+      token.startsWith('--data-dir=') ||
+      token === '--import-legacy',
+  );
+  const hasServeFlag = process.argv.some((token) => token === '--serve');
+  // Electron exports its environment to the backend child. A global
+  // SERVERMONITOR_SERVE must not turn the desktop's private backend into a
+  // LAN listener; only an explicit data-dir launch keeps desktop bootstrap.
   const wantsBootstrap =
-    process.argv.some(
-      (token) =>
-        token === '--data-dir' ||
-        token.startsWith('--data-dir=') ||
-        token === '--import-legacy' ||
-        token === '--serve',
-    ) ||
-    serveEnv === '1' ||
-    serveEnv === 'true' ||
-    serveEnv === 'yes' ||
-    serveEnv === 'on';
+    hasDataDir ||
+    (!desktopHosted &&
+      (hasServeFlag ||
+        serveEnv === '1' ||
+        serveEnv === 'true' ||
+        serveEnv === 'yes' ||
+        serveEnv === 'on'));
 
   if (wantsBootstrap) {
     runBootstrapCli().catch((err) => {

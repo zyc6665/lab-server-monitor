@@ -31,6 +31,7 @@ backup_*/
 # Local configuration and secrets
 .env
 config.yaml
+secrets.key
 /ssh/
 !apps/server/src/ssh/
 !apps/server/test/ssh/

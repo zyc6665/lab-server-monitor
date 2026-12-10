@@ -107,6 +107,25 @@ describe('createUpdater wiring', () => {
       'update:install',
     ]);
   });
+
+  it('rejects update IPC calls from other origins', async () => {
+    const autoUpdater = new FakeAutoUpdater();
+    const ipcMain = new FakeIpcMain();
+    createUpdater({
+      autoUpdater,
+      currentVersion: '0.1.239',
+      ipcMain,
+      isTrustedSender: () => false,
+    });
+    await expect(ipcMain.invoke('update:check')).resolves.toMatchObject({
+      ok: false,
+      error: 'forbidden',
+    });
+    expect(ipcMain.invoke('update:install')).toMatchObject({
+      ok: false,
+      error: 'forbidden',
+    });
+  });
 });
 
 describe('update:check', () => {

@@ -109,6 +109,12 @@ export function unprotect(blob: Buffer): Buffer {
     }
     return decodeSecret(blob, fallbackKey);
   }
+  if (!isPlatformSupported && fallbackKey !== null) {
+    // Linux databases written before the portable backend stored raw session
+    // secrets. Preserve those values instead of trying (and failing) to hand
+    // them to DPAPI.
+    return Buffer.from(blob);
+  }
   requireDpapi();
   const decrypted = Dpapi.unprotectData(asDpapiInput(blob), null, 'CurrentUser');
   return Buffer.from(decrypted);

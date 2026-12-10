@@ -2,7 +2,7 @@
 
 ServerMonitor 是面向实验室服务器集群的监控与巡检工具：通过 SSH 采集 Linux 主机的 CPU、内存、磁盘、GPU、用户、Slurm 队列等状态，提供告警、容量预测、审计、报表和桌面客户端。
 
-当前版本 **0.5.3**。项目正在从“每台客户端各自轮询”的单机模式，演进为“**中心服务端统一采集 + 多用户客户端查看**”的平台模式。
+当前版本 **0.5.4**。项目正在从“每台客户端各自轮询”的单机模式，演进为“**中心服务端统一采集 + 多用户客户端查看**”的平台模式。
 
 ## 目标架构
 
@@ -31,7 +31,7 @@ ServerMonitor 是面向实验室服务器集群的监控与巡检工具：通过
 4. **共享机队 + 角色权限**：所有用户查看同一批主机，由 `admin` / `operator` / `viewer` 控制操作权限。
 5. **数据只存一份**：历史、告警、审计和配置都保存在中心服务端，客户端不保存业务数据。
 
-> `0.5.2` 起服务端已可在 Linux 无界面运行（`--serve`），并支持跨平台密钥存储；`0.5.3` 起 Electron 可通过 `--server-url` 连接中心服务端，默认仍内置本地后端。本 README 中的“目标架构”会随实施进度更新，未完成的能力不会标为已支持。
+> `0.5.2` 起服务端已可在 Linux 无界面运行（`--serve`），并支持跨平台密钥存储；`0.5.3` 起 Electron 可通过 `--server-url` 连接中心服务端，默认仍内置本地后端；`0.5.4` 补齐内部部署所需的密钥校验、远程 setup、远程终端/SFTP 授权、桌面同源隔离与启动/退出健壮性。本 README 中的“目标架构”会随实施进度更新，未完成的能力不会标为已支持。
 
 ## 当前已具备的能力
 
@@ -85,7 +85,16 @@ node dist/main.cjs --serve
 ```
 
 也可以使用 CLI：`node dist/main.cjs --serve --data-dir /var/lib/servermonitor --host 0.0.0.0 --port 8080`。
-`--serve` 默认使用配置中的监听地址（默认 `0.0.0.0`）；桌面端启动仍固定回环地址，不会意外暴露到局域网。
+`--serve` 默认使用持久化的「设置 → 系统」监听地址（默认 `0.0.0.0`）；桌面端启动仍固定回环地址，且会忽略环境中的 `SERVERMONITOR_SERVE`，不会意外暴露到局域网。
+
+首次初始化管理员时，`/setup` 默认只允许本机访问。若要在另一台机器上完成首次设置，先设置一次性令牌：
+
+```bash
+SERVERMONITOR_SETUP_TOKEN=<随机长字符串> node dist/main.cjs --serve ...
+# 浏览器打开 https://<服务端>/setup?token=<随机长字符串>
+```
+
+设置令牌后，本机与远程的首次设置请求都必须携带该令牌。设置 `SERVERMONITOR_TRUST_PROXY=loopback`（或 `1`/`true`）后，Express 才会信任反向代理传来的 `X-Forwarded-For`；默认不信任。由 HTTPS 反向代理提供服务时可再设置 `SERVERMONITOR_COOKIE_SECURE=1`，让会话 Cookie 只走 HTTPS。
 
 ### 远程客户端模式
 
@@ -100,7 +109,7 @@ $env:SERVERMONITOR_REMOTE_URL = "https://monitor.example.com"
 pnpm --dir apps/desktop start
 ```
 
-远程模式只接受干净的 `http(s)` 源地址，不创建本地业务数据库；登录、采集、历史和告警都来自中心服务端。当前仍需通过命令行/环境变量配置地址，客户端内的「服务端连接设置」界面在后续版本提供。
+远程模式只接受干净的 `http(s)` 源地址，不创建本地业务数据库；登录、采集、历史和告警都来自中心服务端。实验室可信内网可直接使用 `http://192.168.x.x:8080`，客户端会在非回环 HTTP 时输出警告；跨网段或不完全可信的网络仍建议使用 HTTPS。当前仍需通过命令行/环境变量配置地址，客户端内的「服务端连接设置」界面在后续版本提供。开启「开机自启」时，当前远程地址会一并写入登录项，下次登录仍连接同一服务端。
 
 ## 目录结构
 
@@ -158,8 +167,10 @@ deploy/                   # 目标部署文件（Docker / systemd，规划中）
 
 - 数据库：SQLite（WAL），默认位于数据目录；生产环境必须定期备份。
 - 凭据：Windows 桌面端默认继续使用 DPAPI；Linux 服务端使用 AES-256-GCM，密钥保存在 `<数据目录>/secrets.key`（权限 0600），必须和数据库一起备份。配置密钥后（`SERVERMONITOR_SECRET_KEY` base64/hex 或 `SERVERMONITOR_SECRET_KEY_FILE`），Windows 上新写入的凭据也使用可迁移的 `SMENC1` 格式。旧 DPAPI 数据仍可在 Windows 上读取。
-- 传输：中心服务端部署时必须由反向代理提供 HTTPS；客户端不得明文跨公网访问。
-- 敏感配置不进入仓库：`.env`、`config.yaml`、私钥和数据库文件均被 `.gitignore` 排除。
+- 传输：本项目定位为实验室内部工具，可信内网可直接 HTTP；跨网段访问或网络不完全可信时，应由反向代理提供 HTTPS，并设置 `SERVERMONITOR_TRUST_PROXY` 与 `SERVERMONITOR_COOKIE_SECURE=1`。不要把服务端直接暴露到公网。
+- 首次设置：`/setup` 默认仅本机可访问；远程初始化必须设置一次性 `SERVERMONITOR_SETUP_TOKEN`。
+- 远程终端 / SFTP：中心服务端模式下仅 `admin` 账号可用；桌面本机仍保持 loopback 限制。
+- 敏感配置不进入仓库：`.env`、`config.yaml`、`secrets.key`、私钥和数据库文件均被 `.gitignore` 排除。
 - 安全问题请按 [SECURITY.md](SECURITY.md) 私下报告，不要公开提交可利用细节。
 
 ## CI / 发布

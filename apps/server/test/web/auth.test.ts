@@ -32,6 +32,9 @@ const NEW_PASSWORD = 'newsecret123';
 
 afterEach(() => {
   cleanupStorageTests();
+  delete process.env.SERVERMONITOR_TRUST_PROXY;
+  delete process.env.SERVERMONITOR_SETUP_TOKEN;
+  delete process.env.SERVERMONITOR_COOKIE_SECURE;
 });
 
 /** Builds a web app wired with the auth routes for one fresh database. */
@@ -84,6 +87,52 @@ describe('auth routes', () => {
     const res = await request(app).get('/setup');
     expect(res.status).toBe(200);
     expect(res.text).toContain('首次设置');
+  });
+
+  it('blocks non-loopback setup unless the configured setup token matches', async () => {
+    process.env.SERVERMONITOR_TRUST_PROXY = 'true';
+    process.env.SERVERMONITOR_SETUP_TOKEN = 'lab-setup-token';
+    const fresh = freshDb();
+    const app = makeApp(fresh);
+
+    const denied = await request(app)
+      .get('/setup')
+      .set('X-Forwarded-For', '203.0.113.9');
+    expect(denied.status).toBe(403);
+    expect(denied.text).toContain('首次设置令牌无效');
+    expect(denied.text).not.toContain('lab-setup-token');
+
+    const form = await request(app)
+      .get('/setup?token=lab-setup-token')
+      .set('X-Forwarded-For', '203.0.113.9');
+    expect(form.status).toBe(200);
+    expect(form.text).toContain('name="setup_token"');
+
+    const wrong = await request(app)
+      .post('/setup')
+      .set('X-Forwarded-For', '203.0.113.9')
+      .type('form')
+      .send({
+        username: 'admin',
+        'password': CORRECT,
+        confirm: CORRECT,
+        setup_token: 'wrong',
+      });
+    expect(wrong.status).toBe(403);
+    expect(wrong.text).toContain('首次设置令牌无效');
+
+    const created = await request(app)
+      .post('/setup')
+      .set('X-Forwarded-For', '203.0.113.9')
+      .type('form')
+      .send({
+        username: 'admin',
+        'password': CORRECT,
+        confirm: CORRECT,
+        setup_token: 'lab-setup-token',
+      });
+    expect(created.status).toBe(302);
+    expect(created.headers.location).toBe('/login');
   });
 
   it('completes first-run setup and stores a verifiable admin credential', async () => {
@@ -154,6 +203,23 @@ describe('auth routes', () => {
     const who = await request(app).get('/api/whoami').set('Cookie', cookie);
     expect(who.status).toBe(200);
     expect(who.body).toEqual({ username: 'admin' });
+  });
+
+  it('only marks the session cookie Secure when explicitly configured', async () => {
+    const fresh = freshDb();
+    seedAdmin(fresh, 'admin', CORRECT);
+    process.env.SERVERMONITOR_TRUST_PROXY = 'true';
+    process.env.SERVERMONITOR_COOKIE_SECURE = '1';
+    const app = makeApp(fresh);
+    const res = await request(app)
+      .post('/login')
+      .set('X-Forwarded-For', '203.0.113.9')
+      .type('form')
+      .send({ username: 'admin', 'password': CORRECT });
+    expect(res.status).toBe(302);
+    const raw = res.headers['set-cookie'];
+    const cookies = Array.isArray(raw) ? raw : [raw];
+    expect(cookies.join('\n')).toContain('Secure');
   });
 
   it('rejects a wrong password with 401 and the oracle error message', async () => {

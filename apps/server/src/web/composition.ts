@@ -65,6 +65,7 @@ import { registerAccessRoutes } from './routes/access';
 import { registerInventoryRoutes } from './routes/inventory';
 import { registerSlurmRoutes } from './routes/slurm';
 import { registerSftpRoutes } from './routes/sftp';
+import { roleOf } from './middleware/authorize';
 import { registerMetricsRoutes } from './routes/metrics';
 
 type SqliteDatabase = import('better-sqlite3').Database;
@@ -497,6 +498,16 @@ function desktopLoopback(req: import('express').Request): boolean {
   return normalized === '127.0.0.1' || normalized === '::1' || normalized === 'localhost';
 }
 
+/**
+ * Terminal/SFTP access for the central server: the local desktop client keeps
+ * its historical loopback bypass, while remote clients must be authenticated
+ * administrators. The global `roleGate` already blocks non-admin mutations;
+ * this gate also protects read endpoints (listing directories, opening SSH).
+ */
+function terminalGate(db: SqliteDatabase): (req: import('express').Request) => boolean {
+  return (req) => desktopLoopback(req) || roleOf(db, req) === 'admin';
+}
+
 /** Reads the SFTP settings and clamps the upload limit to a sane range. */
 function readSftpSettings(db: SqliteDatabase) {
   const ssh = asRecord(loadEffectiveSettings(db).ssh) ?? {};
@@ -582,6 +593,7 @@ export function createServerApp(opts: CreateServerAppOptions): Express {
       });
       registerDiskHealthRoutes(app, { ...overrides.diskHealth, db, config, appVersion });
       registerSshTerminalRoutes(app, {
+        isTerminalAllowed: terminalGate(db),
         ...defaults.sshTerminal,
         ...overrides.sshTerminal,
         db,
@@ -618,7 +630,7 @@ export function createServerApp(opts: CreateServerAppOptions): Express {
         currentServers: () => config.servers,
         settings: () => readSftpSettings(db),
         openSession: createSftpSession(db),
-        isAllowed: desktopLoopback,
+        isAllowed: terminalGate(db),
       });
     },
   });

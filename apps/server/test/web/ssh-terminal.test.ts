@@ -176,7 +176,7 @@ describe('ssh terminal routes — access gate', () => {
     const { app, cookie } = setup({ allowed: () => false });
     const res = await auth(request(app).post('/api/ssh/sessions'), cookie).send({ host_name: 'alpha' });
     expect(res.status).toBe(403);
-    expect(res.body).toEqual({ error: 'forbidden', message: 'SSH 终端仅限本机桌面客户端' });
+    expect(res.body).toEqual({ error: 'forbidden', message: 'SSH 终端仅限管理员或本机桌面客户端' });
   });
 
   it('denies by default outside desktop mode', async () => {

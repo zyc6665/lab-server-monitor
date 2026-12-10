@@ -29,6 +29,14 @@ import { errorHandler, notFoundHandler, type ErrorLogger } from './middleware/er
 
 type SqliteDatabase = import('better-sqlite3').Database;
 
+/** Parse a boolean environment switch (`1/true/yes/on`, case-insensitive). */
+function parseEnvFlag(value: string | undefined): boolean {
+  const normalized = (value ?? '').trim().toLowerCase();
+  return (
+    normalized === '1' || normalized === 'true' || normalized === 'yes' || normalized === 'on'
+  );
+}
+
 /** Optional collaborators supplied by the caller / tests. */
 export interface WebServices {
   /** Server-side error sink (defaults to no logging). */
@@ -98,14 +106,27 @@ function defaultStaticDir(): string {
 export function createWebApp(options: CreateWebAppOptions): Express {
   const { db, config, services, registerRoutes } = options;
   const resolved = resolveWebSettings(db);
+  const secureCookie = parseEnvFlag(process.env['SERVERMONITOR_COOKIE_SECURE']);
 
   const session = new SessionManager({
     secret: resolveSessionSecret(db),
     lifetimeHours: resolved.sessionLifetimeHours,
+    secure: secureCookie,
   });
 
   const app = express();
   app.disable('x-powered-by');
+
+  // Opt-in only: trusting forwarded headers is unsafe unless a known reverse
+  // proxy (normally `loopback`) fronts the server. Internal LAN deployments
+  // that expose the port directly must leave this unset.
+  const trustProxy = process.env['SERVERMONITOR_TRUST_PROXY']?.trim();
+  if (trustProxy && trustProxy !== '0' && trustProxy.toLowerCase() !== 'false') {
+    app.set(
+      'trust proxy',
+      trustProxy === '1' || trustProxy.toLowerCase() === 'true' ? true : trustProxy,
+    );
+  }
 
   // Unauthenticated liveness probe for containers/systemd. Registered before
   // every gate (setup/CSRF/auth) so it works during first-run too, and kept

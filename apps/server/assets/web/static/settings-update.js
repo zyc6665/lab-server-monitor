@@ -2,8 +2,14 @@
   "use strict";
 
   const bridge = window.desktopBridge;
+  const section = document.getElementById("software-update");
   const checkButton = document.getElementById("update-check-button");
   if (!checkButton) return;
+  // The server renders the settings page for both the desktop shell and remote
+  // browser clients; only the desktop bridge can actually update this client.
+  const canUpdate = Boolean(bridge && bridge.checkForUpdate);
+  if (section) section.hidden = !canUpdate;
+  if (!canUpdate) return;
   const status = document.getElementById("update-status");
   const resultBox = document.getElementById("update-result");
   const summary = document.getElementById("update-summary");

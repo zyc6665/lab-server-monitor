@@ -54,6 +54,14 @@ function parseFlagValue(argv: readonly string[], flag: string): string | null {
   return null;
 }
 
+/** True when `flag` appears, even with a missing or empty value. */
+function hasFlag(argv: readonly string[], flag: string): boolean {
+  const prefix = `${flag}=`;
+  return argv.some(
+    (token) => typeof token === 'string' && (token === flag || token.startsWith(prefix)),
+  );
+}
+
 /**
  * Return the value of `--data-dir` from `argv`, supporting both
  * `--data-dir <value>` and `--data-dir=<value>`. Returns `null` when the flag
@@ -79,6 +87,12 @@ export function parseServerUrlArg(argv: readonly string[]): string | null {
 export function normalizeServerUrl(raw: string): string | null {
   const trimmed = raw.trim();
   if (trimmed === '') {
+    return null;
+  }
+  // Validate the raw spelling before `new URL` normalises it: a missing `//`
+  // (`https:example.test`) and dot-segment paths (`https://host/team/..`) both
+  // collapse to an origin that would pass a parsed-only check.
+  if (!/^https?:\/\/[^/?#]+(?:\/)?$/i.test(trimmed)) {
     return null;
   }
   try {
@@ -115,7 +129,11 @@ export function resolveRemoteServerUrl(
   argv: readonly string[],
   env: NodeJS.ProcessEnv = {},
 ): RemoteServerResolution {
+  const suppliedOnArgv = hasFlag(argv, SERVER_URL_FLAG);
   const fromArgv = parseServerUrlArg(argv);
+  if (suppliedOnArgv && fromArgv === null) {
+    return { url: null, error: '--server-url 需要一个 http(s) 地址' };
+  }
   const raw = fromArgv ?? env['SERVERMONITOR_REMOTE_URL']?.trim() ?? '';
   if (raw === '') {
     return { url: null };
@@ -159,9 +177,18 @@ export function parseLoginItemArgs(argv: readonly string[]): LoginItemArgs {
   return { args: args.slice(), startHidden: args.includes(START_HIDDEN_FLAG) };
 }
 
-/** The exact arguments to register for the login item (autostart, hidden). */
-export function buildLoginItemArgs(): string[] {
-  return [START_HIDDEN_FLAG];
+/**
+ * The exact arguments to register for the login item (autostart, hidden).
+ * A remote-mode window must carry its server origin into the autostart launch;
+ * otherwise the next login silently starts a local polling backend instead.
+ */
+export function buildLoginItemArgs(serverUrl?: string | null): string[] {
+  const args = [START_HIDDEN_FLAG];
+  const normalized = serverUrl ? normalizeServerUrl(serverUrl) : null;
+  if (normalized) {
+    args.push(SERVER_URL_FLAG, normalized);
+  }
+  return args;
 }
 
 // ---------------------------------------------------------------------------
@@ -366,7 +393,11 @@ export interface LoginItemApp {
   setLoginItemSettings(settings: { openAtLogin: boolean; args?: string[] }): void;
 }
 
-/** Enable/disable autostart; always registers `--start-hidden`. */
-export function applyLoginItem(app: LoginItemApp, openAtLogin: boolean): void {
-  app.setLoginItemSettings({ openAtLogin, args: buildLoginItemArgs() });
+/** Enable/disable autostart; always registers `--start-hidden` and the remote URL. */
+export function applyLoginItem(
+  app: LoginItemApp,
+  openAtLogin: boolean,
+  serverUrl?: string | null,
+): void {
+  app.setLoginItemSettings({ openAtLogin, args: buildLoginItemArgs(serverUrl) });
 }

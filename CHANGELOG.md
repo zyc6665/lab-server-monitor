@@ -1,5 +1,17 @@
 # 更新日志
 
+## v0.5.4 内部部署加固
+
+- 密钥生命周期：服务端启动时先检查已有 `SMENC1` 凭据，再决定是否创建密钥；密钥丢失或错误时拒绝启动，避免生成新密钥覆盖旧库。Linux 下 `secrets.key` 权限必须为 `0600`；显式 `SERVERMONITOR_SECRET_KEY_FILE` 缺失时不再静默创建。
+- 远程初始化：新增一次性 `SERVERMONITOR_SETUP_TOKEN`，未设置时 `/setup` 仍仅限 loopback；设置后可通过 `/setup?token=...` 从实验室其他机器完成首次管理员设置，错误页不会泄露有效令牌。
+- 反向代理支持：新增 `SERVERMONITOR_TRUST_PROXY` 与 `SERVERMONITOR_COOKIE_SECURE`，默认不信任转发头，保持内网 HTTP 可用。
+- 远程终端 / SFTP：中心服务端模式下 `admin` 可直接使用，桌面本机仍保留 loopback 限制；非管理员返回明确 403。
+- 桌面客户端：拦截跨源 `will-redirect`，窗口控制/通知/自动更新 IPC 校验发送方同源；`--server-url` 裸参数报错，严格拒绝伪协议/`..` 路径；自启动登录项携带远程地址；远程健康探测改 `/healthz` 并要求 2xx，增加整体超时；退出流程不再被远程页 `beforeunload` 永久阻止；不同服务端地址的二次启动会提示先退出。
+- 服务端启动：监听地址可从持久化 dashboard 设置恢复，CLI/env 优先；Electron 本地后端忽略环境中的 `SERVERMONITOR_SERVE`，始终绑定回环；启动失败会关闭 scheduler/HTTP，SIGTERM/SIGINT 优雅退出。
+- 设置页软件更新区块改为由桌面桥接能力控制，远程浏览器不再显示不可用入口。
+- 文档：README、部署与架构文档按“实验室内部网络、不暴露公网”更新；修正构建前 `pnpm install --prod` 的错误顺序；`.gitignore` 增加 `secrets.key`。
+- 版本号 0.5.4。
+
 ## v0.5.3 桌面端远程模式
 
 - 桌面端新增远程模式：`--server-url https://...` 或 `SERVERMONITOR_REMOTE_URL` 直接加载中心服务端，不再启动本地后端、不创建本地业务数据库；启动前探测服务端可达性，失败时给出明确提示。

@@ -1,13 +1,13 @@
 # 部署与运维
 
-> `0.5.2` 起服务端已支持 Linux 无界面运行。本文给出当前可用的启动方式，以及后续 Docker / systemd 部署的目标形态；镜像与 unit 文件仍计划放入 `deploy/`。
+> `0.5.2` 起服务端已支持 Linux 无界面运行。本文按“实验室内部网络、不暴露公网”的部署方式编写；镜像与 systemd unit 仍计划放入 `deploy/`。
 
 ## 1. 推荐拓扑
 
 ```text
-Internet / 实验室网络
-        │ HTTPS
-  反向代理（Nginx / Caddy）
+实验室内部网络
+        │ HTTP（可信内网）或 HTTPS（跨网段 / 不可信网络）
+  反向代理（可选：Nginx / Caddy）
         │ 127.0.0.1:8080
   中心服务端容器 / systemd 服务
         │
@@ -27,19 +27,24 @@ Internet / 实验室网络
 ## 3. 无界面启动
 
 ```bash
-cd /opt/servermonitor/apps/server
-pnpm install --prod
+cd /opt/servermonitor
+# 构建需要 esbuild 等 devDependency，先做完整安装，不要先 --prod
+pnpm install --frozen-lockfile
 pnpm build
+cd apps/server
 SERVERMONITOR_DATA_DIR=/var/lib/servermonitor \
-SERVERMONITOR_HOST=127.0.0.1 \
+SERVERMONITOR_HOST=0.0.0.0 \
 SERVERMONITOR_PORT=8080 \
 node dist/main.cjs --serve
 ```
 
-- 建议由反向代理监听公网，服务端只绑定 `127.0.0.1`；若直接暴露局域网，显式设置 `SERVERMONITOR_HOST=0.0.0.0` 并配置防火墙。
-- 首次启动会在数据目录创建 SQLite 数据库和 `secrets.key`。
+- 只用内网时可直接绑定 `0.0.0.0`，但应配合主机防火墙只允许实验室网段访问 8080；若前面有反向代理，服务端改为绑定 `127.0.0.1`。
+- 首次启动会在数据目录创建 SQLite 数据库和 `secrets.key`；若数据库已含 `SMENC1` 凭据而密钥丢失，服务端会拒绝启动，不会静默生成新密钥。
+- 远程完成首次管理员设置时设置 `SERVERMONITOR_SETUP_TOKEN`，并访问 `/setup?token=...`；设置后本机与远程都必须携带令牌。未设置时 `/setup` 只允许本机。
+- 使用反向代理时设置 `SERVERMONITOR_TRUST_PROXY=loopback`（或代理地址），否则审计/限流看到的是代理 IP；HTTPS 代理再设置 `SERVERMONITOR_COOKIE_SECURE=1`。
 - `/healthz` 用于免登录存活检查，`SERVER_URL=` / `SERVER_HOST=` 会输出到 stdout；详细健康信息仍由登录后的 `/api/system/health` 提供。
-- 桌面客户端远程连接：`ServerMonitor.exe --server-url https://monitor.example.com`，或设置 `SERVERMONITOR_REMOTE_URL`。远程模式不会启动本地后端，也不创建本地业务数据库；服务端必须由反向代理提供 HTTPS。
+- 桌面客户端远程连接：`ServerMonitor.exe --server-url http://192.168.1.10:8080`，或设置 `SERVERMONITOR_REMOTE_URL`。远程模式不会启动本地后端，也不创建本地业务数据库。可信内网允许 HTTP；跨网段或不可信网络建议 HTTPS。
+- 远程终端和 SFTP 仅对 `admin` 角色开放；`operator` / `viewer` 不可用。
 
 ## 4. 配置原则
 
@@ -50,10 +55,11 @@ node dist/main.cjs --serve
 
 ## 5. 安全要求
 
-- 只允许反向代理访问服务端端口；
-- 强制 HTTPS，禁用弱 TLS；
+- 用防火墙只允许实验室网段访问服务端端口，不要把端口映射到公网；
+- 可信内网可 HTTP；跨网段或不可信网络使用 HTTPS，并配置 `SERVERMONITOR_TRUST_PROXY` / `SERVERMONITOR_COOKIE_SECURE`；
+- 远程首次设置必须使用 `SERVERMONITOR_SETUP_TOKEN`，设置完成后从环境中移除；
 - 管理员初始密码首次登录后立即修改；
-- 限制 `/metrics` 和 SFTP 等高风险功能，默认关闭；
+- 限制 `/metrics` 和 SFTP 等高风险功能，默认关闭；远程终端 / SFTP 仅 `admin` 可用；
 - 定期备份数据库并验证可恢复性。
 
 ## 6. 备份与升级
@@ -68,7 +74,7 @@ node dist/main.cjs --serve
 
 ## 7. 监控自身
 
-- `/api/health` 用于存活检查；
+- `/healthz` 用于存活检查；
 - `/metrics` 可接入 Prometheus；
 - 日志输出到 stdout，由 Docker / systemd 收集；
 - 磁盘空间、数据库大小、采集失败率纳入自监控。
@@ -77,7 +83,8 @@ node dist/main.cjs --serve
 
 - 数据目录同时包含 `servermonitor.db`、`logs/`、`backups/` 和 `secrets.key`；
 - `secrets.key` 用于解密 Linux 服务端保存的 SSH/SMTP/会话凭据，丢失后无法恢复，必须与数据库一起备份；
-- 不要把 `secrets.key` 提交到 Git 或放进公开镜像层；
+- 不要把 `secrets.key` 提交到 Git 或放进公开镜像层；Linux 上文件权限必须是 `0600`，权限过宽会拒绝启动；
+- 显式设置 `SERVERMONITOR_SECRET_KEY_FILE` 时文件必须已存在，服务端不会在错误路径上自动创建新密钥；
 - 迁移到另一台机器时，数据库和 `secrets.key` 必须成对迁移。
 
 ## 9. 待办

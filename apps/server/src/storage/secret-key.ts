@@ -56,6 +56,26 @@ function decodeKeyMaterial(raw: string, label: string): Buffer {
   return key;
 }
 
+function assertPrivateKeyFile(filePath: string): void {
+  if (process.platform === 'win32') {
+    // Windows does not expose POSIX modes; the per-user profile ACL is the
+    // effective boundary. The file is still created with a restrictive ACL by
+    // the OS, so there is nothing meaningful to check here.
+    return;
+  }
+  let mode: number;
+  try {
+    mode = fs.statSync(filePath).mode & 0o777;
+  } catch (err) {
+    throw new SecretKeyError(`cannot stat secret key file ${filePath}: ${(err as Error).message}`);
+  }
+  if ((mode & 0o077) !== 0) {
+    throw new SecretKeyError(
+      `secret key file ${filePath} is accessible by group/others (mode ${mode.toString(8)}); run: chmod 600 ${filePath}`,
+    );
+  }
+}
+
 function readKeyFile(filePath: string): Buffer {
   let raw: string;
   try {
@@ -63,6 +83,7 @@ function readKeyFile(filePath: string): Buffer {
   } catch (err) {
     throw new SecretKeyError(`cannot read secret key file ${filePath}: ${(err as Error).message}`);
   }
+  assertPrivateKeyFile(filePath);
   return decodeKeyMaterial(raw, `secret key file ${filePath}`);
 }
 
@@ -112,6 +133,12 @@ export function resolveSecretKey(options: ResolveSecretKeyOptions): ResolvedSecr
   const keyPath = path.resolve(configuredPath || path.join(options.dataDir, SECRET_KEY_FILE_NAME));
   if (fs.existsSync(keyPath)) {
     return { key: readKeyFile(keyPath), path: keyPath, source: 'file' };
+  }
+  if (configuredPath) {
+    // An explicitly configured path is a read-only input. Creating a fresh key
+    // there would silently make an existing database undecryptable when the
+    // operator mistyped the path.
+    throw new SecretKeyError(`configured secret key file does not exist: ${keyPath}`);
   }
   if (options.create === false) {
     return { key: null, path: keyPath, source: 'none' };

@@ -173,6 +173,15 @@ describe('resolveRuntimePaths', () => {
     expect(resolveRuntimePaths([], { SERVERMONITOR_HOST: '192.0.2.10' }).host).toBe('192.0.2.10');
     expect(resolveRuntimePaths(['--host', '0.0.0.0'], {}).host).toBe('0.0.0.0');
   });
+
+  it('ignores SERVE for the Electron-hosted backend', () => {
+    const resolved = resolveRuntimePaths([], {
+      SERVERMONITOR_DESKTOP: '1',
+      SERVERMONITOR_SERVE: 'true',
+      SERVERMONITOR_HOST: '0.0.0.0',
+    });
+    expect(resolved.serve).toBe(false);
+  });
 });
 
 describe('defaultDataDir', () => {

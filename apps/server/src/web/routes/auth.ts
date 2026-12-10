@@ -21,6 +21,8 @@
  * JSON document `{username, hash, salt, iterations}`, byte-compatible with the
  * Python `_store_admin_password` / `set_admin_password`.
  */
+import { timingSafeEqual } from 'node:crypto';
+
 import type { Express, Request, Response } from 'express';
 
 import { createTemplating, type Templating } from '../templating';
@@ -74,6 +76,48 @@ export interface AuthRouteDeps {
   rateLimiter?: LoginRateLimiter;
   /** `APP_VERSION` for the default templating bundle. */
   appVersion?: string;
+}
+
+/** Optional one-time setup token for first-run provisioning over the LAN. */
+function setupToken(): string {
+  return (process.env['SERVERMONITOR_SETUP_TOKEN'] ?? '').trim();
+}
+
+/** Constant-time token comparison (length differences fail first). */
+function tokenEquals(provided: string, expected: string): boolean {
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/**
+ * First-run access: loopback by default; when `SERVERMONITOR_SETUP_TOKEN` is
+ * set, a matching token also permits setup from another LAN machine. This
+ * prevents a reverse proxy (or any early visitor) from claiming the admin
+ * account on a fresh deployment.
+ */
+function setupAccessAllowed(req: Request): boolean {
+  const expected = setupToken();
+  if (expected === '') {
+    return isLoopback(remoteAddress(req));
+  }
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const queryToken = typeof req.query['token'] === 'string' ? req.query['token'] : '';
+  const provided = field(body, 'setup_token') || queryToken;
+  return tokenEquals(provided, expected);
+}
+
+/** Template context shared by every setup render (carries the hidden token). */
+function setupPageContext(extra: Record<string, unknown> = {}): Record<string, unknown> {
+  const token = setupToken();
+  return token === '' ? extra : { ...extra, setup_token: token };
+}
+
+/** Explains how to authorize first-run setup when access is denied. */
+function setupDeniedMessage(): string {
+  return setupToken() === ''
+    ? '首次设置只允许本机访问；远程设置请配置 SERVERMONITOR_SETUP_TOKEN'
+    : '首次设置令牌无效';
 }
 
 /** Decodes a stored secret blob (DPAPI on Windows, raw bytes elsewhere). */
@@ -251,21 +295,21 @@ export function registerAuthRoutes(app: Express, deps: AuthRouteDeps): void {
 
   // --- GET /setup ---------------------------------------------------------
   const setupGet = (req: Request, res: Response): void => {
-    if (!isLoopback(remoteAddress(req))) {
-      templating.renderPage(res, 'setup.html', { error: '首次设置只允许本机访问' }, 403);
+    if (!setupAccessAllowed(req)) {
+      templating.renderPage(res, 'setup.html', { error: setupDeniedMessage() }, 403);
       return;
     }
     if (!setupRequired()) {
       res.redirect('/login');
       return;
     }
-    templating.renderPage(res, 'setup.html', {});
+    templating.renderPage(res, 'setup.html', setupPageContext());
   };
 
   // --- POST /setup --------------------------------------------------------
   const setupPost = (req: Request, res: Response): void => {
-    if (!isLoopback(remoteAddress(req))) {
-      templating.renderPage(res, 'setup.html', { error: '首次设置只允许本机访问' }, 403);
+    if (!setupAccessAllowed(req)) {
+      templating.renderPage(res, 'setup.html', { error: setupDeniedMessage() }, 403);
       return;
     }
     const body = req.body ?? {};
@@ -280,7 +324,7 @@ export function registerAuthRoutes(app: Express, deps: AuthRouteDeps): void {
       error = '两次输入的密码不一致';
     }
     if (error !== null) {
-      templating.renderPage(res, 'setup.html', { error, username }, 400);
+      templating.renderPage(res, 'setup.html', setupPageContext({ error, username }), 400);
       return;
     }
 
@@ -288,7 +332,12 @@ export function registerAuthRoutes(app: Express, deps: AuthRouteDeps): void {
       setAdminPassword(db, { current: null, newPassword: password, username });
     } catch (err) {
       if (err instanceof AuthSettingsError) {
-        templating.renderPage(res, 'setup.html', { error: err.message, username }, 400);
+        templating.renderPage(
+          res,
+          'setup.html',
+          setupPageContext({ error: err.message, username }),
+          400,
+        );
         return;
       }
       throw err;

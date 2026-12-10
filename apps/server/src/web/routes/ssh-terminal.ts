@@ -177,7 +177,7 @@ export function registerSshTerminalRoutes(app: Express, deps: SshTerminalRouteDe
   /** Runs the terminal gate; writes the 403 and returns `false` when denied. */
   const passGate = (req: Request, res: Response): boolean => {
     if (!allowed(req)) {
-      res.status(403).json({ error: 'forbidden', message: 'SSH 终端仅限本机桌面客户端' });
+      res.status(403).json({ error: 'forbidden', message: 'SSH 终端仅限管理员或本机桌面客户端' });
       return false;
     }
     return true;

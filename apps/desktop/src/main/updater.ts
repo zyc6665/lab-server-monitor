@@ -60,6 +60,8 @@ export interface CreateUpdaterOptions {
   autoUpdater: AutoUpdaterLike;
   currentVersion: string;
   ipcMain: IpcMainLike;
+  /** Optional sender-origin check; omitted in unit tests preserves old behaviour. */
+  isTrustedSender?: (event: unknown) => boolean;
   log?: (message: string) => void;
   /** Sink for lifecycle events (main.ts forwards these to the window). */
   notify?: (event: UpdaterEvent) => void;
@@ -115,6 +117,8 @@ export function createUpdater(options: CreateUpdaterOptions): UpdaterControl {
   const log = options.log ?? (() => {});
   const notify = options.notify ?? (() => {});
   const logDir = typeof options.logDir === 'string' ? options.logDir.trim() : '';
+  const trusted = (event: unknown): boolean =>
+    options.isTrustedSender ? options.isTrustedSender(event) : true;
 
   // Renderer drives download/install explicitly; never auto-download or offer a
   // prerelease channel.
@@ -217,21 +221,35 @@ export function createUpdater(options: CreateUpdaterOptions): UpdaterControl {
   // They additionally carry legacy `ok` / `result` aliases so the existing
   // settings-update.js UI (which checks `response.ok` and reads `response.result`)
   // keeps working through the unchanged flat preload fields.
-  ipcMain.handle('update:check', async () => {
-    const event = await check();
+  ipcMain.handle('update:check', async (event) => {
+    if (!trusted(event)) {
+      const forbidden: UpdaterEvent = { status: 'error', error: 'forbidden' };
+      return {
+        ...forbidden,
+        ok: false,
+        result: { ...forbidden, current_version: currentVersion },
+      };
+    }
+    const result = await check();
     return {
-      ...event,
-      ok: event.status !== 'error',
-      result: { ...event, current_version: currentVersion },
+      ...result,
+      ok: result.status !== 'error',
+      result: { ...result, current_version: currentVersion },
     };
   });
-  ipcMain.handle('update:download', async () => {
-    const event = await download();
-    return { ...event, ok: event.status !== 'error' };
+  ipcMain.handle('update:download', async (event) => {
+    if (!trusted(event)) {
+      return { status: 'error', error: 'forbidden', ok: false };
+    }
+    const result = await download();
+    return { ...result, ok: result.status !== 'error' };
   });
-  ipcMain.handle('update:install', () => {
-    const event = install();
-    return { ...event, ok: event.status !== 'error' };
+  ipcMain.handle('update:install', (event) => {
+    if (!trusted(event)) {
+      return { status: 'error', error: 'forbidden', ok: false };
+    }
+    const result = install();
+    return { ...result, ok: result.status !== 'error' };
   });
 
   function dispose(): void {

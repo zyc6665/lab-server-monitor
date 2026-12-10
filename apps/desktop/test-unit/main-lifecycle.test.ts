@@ -86,6 +86,8 @@ describe('remote server URL', () => {
     expect(normalizeServerUrl('https://user:secret@mon.example.com')).toBeNull();
     expect(normalizeServerUrl('https://mon.example.com/monitor')).toBeNull();
     expect(normalizeServerUrl('https://mon.example.com/?x=1')).toBeNull();
+    expect(normalizeServerUrl('https://mon.example.com/team/..')).toBeNull();
+    expect(normalizeServerUrl('https:mon.example.com')).toBeNull();
     expect(normalizeServerUrl('file:///etc/passwd')).toBeNull();
     expect(normalizeServerUrl('mon.example.com')).toBeNull();
   });
@@ -101,6 +103,8 @@ describe('remote server URL', () => {
     });
     expect(resolveRemoteServerUrl([], {})).toEqual({ url: null });
     expect(resolveRemoteServerUrl(['--server-url', 'ftp://bad']).error).toContain('无效');
+    expect(resolveRemoteServerUrl(['--server-url']).error).toContain('需要一个');
+    expect(resolveRemoteServerUrl(['--server-url=']).error).toContain('需要一个');
   });
 
   it('compares origins, not full URLs', () => {
@@ -123,8 +127,14 @@ describe('startHidden / shouldShowWindow', () => {
 });
 
 describe('parseLoginItemArgs / buildLoginItemArgs', () => {
-  it('registers exactly --start-hidden for autostart', () => {
+  it('registers --start-hidden and the remote origin for autostart', () => {
     expect(buildLoginItemArgs()).toEqual(['--start-hidden']);
+    expect(buildLoginItemArgs('https://mon.example.com/')).toEqual([
+      '--start-hidden',
+      '--server-url',
+      'https://mon.example.com',
+    ]);
+    expect(buildLoginItemArgs('not-a-url')).toEqual(['--start-hidden']);
   });
 
   it('parses login-item args and detects hidden start', () => {

@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -69,15 +76,44 @@ describe('resolveSecretKey', () => {
     ).toThrow(SecretKeyError);
   });
 
-  it('honours SERVERMONITOR_SECRET_KEY_FILE', () => {
+  it('honours SERVERMONITOR_SECRET_KEY_FILE and never creates it implicitly', () => {
     const dir = tempDir();
     const keyPath = path.join(dir, 'custom.key');
+    const raw = randomBytes(SECRET_KEY_BYTES);
+    writeFileSync(keyPath, `SMKEY1:${raw.toString('base64')}\n`, { mode: 0o600 });
     const resolved = resolveSecretKey({
       dataDir: tempDir(),
       env: { SERVERMONITOR_SECRET_KEY_FILE: keyPath },
       create: true,
     });
     expect(resolved.path).toBe(path.resolve(keyPath));
-    expect(resolved.source).toBe('created');
+    expect(resolved.source).toBe('file');
+    expect(resolved.key?.equals(raw)).toBe(true);
+
+    const missing = path.join(dir, 'missing.key');
+    expect(() =>
+      resolveSecretKey({
+        dataDir: tempDir(),
+        env: { SERVERMONITOR_SECRET_KEY_FILE: missing },
+        create: true,
+      }),
+    ).toThrow(/configured secret key file does not exist/);
+  });
+
+  it.skipIf(process.platform === 'win32')('rejects a group/world-readable key file', () => {
+    const dir = tempDir();
+    const keyPath = path.join(dir, 'loose.key');
+    writeFileSync(keyPath, `SMKEY1:${randomBytes(SECRET_KEY_BYTES).toString('base64')}\n`, {
+      mode: 0o644,
+    });
+    chmodSync(keyPath, 0o644);
+    expect(() => resolveSecretKey({ dataDir: dir, env: {}, create: false })).not.toThrow();
+    expect(() =>
+      resolveSecretKey({
+        dataDir: dir,
+        env: { SERVERMONITOR_SECRET_KEY_FILE: keyPath },
+        create: false,
+      }),
+    ).toThrow(/accessible by group\/others/);
   });
 });

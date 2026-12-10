@@ -49,7 +49,7 @@ function allowed(req: Request, deps: SftpRouteDeps): boolean {
 }
 
 function deny(res: Response): void {
-  res.status(403).json({ error: 'forbidden', message: 'SFTP 仅限本机桌面客户端' });
+  res.status(403).json({ error: 'forbidden', message: 'SFTP 仅限管理员或本机桌面客户端' });
 }
 
 function disabled(res: Response): void {

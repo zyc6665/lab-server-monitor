@@ -246,6 +246,7 @@ export function resolveRuntimePaths(
 
   const runtimePath = parsed.runtime !== undefined ? path.resolve(parsed.runtime) : undefined;
   const host = parsed.host ?? env['SERVERMONITOR_HOST']?.trim() ?? undefined;
+  const desktopHosted = env['SERVERMONITOR_DESKTOP']?.trim() === '1';
 
   return {
     dataDir,
@@ -253,7 +254,9 @@ export function resolveRuntimePaths(
     configSeedPath,
     runtimePath,
     importLegacy: parsed.importLegacy,
-    serve: parsed.serve || envFlag(env['SERVERMONITOR_SERVE']),
+    // Desktop starts a private local backend; an inherited shell variable must
+    // not opt it into headless LAN binding.
+    serve: !desktopHosted && (parsed.serve || envFlag(env['SERVERMONITOR_SERVE'])),
     host: host === '' ? undefined : host,
     port: parsed.port,
   };
