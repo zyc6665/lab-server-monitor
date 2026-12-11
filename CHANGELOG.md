@@ -1,5 +1,13 @@
 # 更新日志
 
+## v0.7.3 服务端运维与部署
+
+- 新增 Dockerfile、Docker Compose、systemd unit 和部署说明；镜像默认非 root、只读根文件系统，数据卷位于 `/data`。
+- 新增 `/readyz`：检查 SQLite 可读、schema 版本、关键表和数据目录可写，失败返回 503；`/healthz` 保持纯存活检查。
+- 新增在线备份/恢复脚本：`apps/server/scripts/backup.mjs`、`restore.mjs`，备份数据库、`secrets.key`、配置和 manifest，恢复前保留安全副本。
+- 构建时把 `assets/` 复制进 `dist/`，standalone 的 `dist` 目录可直接部署；vendor 保留全平台 better-sqlite3 预编译，Linux 镜像可直接加载。
+- 部署文档补充 Docker Compose、systemd、备份恢复、`/readyz` 和升级检查步骤；版本号 0.7.3。
+
 ## v0.7.2 账号生命周期与执行审计
 
 - 账号操作新增“停用账号 / 恢复账号”：停用会锁定密码并让账号立即过期，保留家目录和 `/data`；恢复解除锁定和过期。危险的数据删除仍不做自动执行。

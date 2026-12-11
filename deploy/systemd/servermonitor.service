@@ -1,0 +1,28 @@
+[Unit]
+Description=Lab Server Monitor central server
+Documentation=https://github.com/zyc6665/lab-server-monitor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=servermonitor
+Group=servermonitor
+WorkingDirectory=/opt/servermonitor
+Environment=NODE_ENV=production
+Environment=SERVERMONITOR_DATA_DIR=/var/lib/servermonitor
+Environment=NODE_PATH=/opt/servermonitor/apps/server/dist/vendor/node_modules
+EnvironmentFile=-/etc/servermonitor/servermonitor.env
+ExecStart=/usr/bin/node /opt/servermonitor/apps/server/dist/main.cjs --serve
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20
+KillSignal=SIGTERM
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/servermonitor
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+.git
+.github
+**/node_modules
+**/dist
+apps/desktop
+apps/server/data
+data
+deploy/data
+*.log
+.env
+**/.env
+deploy/.env

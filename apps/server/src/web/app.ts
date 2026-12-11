@@ -15,6 +15,10 @@
 import { assetPath } from '../assets';
 import compression from 'compression';
 import express, { type Express, type RequestHandler } from 'express';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+
+import { SCHEMA_VERSION } from '../storage/schema';
 
 import type { AppConfig } from '../config/config';
 import { loadEffectiveSettings, publicSettings } from '../config/service';
@@ -133,6 +137,52 @@ export function createWebApp(options: CreateWebAppOptions): Express {
   // deliberately minimal to avoid leaking host/task data.
   app.get('/healthz', (_req, res) => {
     res.status(200).json({ status: 'ok' });
+  });
+
+  // Readiness is deliberately separate from liveness: a container/systemd
+  // unit must be restarted when the database or its directory is unusable,
+  // while `/healthz` should only show that the process is alive.
+  app.get('/readyz', (_req, res) => {
+    const checks: Record<string, string> = {};
+    let ready = true;
+    try {
+      db.prepare('SELECT 1').get();
+      checks['db'] = 'ok';
+    } catch {
+      checks['db'] = 'error';
+      ready = false;
+    }
+    try {
+      const version = Number(db.pragma('user_version', { simple: true }));
+      checks['schema'] = version === SCHEMA_VERSION ? 'ok' : `expected ${SCHEMA_VERSION}, got ${version}`;
+      if (version !== SCHEMA_VERSION) ready = false;
+    } catch {
+      checks['schema'] = 'error';
+      ready = false;
+    }
+    try {
+      const names = ['app_settings', 'web_users', 'host_metrics_history', 'alerts'];
+      const found = db
+        .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name IN (${names.map(() => '?').join(',')})`)
+        .all(...names) as Array<{ name: string }>;
+      const missing = names.filter((name) => !found.some((row) => row.name === name));
+      checks['tables'] = missing.length === 0 ? 'ok' : `missing ${missing.join(',')}`;
+      if (missing.length > 0) ready = false;
+    } catch {
+      checks['tables'] = 'error';
+      ready = false;
+    }
+    const dbName = (db as { name?: string }).name;
+    if (dbName && dbName !== ':memory:') {
+      try {
+        fs.accessSync(path.dirname(dbName), fs.constants.W_OK);
+        checks['dataDir'] = 'ok';
+      } catch {
+        checks['dataDir'] = 'error';
+        ready = false;
+      }
+    }
+    res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'not_ready', checks });
   });
 
   // Body parsing must precede CSRF (it reads the `_csrf` form field).

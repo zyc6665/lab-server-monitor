@@ -46,14 +46,12 @@ fs.rmSync(path.join(pkgRoot, 'dist', 'vendor'), { recursive: true, force: true }
 fs.mkdirSync(outRoot, { recursive: true });
 for (const name of ROOTS) copyPkg(name, pkgRoot);
 
-// Trim better-sqlite3 to the Windows x64 prebuilt binary only: the package
-// ships prebuilds for six platforms plus C++ sources, none needed on Windows.
+// Keep every platform prebuild: standalone bundles are built once on a
+// developer machine (often Windows) and deployed to Linux containers. Trimming
+// to the build host's prebuild would make `require('better-sqlite3')` fail in
+// the target image. C++ sources and build metadata are not needed at runtime.
 const bsq = path.join(outRoot, 'better-sqlite3');
 if (fs.existsSync(bsq)) {
-  const keep = 'win32-x64.node';
-  for (const f of fs.readdirSync(path.join(bsq, 'prebuilds'))) {
-    if (f !== keep) fs.rmSync(path.join(bsq, 'prebuilds', f), { force: true });
-  }
   for (const dir of ['deps', 'src', 'build', 'binding.gyp']) {
     fs.rmSync(path.join(bsq, dir), { recursive: true, force: true });
   }

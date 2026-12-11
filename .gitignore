@@ -26,6 +26,7 @@ data/*
 # (an untracked servermonitor-main/ copy once confused the packaging script root detection)
 servermonitor-main/
 backup_*/
+deploy/data/
 
 # Local configuration and secrets
 .env
