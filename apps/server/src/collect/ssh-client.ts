@@ -302,6 +302,7 @@ export class SshClient {
 
   private client: Ssh2ClientLike | null = null;
   private pendingHostKeyError: Error | null = null;
+  private closed = false;
 
   constructor(
     private readonly cfg: SshConnectConfig,
@@ -327,9 +328,31 @@ export class SshClient {
 
   async connect(): Promise<void> {
     if (this.client) {
-      return;
+      if (!this.closed) {
+        return;
+      }
+      this.close();
     }
-    this.client = await this.openConnection();
+    const client = await this.openConnection();
+    this.client = client;
+    this.closed = false;
+    // Track remote/teardown closes so a pooled client is never reused after
+    // the underlying socket has gone away.
+    client.on('close', () => {
+      if (this.client === client) {
+        this.closed = true;
+      }
+    });
+    client.on('error', () => {
+      if (this.client === client) {
+        this.closed = true;
+      }
+    });
+  }
+
+  /** True while the underlying ssh2 client is connected and not closed. */
+  isOpen(): boolean {
+    return this.client !== null && !this.closed;
   }
 
   private async openConnection(): Promise<Ssh2ClientLike> {
@@ -720,6 +743,7 @@ export class SshClient {
   close(): void {
     const client = this.client;
     this.client = null;
+    this.closed = true;
     if (!client) {
       return;
     }

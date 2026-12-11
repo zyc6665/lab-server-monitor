@@ -452,21 +452,45 @@ function toJsonable(value: unknown): unknown {
  * "now"), and `raw_json` is the Python-compatible serialisation of the report.
  */
 export function saveHostSnapshot(db: SqliteDatabase, report: HostReportInput): void {
+  db.prepare(SNAPSHOT_UPSERT_SQL).run(...snapshotValues(report));
+}
+
+const SNAPSHOT_UPSERT_SQL =
+  `INSERT INTO host_latest_snapshot (host_name, collected_at, success, raw_json)
+   VALUES (?, ?, ?, ?)
+   ON CONFLICT(host_name) DO UPDATE SET
+     collected_at = excluded.collected_at,
+     success = excluded.success,
+     raw_json = excluded.raw_json`;
+
+function snapshotValues(report: HostReportInput): [string, string, number, string] {
   const metrics = report.metrics ?? null;
   const collectedAt =
     metrics && metrics.collected_at !== null && metrics.collected_at !== undefined
       ? toIsoUtc(metrics.collected_at)
       : nowIsoUtc();
-  const rawJson = dumpJson(toJsonable(report));
+  return [report.host_name, collectedAt, flag(report.success), dumpJson(toJsonable(report))];
+}
 
-  db.prepare(
-    `INSERT INTO host_latest_snapshot (host_name, collected_at, success, raw_json)
-     VALUES (?, ?, ?, ?)
-     ON CONFLICT(host_name) DO UPDATE SET
-       collected_at = excluded.collected_at,
-       success = excluded.success,
-       raw_json = excluded.raw_json`,
-  ).run(report.host_name, collectedAt, flag(report.success), rawJson);
+/**
+ * P2-3: upsert many latest snapshots in one transaction. The scheduler writes
+ * one row per host after each poll; batching avoids one implicit transaction
+ * per host while preserving the single-row {@link saveHostSnapshot} API.
+ */
+export function saveHostSnapshots(
+  db: SqliteDatabase,
+  reports: readonly HostReportInput[],
+): void {
+  if (reports.length === 0) {
+    return;
+  }
+  const stmt = db.prepare(SNAPSHOT_UPSERT_SQL);
+  const writeAll = db.transaction((rows: readonly HostReportInput[]) => {
+    for (const report of rows) {
+      stmt.run(...snapshotValues(report));
+    }
+  });
+  writeAll(reports);
 }
 
 /** Decodes a `host_latest_snapshot` row into the Python dict shape. */

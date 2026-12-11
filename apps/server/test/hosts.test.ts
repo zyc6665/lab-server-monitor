@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 
 import {
   saveHostSnapshot,
+  saveHostSnapshots,
   getHostSnapshot,
   getAllHostSnapshots,
   persistHostReports,
@@ -73,6 +74,20 @@ describe('host_latest_snapshot', () => {
     expect(snapshot!.errors).toEqual([]);
 
     expect(getAllHostSnapshots(db)).toHaveLength(1);
+  });
+
+  it('writes a batch of snapshots in one transaction', () => {
+    const { db } = freshDb();
+    saveHostSnapshots(db, [
+      sampleReport(),
+      sampleReport({
+        host_name: 'host-b',
+        metrics: { ...sampleReport().metrics, cpu_usage_percent: 42 },
+      }),
+    ]);
+
+    expect(count(db, 'host_latest_snapshot')).toBe(2);
+    expect((getHostSnapshot(db, 'host-b')!.metrics as { cpu_usage_percent: number }).cpu_usage_percent).toBe(42);
   });
 
   it('replaces (upserts) a single row per host on write', () => {

@@ -43,6 +43,7 @@ import {
   type RunHostChecks as CollectorRunHostChecks,
 } from '../collect/collectors';
 import { SshClient } from '../collect/ssh-client';
+import { RunnerPool, hostConnectionKey } from '../collect/runner-pool';
 import {
   hottestTemperatureC,
   type HostCheckResult,
@@ -64,6 +65,7 @@ import {
   persistHostReports,
   saveHostCheckResults,
   saveHostSnapshot,
+  saveHostSnapshots,
   type HostCheckResultInput,
   type HostMetricsInput,
   type HostReportInput,
@@ -135,6 +137,29 @@ type SqliteDatabase = import('better-sqlite3').Database;
 
 /** Consecutive collection failures per db/host (survives scheduler cycles). */
 const collectFailureCounts = new WeakMap<SqliteDatabase, Map<string, number>>();
+const collectorPools = new WeakMap<SqliteDatabase, RunnerPool<HostConfig>>();
+
+/**
+ * The pool survives collection cycles for one database handle, so each host
+ * authenticates once and subsequent polls reuse the SSH socket. The factory
+ * reads the current SSH settings on every new connection, so policy changes
+ * affect reconnects rather than the old live socket.
+ */
+function getCollectorPool(db: SqliteDatabase): RunnerPool<HostConfig> {
+  let pool = collectorPools.get(db);
+  if (!pool) {
+    pool = new RunnerPool<HostConfig>({
+      key: hostConnectionKey,
+      factory: (host, connectTimeout) => {
+        const ssh = section(loadEffectiveSettings(db), 'ssh');
+        const policy = readString(ssh, 'host_key_policy', '') || undefined;
+        return new SshClient(hostToSshConnectConfig(host, connectTimeout, policy));
+      },
+    });
+    collectorPools.set(db, pool);
+  }
+  return pool;
+}
 
 function bumpCollectionFailure(db: SqliteDatabase, hostName: string, failed: boolean): number {
   let counts = collectFailureCounts.get(db);
@@ -495,12 +520,19 @@ function defaultPersistReports(
   options: PersistHostReportsOptions,
 ): void {
   persistHostReports(db, reports, options);
-  for (const report of reports) {
-    try {
-      saveHostSnapshot(db, report);
-    } catch {
-      // Best-effort — one bad host must not abort the whole persistence pass.
+  try {
+    saveHostSnapshots(db, reports);
+  } catch {
+    // Keep the old best-effort isolation if one report cannot be serialised.
+    for (const report of reports) {
+      try {
+        saveHostSnapshot(db, report);
+      } catch {
+        // One bad host must not abort the whole persistence pass.
+      }
     }
+  }
+  for (const report of reports) {
     if (report.checks && report.checks.length > 0) {
       try {
         saveHostCheckResults(db, report.host_name, report.checks);
@@ -684,6 +716,7 @@ async function runCollectCycle(
     };
     const options: CollectAllOptions = {
       runHostChecks: deps.runHostChecks ?? collectorRunHostChecks,
+      pool: getCollectorPool(db),
     };
     const reports = await collectHosts(collectorConfig, options);
     const storageReports = reports.map(toStorageReport);

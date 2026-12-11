@@ -1727,7 +1727,7 @@ export function registerOverviewRoutes(app: Express, deps: OverviewRouteDeps): v
       res.redirect('/my');
       return;
     }
-    const data = buildOverview(db, config, { includeCapacity: false });
+    const { data } = getOverviewCached(db, config, { includeCapacity: false });
     templating.renderPage(res, 'overview.html', {
       active_page: 'overview',
       summary: data.summary,

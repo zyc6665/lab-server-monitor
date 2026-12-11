@@ -38,6 +38,7 @@ import { buildBatchCommand, DOCKER_STAGES, GPU_STAGES, parseBatchOutput } from '
 import type { BatchStageTiming } from './batch';
 import type { HostCapabilities } from './capabilities';
 import { cachedHostCapabilities, rememberHostCapabilities } from './capabilities';
+import type { RunnerPool } from './runner-pool';
 import type { Stage } from './commands';
 import { buildCommandMap as defaultBuildCommandMap } from './commands';
 import { parseHostMetrics as defaultParseHostMetrics } from './parsers';
@@ -107,6 +108,8 @@ export interface CollectorConfig {
 export interface CollectorRunner {
   run(command: string, timeoutMs: number): Promise<CommandResult> | CommandResult;
   close?(): void;
+  /** Optional health probe used by the connection pool (defaults to open). */
+  isOpen?(): boolean;
   /** Optional writable dial timeout (seconds), assigned by `collectHostReport`. */
   connectTimeout?: number;
 }
@@ -154,6 +157,12 @@ export interface CollectAllOptions {
   batching?: boolean;
   /** Monotonic clock seam for `stageTimings`; defaults to `Date.now`. */
   now?: () => number;
+  /**
+   * Optional cross-cycle SSH connection pool. When supplied, healthy runners
+   * are kept open between collection cycles instead of being closed in
+   * `finally`.
+   */
+  pool?: RunnerPool<HostConfig>;
 }
 
 // ---------------------------------------------------------------------------
@@ -594,9 +603,17 @@ export async function collectAllHosts(
 
   const collectOne = async (host: HostConfig): Promise<HostReport> => {
     let runner: CollectorRunner | undefined;
+    let pooledKey: string | null = null;
+    let released = false;
     try {
-      runner = await buildRunner(host, connectTimeout);
-      return await collectHostReport(host, runner, {
+      if (opts.pool) {
+        const lease = await opts.pool.acquire(host, connectTimeout);
+        runner = lease.runner;
+        pooledKey = lease.key;
+      } else {
+        runner = await buildRunner(host, connectTimeout);
+      }
+      const report = await collectHostReport(host, runner, {
         connectTimeout,
         commandTimeout,
         buildCommandMap,
@@ -607,15 +624,29 @@ export async function collectAllHosts(
         batching,
         capabilities: cachedHostCapabilities(host),
       });
+      if (pooledKey !== null) {
+        // A staged command failure keeps the socket; an SSH-layer failure
+        // means the connection is no longer trustworthy.
+        const sshFailed = report.errors.some((error) => error.stage === 'ssh');
+        opts.pool?.release(pooledKey, !sshFailed);
+        released = true;
+      }
+      return report;
     } catch (error) {
+      if (pooledKey !== null) {
+        opts.pool?.release(pooledKey, false);
+        released = true;
+      }
       return failureReport(host, 'ssh', errorMessage(error), []);
     } finally {
-      if (runner) {
+      if (runner && !opts.pool) {
         try {
           runner.close?.();
         } catch {
           // Mirror Python's best-effort `close()` in the `finally` block.
         }
+      } else if (pooledKey !== null && !released) {
+        opts.pool?.release(pooledKey, false);
       }
     }
   };
