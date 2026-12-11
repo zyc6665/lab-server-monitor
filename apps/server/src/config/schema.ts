@@ -606,10 +606,10 @@ export const SETTINGS_SCHEMA: Record<string, SectionSpec> = {
         strictInt: true,
         messageStyle: 'compact',
       }),
-      usage_timeout_seconds: monField('integer', 1800, {
-        label: '占用统计超时',
-        min: 60,
-        max: 7200,
+      usage_timeout_seconds: monField('integer', 0, {
+        label: '占用统计单轮启动预算',
+        min: 0,
+        max: 604800,
         strictInt: true,
         messageStyle: 'compact',
       }),

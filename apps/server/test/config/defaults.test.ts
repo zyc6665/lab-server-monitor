@@ -169,7 +169,7 @@ describe('DEFAULT_SETTINGS', () => {
       enabled: true,
       scan_interval_seconds: 3600,
       usage_interval_seconds: 259200,
-      usage_timeout_seconds: 1800,
+      usage_timeout_seconds: 0,
       command_timeout: 120,
       write_enabled: false,
       account_policy: {

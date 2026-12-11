@@ -687,15 +687,21 @@ export async function collectHostUsers(
     }
 
     if (plan.length > 0) {
-      const budget = Math.max(60, Math.trunc(usageTimeout || commandTimeout));
-      const deadline = monotonicSeconds() + budget;
+      // `usage_timeout_seconds` bounds when this round may *start another*
+      // account; it never interrupts an account that is already running. `du`
+      // on a multi-terabyte home can take hours, and the background scan must
+      // let it finish instead of killing it and retrying the same account
+      // forever. Zero (the default) means "scan every planned account in this
+      // round without a start budget".
+      const roundBudget = Math.max(0, Math.trunc(usageTimeout ?? 0));
+      const deadline =
+        roundBudget > 0 ? monotonicSeconds() + roundBudget : Number.POSITIVE_INFINITY;
       const total = plan.length;
       const measured = new Set<string>();
       let lastAttempted: string | null = null;
       for (let index = 0; index < plan.length; index += 1) {
         const [name, paths] = plan[index];
-        const remaining = deadline - monotonicSeconds();
-        if (remaining <= 5) {
+        if (roundBudget > 0 && index > 0 && deadline - monotonicSeconds() <= 0) {
           break;
         }
         if (usageProgress !== null) {
@@ -713,20 +719,17 @@ export async function collectHostUsers(
           usageReadable = false;
           continue;
         }
-        // `sudo` execs a single program: wrap the compound script for bash, and
-        // cap this account with `timeout`. `du` prints a path as soon as that
-        // path is done, so a cut-off account still contributes the directories
-        // it finished. Ceiling the remaining time avoids the first round losing
-        // a second to `int()` on a fractional clock.
-        const span = Math.max(10, Math.ceil(remaining));
-        const inner = `timeout -k 10 ${span} bash -c ${shlexQuote(usageCommand)}`;
-        const wrapped = 'bash -lc ' + shlexQuote(inner);
+        // `sudo` execs a single program, so wrap the compound script for bash.
+        // Do not put a `timeout` around `du`: this is a background scan, and a
+        // large directory must be allowed to finish. The SSH runner receives 0
+        // to disable its own command timer as well.
+        const wrapped = 'bash -lc ' + shlexQuote(usageCommand);
         let usageResult: CommandResult;
-        // Count an attempt before it runs: a timed-out/failed huge directory
-        // must advance the cursor so the next account gets a turn.
+        // Count an attempt before it runs: a failed huge directory must advance
+        // the cursor so the next account gets a turn.
         lastAttempted = name;
         try {
-          usageResult = await runner.runSudo(wrapped, span + 15);
+          usageResult = await runner.runSudo(wrapped, 0);
         } catch {
           // SudoAuthError / SudoUnavailable (and any other failure) mark usage
           // unreadable and stop the round; usage must never abort the scan.
@@ -741,8 +744,9 @@ export async function collectHostUsers(
             measured.add(key);
           }
         } else if (usageResult.exitStatus !== 0) {
-          // A timed-out or failed account must not mark the host as unreadable:
-          // the next round retries just this account.
+          // A failed account (for example `du` exiting non-zero on a vanished
+          // path) must not mark the host as unreadable: the next round retries
+          // just this account.
           continue;
         }
       }

@@ -261,6 +261,13 @@ describe('validateSection - dashboard / report / disk_health / user_monitoring',
     const ok = validateSection('user_monitoring', { command_timeout: 300 });
     expect(ok.errors).toEqual([]);
     expect(ok.value.command_timeout).toBe(300);
+
+    const unlimited = validateSection('user_monitoring', { usage_timeout_seconds: 0 });
+    expect(unlimited.errors).toEqual([]);
+    expect(unlimited.value.usage_timeout_seconds).toBe(0);
+    expect(
+      validateSection('user_monitoring', { usage_timeout_seconds: 604801 }).errors,
+    ).toEqual(['占用统计单轮启动预算必须在 0 到 604800 之间']);
   });
 
   it('requires user_monitoring.write_enabled to be a strict boolean', () => {

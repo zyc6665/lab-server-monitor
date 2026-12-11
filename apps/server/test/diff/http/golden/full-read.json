@@ -957,7 +957,7 @@
             "enabled": true,
             "scan_interval_seconds": 3600,
             "usage_interval_seconds": 259200,
-            "usage_timeout_seconds": 1800,
+            "usage_timeout_seconds": 0,
             "write_enabled": false
           },
           "version": "0.1.239",

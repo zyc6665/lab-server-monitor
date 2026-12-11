@@ -5,7 +5,7 @@
  * fed to both the TypeScript port and the Python oracle, and the results are
  * compared with {@link diffValues}. An empty diff list means the two stacks are
  * observationally identical. The `collectHostUsers` tests drive a fake
- * `UserScanRunner` to exercise the orchestration (sudo probe, per-account
+ * `UserScanRunner` to exercise the orchestration (sudo probe, round start
  * budgeting, known-usage skipping) without touching a real host.
  */
 import path from 'node:path';
@@ -163,28 +163,31 @@ interface RunnerHarness {
   runner: UserScanRunner;
   runCalls: string[];
   sudoCalls: string[];
+  sudoTimeouts: number[];
 }
 
 function makeRunner(options: {
   scan: CommandResult;
-  sudo?: (command: string) => CommandResult;
+  sudo?: (command: string, timeout: number) => CommandResult;
 }): RunnerHarness {
   const runCalls: string[] = [];
   const sudoCalls: string[] = [];
+  const sudoTimeouts: number[] = [];
   const runner: UserScanRunner = {
     run(command) {
       runCalls.push(command);
       return options.scan;
     },
-    runSudo(command) {
+    runSudo(command, timeout) {
       sudoCalls.push(command);
+      sudoTimeouts.push(timeout);
       if (!options.sudo) {
         throw new Error(`unexpected runSudo: ${command}`);
       }
-      return options.sudo(command);
+      return options.sudo(command, timeout);
     },
   };
-  return { runner, runCalls, sudoCalls };
+  return { runner, runCalls, sudoCalls, sudoTimeouts };
 }
 
 function ok(stdout: string): CommandResult {
@@ -730,7 +733,31 @@ describe('collectHostUsers', () => {
     expect(result.usageCursor).toBe('alice');
   });
 
-  it('advances the cursor even when the first account times out', async () => {
+  it('does not wrap du in a timeout and disables the runner timer', async () => {
+    const { runner, sudoCalls, sudoTimeouts } = makeRunner({
+      scan: ok(COLLECT_SCAN),
+      sudo: (command) =>
+        ok(
+          command.includes('/home/alice')
+            ? '1024\t/home/alice\n2048\t/data/alice\n'
+            : '512\t/home/bob\n',
+        ),
+    });
+    const result = await collectHostUsers(makeHost(), runner, {
+      now: NOW,
+      usageDue: true,
+      sudoAvailable: true,
+      usageTimeout: 60,
+    });
+
+    expect(sudoCalls).toHaveLength(2);
+    expect(sudoCalls.every((command) => !command.includes('timeout -k'))).toBe(true);
+    expect(sudoTimeouts).toEqual([0, 0]);
+    expect(result.usageRefreshed).toBe(true);
+    expect(result.usageCursor).toBe('bob');
+  });
+
+  it('advances the cursor when the first account fails', async () => {
     const { runner } = makeRunner({
       scan: ok(COLLECT_SCAN),
       sudo: (command) => {

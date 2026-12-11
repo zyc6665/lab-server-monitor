@@ -72,7 +72,7 @@ export interface UserMonitoringConfig {
   scanIntervalSeconds: number;
   /** `usage_interval_seconds` — drives the usage-due / known-usage windows. */
   usageIntervalSeconds: number;
-  /** `usage_timeout_seconds` (or `null` for "no explicit cap"). */
+  /** `usage_timeout_seconds` — soft per-round start budget (0 = unlimited). */
   usageTimeoutSeconds: number | null;
   /** `command_timeout` — the scan command budget in seconds. */
   commandTimeout: number;
@@ -246,7 +246,7 @@ function readUserMonitoringConfig(raw: Record<string, unknown>): UserMonitoringC
     usageTimeoutSeconds:
       raw.usage_timeout_seconds === null || raw.usage_timeout_seconds === undefined
         ? null
-        : toInt(raw.usage_timeout_seconds, 1800),
+        : toInt(raw.usage_timeout_seconds, 0),
     commandTimeout: toInt(raw.command_timeout, 120),
     writeEnabled: raw.write_enabled === true,
   };
