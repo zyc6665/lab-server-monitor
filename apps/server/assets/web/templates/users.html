@@ -9,6 +9,13 @@
   </div>
 </div>
 
+<p class="metric-source-note">
+  <span class="source-tag source-du">du</span>
+  目录占用由服务端通过 SSH 实际遍历 <span class="mono">/home</span> 与 <span class="mono">/data</span> 统计，可能滞后或部分不可读；
+  <span class="source-tag source-df">df</span>
+  文件系统容量与使用率在主机详情的“文件系统挂载”中查看。
+</p>
+
 <div id="user-dashboard">
   <section class="stat-grid user-stats" id="user-stats" aria-label="服务器用户摘要">
     <article class="card stat-card stat-card-total">
@@ -48,9 +55,9 @@
     </article>
     <article class="card stat-card stat-card-total">
       <div class="stat-body">
-        <div class="stat-label">总占用</div>
+        <div class="stat-label">目录占用 <span class="source-tag source-du" title="du -sx 统计的账号目录实际占用，不等于文件系统容量">du</span></div>
         <div class="stat-value" id="stat-user-bytes">—</div>
-        <div class="stat-foot" id="stat-user-bytes-foot">/home + /data</div>
+        <div class="stat-foot" id="stat-user-bytes-foot">du 统计 · /home + /data</div>
       </div>
     </article>
   </section>
@@ -58,7 +65,7 @@
   <section class="card user-top-card" id="user-top-card" hidden>
     <div class="section-head">
       <h2>增长最快</h2>
-      <span class="muted small" id="user-top-note">按最近 7 天的 /home + /data 变化排序</span>
+      <span class="muted small" id="user-top-note">按最近 7 天的 du 统计变化排序 <span class="source-tag source-du">du</span></span>
     </div>
     <ol class="user-top-list" id="user-top-list"></ol>
   </section>
@@ -79,16 +86,16 @@
       <label class="filter-field">排序
         <select id="user-sort">
           <option value="name">按名称</option>
-          <option value="usage">占用从大到小</option>
+          <option value="usage">目录占用（du）从大到小</option>
           <option value="growth">增长从大到小</option>
           <option value="gpu">显存从大到小</option>
         </select>
       </label>
-      <button type="button" class="secondary-button" id="user-copy-summary" title="复制各主机的账号数、占用与变化">复制汇总</button>
+      <button type="button" class="secondary-button" id="user-copy-summary" title="复制各主机的账号数、du 目录占用与变化">复制汇总</button>
       <button type="button" class="secondary-button" id="user-export-csv" title="把当前筛选的账号明细导出为 CSV 文件">导出 CSV</button>
       <button type="button" class="primary-button" id="user-refresh">立即刷新</button>
       <button type="button" class="secondary-button" id="user-refresh-usage"
-        title="重新统计 /home、/data 占用，大目录可能需要几分钟">统计占用</button>
+        title="重新统计 /home、/data 的 du 目录占用，大目录可能需要几分钟">统计目录占用 <span class="source-tag source-du">du</span></button>
       <span class="muted" id="user-refresh-status" role="status" aria-live="polite"></span>
     </div>
   </section>
@@ -123,7 +130,7 @@
       <label class="filter-field account-sort">排序
         <select id="user-account-sort">
           <option value="name">名称</option>
-          <option value="usage">占用</option>
+          <option value="usage">目录占用（du）</option>
           <option value="gpu">显存</option>
           <option value="growth">变化</option>
         </select>

@@ -175,6 +175,15 @@
     return badge;
   }
 
+  // du 徽标：提醒这个数字来自实际遍历目录，不是 df 的文件系统容量。
+  function sourceTag(kind, title) {
+    var tag = document.createElement('span');
+    tag.className = 'source-tag source-' + kind;
+    tag.textContent = kind;
+    if (title) { tag.title = title; }
+    return tag;
+  }
+
   // 三态徽标：true/false 显示是否，null/undefined（例如账号已消失且没有历史）
   // 显示破折号，避免把“未知”误显示为“否”。
   function triBadge(value) {
@@ -290,7 +299,7 @@
     var last = values[values.length - 1];
     var change = last - first;
     var sign = change > 0 ? '+' : (change < 0 ? '−' : '');
-    svg.setAttribute('aria-label', '近 30 天占用 ' + sign + formatBytes(Math.abs(change)));
+    svg.setAttribute('aria-label', '近 30 天目录占用（du） ' + sign + formatBytes(Math.abs(change)));
     var area = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
     area.setAttribute('class', 'usage-spark-area');
     area.setAttribute('points', '0,' + height + ' ' + coords.join(' ') + ' ' + width + ',' + height);
@@ -348,7 +357,7 @@
       var badge = document.createElement('span');
       if (scan.current_account === account) {
         badge.className = 'user-acct-scan is-active';
-        badge.textContent = '正在统计占用…';
+        badge.textContent = '正在统计目录占用（du）…';
         card.classList.add('is-scanning');
       } else {
         badge.className = 'user-acct-scan';
@@ -455,7 +464,8 @@
     foot.className = 'user-host-foot';
     var usage = document.createElement('span');
     usage.className = 'mono';
-    usage.textContent = formatBytes(host.bytes || 0) + (host.usage_readable === false ? '（部分不可读）' : '');
+    usage.appendChild(sourceTag('du', 'du -sx 统计的 /home + /data 账号目录实际占用'));
+    usage.appendChild(document.createTextNode(formatBytes(host.bytes || 0) + (host.usage_readable === false ? '（部分不可读）' : '')));
     foot.appendChild(usage);
     var hostDelta = deltaChip(host.delta_bytes, host.delta_days);
     if (hostDelta) { foot.appendChild(hostDelta); }
@@ -471,7 +481,7 @@
     seen.textContent = host.last_scan_at ? '采集 ' + relativeTime(host.last_scan_at) : '尚未采集';
     if (host.last_scan_at) { seen.title = '上次采集：' + formatTimestamp(host.last_scan_at); }
     if (host.last_usage_at) {
-      seen.textContent += ' · 占用 ' + relativeTime(host.last_usage_at);
+      seen.textContent += ' · du 占用 ' + relativeTime(host.last_usage_at);
     }
     foot.appendChild(seen);
     card.appendChild(foot);
@@ -513,7 +523,7 @@
         ? '（当前：' + (scan.current_host ? scan.current_host + ' 的 ' : '')
           + scan.current_account + '）'
         : '';
-      message = '正在统计 /home、/data 占用'
+      message = '正在统计 /home、/data 目录占用（du）'
         + current
         + (progress ? '，已完成 ' + progress : '')
         + '，首次统计大目录需要几十分钟，结果会逐台出现。';
@@ -541,7 +551,7 @@
     dot.className = 'usage-progress-dot';
     dot.setAttribute('aria-hidden', 'true');
     var title = document.createElement('strong');
-    title.textContent = '正在统计 ' + who;
+    title.textContent = '正在统计 ' + who + ' 的 du 目录占用';
     var count = document.createElement('span');
     count.className = 'usage-progress-count';
     count.textContent = (accountsTotal ? '第 ' + Math.min(accountsDone + 1, accountsTotal) + ' / ' + accountsTotal + ' 个账号 · ' : '')
@@ -693,8 +703,8 @@
 
     var dirs = document.createElement('div');
     dirs.className = 'user-acct-dirs';
-    dirs.appendChild(dirItem('家目录', directoryText(row, 'home'), row.state !== 'missing' && !row.home_exists));
-    dirs.appendChild(dirItem('数据目录', directoryText(row, 'data'), row.state !== 'missing' && row.data_supported !== false && !row.data_exists));
+    dirs.appendChild(dirItem('家目录', directoryText(row, 'home'), row.state !== 'missing' && !row.home_exists, 'du'));
+    dirs.appendChild(dirItem('数据目录', directoryText(row, 'data'), row.state !== 'missing' && row.data_supported !== false && !row.data_exists, 'du'));
     item.appendChild(dirs);
 
     var trend = document.createElement('div');
@@ -769,12 +779,13 @@
     return box;
   }
 
-  function dirItem(label, value, isIssue) {
+  function dirItem(label, value, isIssue, source) {
     var box = document.createElement('div');
     box.className = 'user-acct-dir' + (isIssue ? ' is-warn' : '');
     var lab = document.createElement('span');
     lab.className = 'user-acct-dir-label';
     lab.textContent = label;
+    if (source) { lab.appendChild(sourceTag(source, 'du -sx 统计的目录实际占用')); }
     box.appendChild(lab);
     var val = document.createElement('span');
     val.className = 'mono';
@@ -867,8 +878,8 @@
       parts.push('账号 ' + (host.accounts || 0));
       if (host.last_scan_at) { parts.push('采集 ' + relativeTime(host.last_scan_at)); }
       parts.push(host.last_usage_at
-        ? '占用统计 ' + relativeTime(host.last_usage_at)
-        : '占用未统计');
+        ? 'du 统计 ' + relativeTime(host.last_usage_at)
+        : 'du 未统计');
       meta.textContent = parts.join(' · ');
     }
     var link = document.getElementById('user-detail-host-link');
@@ -1041,7 +1052,7 @@
       lines.push('近 ' + (row.usage_delta_days || 7) + ' 天变化：' + sign + formatBytes(Math.abs(delta)));
     }
     if (row.collected_at) { lines.push('最近采集：' + formatTimestamp(row.collected_at)); }
-    if (row.usage_collected_at) { lines.push('占用统计：' + formatTimestamp(row.usage_collected_at)); }
+    if (row.usage_collected_at) { lines.push('du 统计：' + formatTimestamp(row.usage_collected_at)); }
     lines.push('状态：' + statusBadgeText(row));
     return lines.join('\r\n');
   }
@@ -1062,7 +1073,7 @@
   // -- v0.1.205 复制占用汇总 --
   function usageSummaryText(data) {
     if (!data || !data.hosts) { return ''; }
-    var lines = ['主机\t账号\t占用\t显存\t近 7 天变化\t占用统计'];
+    var lines = ['主机\t账号\t目录占用(du)\t显存\t近 7 天变化\tdu 统计'];
     (data.hosts || []).forEach(function (host) {
       var delta = host.delta_bytes === null || host.delta_bytes === undefined
         ? '—'
@@ -1122,7 +1133,7 @@
 
   function accountsCsv(data) {
     var rows = (data && data.accounts) || [];
-    var lines = ['主机,账号,UID,主组,状态,问题,docker,sudo,家目录,家目录占用,/data,/data占用,近7天变化,显存占用,采集时间'];
+    var lines = ['主机,账号,UID,主组,状态,问题,docker,sudo,家目录,家目录占用(du),/data,/data占用(du),近7天变化,显存占用,采集时间'];
     rows.forEach(function (row) {
       var delta = row.usage_delta_bytes === null || row.usage_delta_bytes === undefined
         ? ''

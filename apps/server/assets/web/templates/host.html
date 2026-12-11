@@ -97,7 +97,7 @@
   </article>
   <article class="card stat-card stat-card-total">
     <div class="stat-body">
-      <div class="stat-label">根目录磁盘</div>
+      <div class="stat-label">根分区使用率 <span class="source-tag source-df" title="df -hP 读取的根挂载点使用率，不是账号目录 du">df</span></div>
       <div class="stat-value">{{ pct(ns.root_disk) }}</div>
       <div class="stat-delta" data-stat-delta="disk" hidden></div>
       <div class="stat-foot">GPU 利用率 {{ pct(ns.gpu) }}</div>
@@ -224,7 +224,7 @@
   <div class="trend-grid">
     <div class="trend-block"><h3>CPU <span class="trend-latest" data-trend-latest="cpu"></span></h3><svg viewBox="0 0 300 84" data-trend="cpu" role="img" aria-label="CPU 使用率趋势"></svg></div>
     <div class="trend-block"><h3>内存 <span class="trend-latest" data-trend-latest="memory"></span></h3><svg viewBox="0 0 300 84" data-trend="memory" role="img" aria-label="内存使用率趋势"></svg></div>
-    <div class="trend-block"><h3>磁盘 <span class="trend-latest" data-trend-latest="disk"></span></h3><svg viewBox="0 0 300 84" data-trend="disk" role="img" aria-label="磁盘使用率趋势"></svg></div>
+    <div class="trend-block"><h3>文件系统使用率 <span class="source-tag source-df">df</span> <span class="trend-latest" data-trend-latest="disk"></span></h3><svg viewBox="0 0 300 84" data-trend="disk" role="img" aria-label="文件系统使用率（df）趋势"></svg></div>
     <div class="trend-block"><h3>GPU 显存 <span class="trend-latest" data-trend-latest="gpu_memory"></span></h3><svg viewBox="0 0 300 84" data-trend="gpu_memory" role="img" aria-label="GPU 显存趋势"></svg></div>
     <div class="trend-block"><h3>网络下行 <span class="trend-latest" data-trend-latest="net_rx"></span></h3><svg viewBox="0 0 300 84" data-trend="net_rx" role="img" aria-label="网络下行速率趋势"></svg></div>
     <div class="trend-block"><h3>温度 <span class="trend-latest" data-trend-latest="temperature"></span></h3><svg viewBox="0 0 300 84" data-trend="temperature" role="img" aria-label="最高温度趋势"></svg></div>
@@ -418,12 +418,13 @@
 </section>
 
 <section class="card" data-host-panel="storage">
-  <h2>磁盘</h2>
+  <h2>文件系统挂载 <span class="source-tag source-df" title="df -hP 读取的文件系统容量与使用率">df</span></h2>
+  <p class="muted small">df 反映文件系统容量；账号目录的实际占用是 du，请在“服务器用户”页查看。</p>
   {% if metrics.disk_usage %}
   <div class="table-wrap">
-    <table class="data-table">
+    <table class="data-table" aria-label="文件系统容量与使用率（df）">
       <thead>
-        <tr><th>文件系统</th><th>挂载点</th><th>容量</th><th>已用</th><th>可用</th><th>使用率</th></tr>
+        <tr><th>文件系统</th><th>挂载点</th><th>容量</th><th>已用</th><th>可用</th><th>使用率（df）</th></tr>
       </thead>
       <tbody>
         {% for row in metrics.disk_usage %}

@@ -1277,6 +1277,32 @@ html[data-theme="dark"] .capacity-risk-warning .capacity-trend { color: var(--wa
 .badge-missing { background: var(--danger-soft); color: var(--danger); }
 .badge-muted { background: var(--surface-hover); color: var(--text-muted); }
 
+/* 指标来源徽标：df 是文件系统容量，du 是账号目录实际占用，两者不能混用。 */
+.source-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  margin: 0 3px;
+  padding: 1px 5px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.45;
+  letter-spacing: 0.02em;
+  vertical-align: middle;
+}
+.source-df { background: var(--accent-soft); color: var(--accent); }
+.source-du { background: var(--warn-soft); color: var(--warn-text); }
+.metric-source-note {
+  margin: -4px 0 16px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
 /* Baseline accounts that vanished from the latest snapshot. */
 .user-row-missing td { background: var(--danger-soft); }
 .user-row-missing:hover td { background: #ffecec; }

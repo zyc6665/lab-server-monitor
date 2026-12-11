@@ -193,13 +193,33 @@ describe('render: host.html', () => {
     expect(html).toContain('thermal-more">+1<');
   });
 
-  it('resolves namespace() stats: root disk percent and GPU utilization', () => {
-    expect(html).toMatch(/根目录磁盘[\s\S]*?37\.0%/);
+  it('labels filesystem metrics as df, not account du', () => {
+    expect(html).toMatch(/根分区使用率[\s\S]*?37\.0%/);
+    expect(html).toContain('source-df');
+    expect(html).toContain('文件系统挂载');
+    expect(html).toContain('使用率（df）');
+    expect(html).toContain('账号目录的实际占用是 du');
     expect(html).toContain('GPU 利用率 77.0%');
   });
 
   it('accumulates the GPU process memory total via namespace mutation', () => {
     expect(html).toContain('合计 800 MB');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Render: users.html — du directory usage must be explicit
+// ---------------------------------------------------------------------------
+
+describe('render: users.html', () => {
+  const html = renderer.render('users.html', baseCtx('users'));
+
+  it('labels account directory usage as du and contrasts it with df', () => {
+    expect(html).toContain('目录占用');
+    expect(html).toContain('source-du');
+    expect(html).toContain('source-df');
+    expect(html).toContain('du 统计 · /home + /data');
+    expect(html).toContain('文件系统容量与使用率在主机详情的“文件系统挂载”中查看');
   });
 });
 

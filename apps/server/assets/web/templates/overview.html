@@ -98,7 +98,7 @@
     <div class="rank-tabs" role="group" aria-label="资源排行指标">
       <button type="button" class="rank-tab active" data-rank-metric="cpu">CPU</button>
       <button type="button" class="rank-tab" data-rank-metric="memory">内存</button>
-      <button type="button" class="rank-tab" data-rank-metric="disk">磁盘</button>
+      <button type="button" class="rank-tab" data-rank-metric="disk" title="df -hP 读取的文件系统使用率，不是账号目录 du">磁盘（df）</button>
       <button type="button" class="rank-tab" data-rank-metric="gpu">GPU 显存</button>
       <button type="button" class="rank-tab" data-rank-metric="temp">温度</button>
     </div>
@@ -137,7 +137,7 @@
   <div class="trend-grid overview-trend-grid">
     <div class="trend-block"><h3>CPU 平均 <span class="trend-latest" data-overview-latest="cpu"></span></h3><svg viewBox="0 0 300 84" data-overview-trend="cpu" role="img" aria-label="整体 CPU 趋势"></svg></div>
     <div class="trend-block"><h3>内存平均 <span class="trend-latest" data-overview-latest="memory"></span></h3><svg viewBox="0 0 300 84" data-overview-trend="memory" role="img" aria-label="整体内存趋势"></svg></div>
-    <div class="trend-block"><h3>磁盘平均 <span class="trend-latest" data-overview-latest="disk"></span></h3><svg viewBox="0 0 300 84" data-overview-trend="disk" role="img" aria-label="整体磁盘趋势"></svg></div>
+    <div class="trend-block"><h3>文件系统使用率平均 <span class="source-tag source-df">df</span> <span class="trend-latest" data-overview-latest="disk"></span></h3><svg viewBox="0 0 300 84" data-overview-trend="disk" role="img" aria-label="文件系统使用率（df）趋势"></svg></div>
     <div class="trend-block"><h3>GPU 平均 <span class="trend-latest" data-overview-latest="gpu_util"></span></h3><svg viewBox="0 0 300 84" data-overview-trend="gpu_util" role="img" aria-label="整体 GPU 趋势"></svg></div>
     <div class="trend-block"><h3>负载平均（1 分钟） <span class="trend-latest" data-overview-latest="load_1"></span></h3><svg viewBox="0 0 300 84" data-overview-trend="load_1" role="img" aria-label="整体负载趋势"></svg></div>
   </div>
@@ -271,7 +271,7 @@
           <th data-sort-key="status">状态</th><th data-sort-key="alerts" class="col-alerts" title="该主机当前未确认的告警数">告警</th>
           <th data-sort-key="cpu">CPU</th>
           <th data-sort-key="memory">内存</th>
-          <th data-sort-key="disk" title="根分区等挂载点里最高的使用率">磁盘使用率</th>
+          <th data-sort-key="disk" title="df -hP 读取的根分区等挂载点最高使用率，不是账号目录 du">文件系统使用率（df）</th>
           <th data-sort-key="gpu">GPU 显存</th>
           <th data-sort-key="users" class="col-secondary col-users">登录用户</th>
           <th data-sort-key="checks" class="col-secondary col-checks">检查</th>
