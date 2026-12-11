@@ -34,6 +34,10 @@
 
 import type { HostConfig } from '../config/config';
 import { nowIsoUtc } from '../storage/time';
+import { buildBatchCommand, DOCKER_STAGES, GPU_STAGES, parseBatchOutput } from './batch';
+import type { BatchStageTiming } from './batch';
+import type { HostCapabilities } from './capabilities';
+import { cachedHostCapabilities, rememberHostCapabilities } from './capabilities';
 import type { Stage } from './commands';
 import { buildCommandMap as defaultBuildCommandMap } from './commands';
 import { parseHostMetrics as defaultParseHostMetrics } from './parsers';
@@ -82,6 +86,8 @@ export interface CollectorAppConfig {
  */
 export interface CollectorMonitoringConfig {
   stage_retries?: number | null;
+  /** Merge the stage commands into one SSH exec; defaults to true in production. */
+  batch_commands?: boolean | null;
 }
 
 /**
@@ -124,6 +130,10 @@ export interface CollectHostOptions {
   stageRetries?: number;
   /** Monotonic clock seam for `stageTimings`; defaults to `Date.now`. */
   now?: () => number;
+  /** Runs all stages in one SSH exec with markers instead of one channel each. */
+  batching?: boolean;
+  /** Cached Docker/NVIDIA capabilities; `null`/undefined means probe this run. */
+  capabilities?: HostCapabilities | null;
 }
 
 /** Builds a runner for one host; receives the config connect timeout (seconds). */
@@ -140,6 +150,8 @@ export interface CollectAllOptions {
   runHostChecks?: RunHostChecks;
   /** Overrides `config.monitoring.stage_retries` when supplied. */
   stageRetries?: number;
+  /** Overrides `config.monitoring.batch_commands` when supplied. */
+  batching?: boolean;
   /** Monotonic clock seam for `stageTimings`; defaults to `Date.now`. */
   now?: () => number;
 }
@@ -161,6 +173,102 @@ function errorMessage(error: unknown): string {
 /** Non-negative elapsed milliseconds between two `now()` samples. */
 function elapsedMs(now: () => number, startedAt: number): number {
   return Math.max(0, now() - startedAt);
+}
+
+/** Bound for the single batched SSH exec; individual stages are not killed. */
+function batchTimeoutMs(commandTimeout: number): number {
+  return Math.min(300_000, Math.max(commandTimeout, 20_000) * 6);
+}
+
+interface BatchedCollection {
+  results: Map<Stage, CommandResult>;
+  timings: BatchStageTiming[];
+}
+
+/**
+ * Runs the command map in one SSH exec, retrying only the stages that failed.
+ * A malformed/timed-out batch throws so the caller can fall back to the legacy
+ * per-stage path; that keeps a single bad host from losing its whole report.
+ */
+async function runBatchedStages(
+  host: HostConfig,
+  sshRunner: CollectorRunner,
+  commandMap: Record<Stage, string>,
+  opts: CollectHostOptions,
+  retries: number,
+  timeout: number,
+): Promise<BatchedCollection> {
+  const cached = opts.capabilities ?? cachedHostCapabilities(host);
+  let capabilities: HostCapabilities | null = cached ? { ...cached } : null;
+  const pending = new Set<Stage>(Object.keys(commandMap) as Stage[]);
+  const results = new Map<Stage, CommandResult>();
+  const timingByStage = new Map<Stage, { ms: number; ok: boolean; error?: string }>();
+
+  for (let attempt = 0; pending.size > 0 && attempt <= retries; attempt += 1) {
+    const entries = (Object.entries(commandMap) as Array<[Stage, string]>).filter(([stage]) =>
+      pending.has(stage),
+    );
+    const subset = Object.fromEntries(entries) as Record<Stage, string>;
+    const { command, token } = buildBatchCommand(subset, {
+      capabilities,
+      stageTimeoutSeconds: Math.max(1, Math.ceil(opts.commandTimeout / 1000)),
+    });
+
+    const result = await sshRunner.run(command, timeout);
+    if (result.exitStatus === 124) {
+      throw new Error('batched collection timed out');
+    }
+    const parsed = parseBatchOutput(result.stdout, token);
+    if (parsed.results.size === 0) {
+      throw new Error('batched collection returned no stage markers');
+    }
+
+    if (parsed.capabilities.docker !== undefined || parsed.capabilities.nvidia !== undefined) {
+      capabilities = {
+        docker: parsed.capabilities.docker ?? capabilities?.docker ?? false,
+        nvidia: parsed.capabilities.nvidia ?? capabilities?.nvidia ?? false,
+      };
+    }
+
+    for (const [stage, stageResult] of parsed.results) {
+      results.set(stage, stageResult);
+      const timing = timingByStage.get(stage);
+      const ms = parsed.timings.find((entry) => entry.stage === stage)?.ms ?? 0;
+      if (timing) {
+        timing.ms += ms;
+        timing.ok = stageResult.exitStatus === 0;
+        if (!timing.ok) timing.error = stageResult.stdout.trim() || `command exited ${stageResult.exitStatus}`;
+        else delete timing.error;
+      } else {
+        const ok = stageResult.exitStatus === 0;
+        timingByStage.set(stage, {
+          ms,
+          ok,
+          ...(ok ? {} : { error: stageResult.stdout.trim() || `command exited ${stageResult.exitStatus}` }),
+        });
+      }
+      if (stageResult.exitStatus === 0) pending.delete(stage);
+    }
+
+    // A tool that is known to be absent produced no stage at all; drop it from
+    // the retry set instead of treating it as a failed command.
+    for (const stage of [...pending]) {
+      if (parsed.results.has(stage)) continue;
+      const absentDocker = (DOCKER_STAGES as readonly string[]).includes(stage) && capabilities?.docker === false;
+      const absentGpu = (GPU_STAGES as readonly string[]).includes(stage) && capabilities?.nvidia === false;
+      if (absentDocker || absentGpu) pending.delete(stage);
+    }
+  }
+
+  if (capabilities) rememberHostCapabilities(host, capabilities);
+
+  const timings: BatchStageTiming[] = [];
+  for (const stage of Object.keys(commandMap) as Stage[]) {
+    const timing = timingByStage.get(stage);
+    if (!timing) continue;
+    timings.push({ stage, ms: timing.ms, ok: timing.ok, ...(timing.error ? { error: timing.error } : {}) });
+  }
+  return { results, timings };
 }
 
 /** A failure `HostReport` that keeps the exact errors accumulated so far. */
@@ -296,38 +404,73 @@ export async function collectHostReport(
   const errors: HostCollectionError[] = [];
   const stageTimings: StageTiming[] = [];
 
-  for (const [stage, command] of Object.entries(commandMap) as Array<[Stage, string]>) {
-    const startedAt = now();
-    let result: CommandResult | undefined;
-    let attempts = 0;
-
-    for (;;) {
-      try {
-        result = await sshRunner.run(command, opts.commandTimeout);
-      } catch (error) {
-        // An ssh-layer exception aborts the whole host immediately.
-        const message = errorMessage(error);
-        errors.push({ stage: 'ssh', message });
-        stageTimings.push({ stage: 'ssh', ms: elapsedMs(now, startedAt), ok: false, error: message });
-        return reportWithErrors(host, errors, stageTimings);
-      }
-
-      attempts += 1;
-      if (!resultFailed(result) || attempts > retries) {
-        break;
-      }
+  let batched: BatchedCollection | null = null;
+  if (opts.batching) {
+    try {
+      batched = await runBatchedStages(
+        host,
+        sshRunner,
+        commandMap,
+        opts,
+        retries,
+        batchTimeoutMs(opts.commandTimeout),
+      );
+    } catch {
+      // A shell syntax issue, missing markers or a batch timeout should not
+      // lose the host; fall back to the proven per-stage path.
+      batched = null;
     }
+  }
 
-    const ms = elapsedMs(now, startedAt);
-    if (resultFailed(result)) {
-      const message = result?.stderr || `command exited ${result?.exitStatus}`;
-      errors.push({ stage, message });
-      stageTimings.push({ stage, ms, ok: false, error: message });
-    } else {
-      stageTimings.push({ stage, ms, ok: true });
+  if (batched) {
+    for (const timing of batched.timings) {
+      if (!timing.ok) {
+        errors.push({ stage: timing.stage, message: timing.error ?? 'command failed' });
+      }
+      stageTimings.push({
+        stage: timing.stage,
+        ms: timing.ms,
+        ok: timing.ok,
+        ...(timing.error ? { error: timing.error } : {}),
+      });
     }
-    if (result !== undefined) {
+    for (const [stage, result] of batched.results) {
       results.set(stage, result);
+    }
+  } else {
+    for (const [stage, command] of Object.entries(commandMap) as Array<[Stage, string]>) {
+      const startedAt = now();
+      let result: CommandResult | undefined;
+      let attempts = 0;
+
+      for (;;) {
+        try {
+          result = await sshRunner.run(command, opts.commandTimeout);
+        } catch (error) {
+          // An ssh-layer exception aborts the whole host immediately.
+          const message = errorMessage(error);
+          errors.push({ stage: 'ssh', message });
+          stageTimings.push({ stage: 'ssh', ms: elapsedMs(now, startedAt), ok: false, error: message });
+          return reportWithErrors(host, errors, stageTimings);
+        }
+
+        attempts += 1;
+        if (!resultFailed(result) || attempts > retries) {
+          break;
+        }
+      }
+
+      const ms = elapsedMs(now, startedAt);
+      if (resultFailed(result)) {
+        const message = result?.stderr || `command exited ${result?.exitStatus}`;
+        errors.push({ stage, message });
+        stageTimings.push({ stage, ms, ok: false, error: message });
+      } else {
+        stageTimings.push({ stage, ms, ok: true });
+      }
+      if (result !== undefined) {
+        results.set(stage, result);
+      }
     }
   }
 
@@ -436,6 +579,9 @@ export async function collectAllHosts(
   const stageRetries = clampStageRetries(
     opts.stageRetries ?? config.monitoring?.stage_retries ?? undefined,
   );
+  // Production opts in via buildCollectorConfig; direct/test callers stay on the
+  // legacy path unless they explicitly request batching.
+  const batching = opts.batching ?? config.monitoring?.batch_commands === true;
 
   const buildRunner: RunnerFactory =
     opts.buildRunner ??
@@ -458,6 +604,8 @@ export async function collectAllHosts(
         runHostChecks,
         stageRetries,
         now,
+        batching,
+        capabilities: cachedHostCapabilities(host),
       });
     } catch (error) {
       return failureReport(host, 'ssh', errorMessage(error), []);

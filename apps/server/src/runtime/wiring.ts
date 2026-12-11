@@ -379,7 +379,10 @@ export function buildCollectorConfig(
       ...(hostKeyPolicy !== '' ? { host_key_policy: hostKeyPolicy } : {}),
     },
     app: { concurrency: readNumber(monitoring, 'concurrency') ?? null },
-    monitoring: { stage_retries: readNumber(monitoring, 'stage_retries') ?? 1 },
+    monitoring: {
+      stage_retries: readNumber(monitoring, 'stage_retries') ?? 1,
+      batch_commands: readBoolean(monitoring, 'batch_commands', true),
+    },
   };
 }
 
