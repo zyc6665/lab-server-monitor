@@ -19,6 +19,7 @@ vi.mock('../../src/storage/dpapi', () => ({
 import { createWebApp } from '../../src/web/app';
 import { registerAlertsRoutes } from '../../src/web/routes/alerts';
 import { registerHostsRoutes } from '../../src/web/routes/hosts';
+import { registerUsersRoutes } from '../../src/web/routes/users';
 import { setAdminPassword } from '../../src/web/routes/auth';
 import { upsertHost } from '../../src/config/hosts';
 import { createMember, linkAccountToMember } from '../../src/storage/members';
@@ -133,6 +134,7 @@ function setup(): Harness {
           Object.fromEntries((names ?? []).map((name) => [name, { status: 'idle' }])),
       });
       registerAlertsRoutes(instance, { db: fresh.db, config: cfg, appVersion: 'test', writable: false });
+      registerUsersRoutes(instance, { db: fresh.db, config: cfg, appVersion: 'test' });
     },
   });
   const cookie = (app.locals.session as SessionManager).createCookie({
@@ -188,6 +190,38 @@ describe('scope=self host visibility', () => {
     expect(
       (await request(h.app).get(`/api/alerts/${h.betaAlertId}`).set('Cookie', h.cookie)).status,
     ).toBe(404);
+  });
+
+  it('does not reveal usage history for an unlinked host', async () => {
+    const h = setup();
+    expect(
+      (await request(h.app)
+        .get('/api/users/history?host=alpha-host')
+        .set('Cookie', h.cookie)).status,
+    ).toBe(200);
+    const beta = await request(h.app)
+      .get('/api/users/history?host=beta-host')
+      .set('Cookie', h.cookie);
+    expect(beta.status).toBe(404);
+    expect(beta.body).toEqual({ error: 'not_found' });
+  });
+
+  it('denies admin-only user APIs and the fleet delivery ledger', async () => {
+    const h = setup();
+    for (const path of [
+      '/api/users/operations',
+      '/api/users/refresh-status',
+      '/api/users/execute/status',
+    ]) {
+      const res = await request(h.app).get(path).set('Cookie', h.cookie);
+      expect(res.status).toBe(403);
+      expect(res.body).toEqual({ error: 'forbidden', scope: 'self' });
+    }
+    const failures = await request(h.app)
+      .get('/api/alerts/delivery-failures')
+      .set('Cookie', h.cookie);
+    expect(failures.status).toBe(200);
+    expect(failures.body).toEqual({ failures: [] });
   });
 
   it('rejects an explicit host filter outside the allow-list', async () => {

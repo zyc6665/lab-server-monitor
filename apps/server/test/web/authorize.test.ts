@@ -122,7 +122,14 @@ describe('scope gate', () => {
     app.get('/api/my/summary', (_req, res) => res.json({ ok: true }));
     app.get('/api/host/x', (_req, res) => res.json({ ok: true }));
     app.get('/api/alerts', (_req, res) => res.json({ ok: true }));
+    app.get('/api/alerts/delivery-failures', (_req, res) => res.json({ failures: [] }));
     app.get('/api/overview', (_req, res) => res.json({ ok: true }));
+    app.get('/api/users', (_req, res) => res.json({ ok: true }));
+    app.get('/api/users/history', (_req, res) => res.json({ ok: true }));
+    app.get('/api/users/top', (_req, res) => res.json({ ok: true }));
+    app.get('/api/users/operations', (_req, res) => res.json({ ok: true }));
+    app.get('/api/users/refresh-status', (_req, res) => res.json({ ok: true }));
+    app.get('/api/users/execute/status', (_req, res) => res.json({ ok: true }));
     return app;
   }
 
@@ -134,6 +141,19 @@ describe('scope gate', () => {
     expect((await request(app).get('/api/my/summary')).status).toBe(200);
     expect((await request(app).get('/api/host/x')).status).toBe(200);
     expect((await request(app).get('/api/alerts')).status).toBe(200);
+    expect((await request(app).get('/api/users')).status).toBe(200);
+    expect((await request(app).get('/api/users/history')).status).toBe(200);
+    expect((await request(app).get('/api/users/top')).status).toBe(200);
+    expect((await request(app).get('/api/alerts/delivery-failures')).status).toBe(200);
+    for (const path of [
+      '/api/users/operations',
+      '/api/users/refresh-status',
+      '/api/users/execute/status',
+    ]) {
+      const response = await request(app).get(path);
+      expect(response.status).toBe(403);
+      expect(response.body).toEqual({ error: 'forbidden', scope: 'self' });
+    }
     const page = await request(app).get('/settings');
     expect(page.status).toBe(302);
     expect(page.headers.location).toBe('/my');
@@ -146,5 +166,8 @@ describe('scope gate', () => {
     const app = scopeApp('all');
     expect((await request(app).get('/hosts')).status).toBe(200);
     expect((await request(app).get('/api/overview')).status).toBe(200);
+    expect((await request(app).get('/api/users/operations')).status).toBe(200);
+    expect((await request(app).get('/api/users/refresh-status')).status).toBe(200);
+    expect((await request(app).get('/api/users/execute/status')).status).toBe(200);
   });
 });

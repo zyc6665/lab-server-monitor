@@ -152,9 +152,11 @@ export function roleGate(db: SqliteDatabase, options: RoleGateOptions = {}): Req
 }
 
 /**
- * Restrict `scope=self` members to their personal dashboard. The users APIs
- * stay reachable because they are filtered by member links; everything else is
- * redirected (pages) or denied (APIs) so a student cannot browse the fleet.
+ * Restrict `scope=self` members to their personal dashboard. Only the user
+ * endpoints that are explicitly filtered by member links are reachable; the
+ * admin-only user sub-APIs (operations, scan status, execute status) stay
+ * closed. Everything else is redirected (pages) or denied (APIs) so a student
+ * cannot browse the fleet.
  */
 export function scopeGate(): RequestHandler {
   return (req, res, next) => {
@@ -179,7 +181,9 @@ export function scopeGate(): RequestHandler {
       || path === '/api/alerts'
       || path.startsWith('/api/alerts/')
       || path === '/api/users'
-      || path.startsWith('/api/users/')
+      || path === '/api/users/'
+      || path === '/api/users/history'
+      || path === '/api/users/top'
       || path === '/favicon.ico'
     ) {
       return next();

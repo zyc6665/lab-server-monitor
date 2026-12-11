@@ -1037,8 +1037,12 @@ export function registerUsersRoutes(app: Express, deps: UsersRouteDeps): void {
         return;
       }
       const clamped = Math.max(1, Math.min(90, days));
-      const series = getUserUsageSeries(db, hostName, { days: clamped });
       const scoped = requestScope(db, req);
+      if (scoped.allowedByHost && !scoped.allowedByHost.has(hostName)) {
+        res.status(404).json({ error: 'not_found' });
+        return;
+      }
+      const series = getUserUsageSeries(db, hostName, { days: clamped });
       if (scoped.allowedByHost) {
         const allowed = scoped.allowedByHost.get(hostName) ?? new Set<string>();
         for (const username of Object.keys(series)) {
@@ -1077,7 +1081,11 @@ export function registerUsersRoutes(app: Express, deps: UsersRouteDeps): void {
 
   app.get(
     ENDPOINTS.api_users_refresh_status,
-    wrap((_req: Request, res: Response) => {
+    wrap((req: Request, res: Response) => {
+      if (requestScope(db, req).scope !== 'all') {
+        res.json({ running: false });
+        return;
+      }
       const service = deps.monitorService;
       const status = service?.user_scan_status;
       if (typeof status !== 'function') {
@@ -1334,6 +1342,10 @@ export function registerUsersRoutes(app: Express, deps: UsersRouteDeps): void {
         res.status(404).json({ error: 'unknown_job', message: '任务不存在或已过期。' });
         return;
       }
+      if (requestScope(db, req).scope !== 'all') {
+        res.status(403).json({ error: 'forbidden', scope: 'self' });
+        return;
+      }
       if (viewMode(req) === 'user' && snapshot['actor'] !== sessionUsername(req)) {
         res.status(403).json({ error: 'forbidden', message: '只能查看自己的操作任务。' });
         return;
@@ -1352,7 +1364,13 @@ export function registerUsersRoutes(app: Express, deps: UsersRouteDeps): void {
       }
       const limit = Math.max(1, Math.min(asIntDefault(req.query['limit'], 20), 200));
       const items = listUserOperations(db, { hostName: hostName || null, limit });
-      res.json({ items });
+      const scoped = requestScope(db, req);
+      const visible = scoped.allowedByHost
+        ? items.filter((item) =>
+            scoped.allowedByHost?.get(String(item.host_name))?.has(String(item.account)) === true,
+          )
+        : items;
+      res.json({ items: visible });
     }),
   );
 

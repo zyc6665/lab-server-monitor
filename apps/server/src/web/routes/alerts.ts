@@ -460,6 +460,13 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
   app.get(
     '/api/alerts/delivery-failures',
     wrap((req, res) => {
+      // Delivery failures include alert ids beyond a self member's hosts.
+      // Self users cannot resend anyway (POST resend requires operator), so
+      // return an empty ledger instead of leaking fleet alert identifiers.
+      if (!requestHostScope(db, req).all) {
+        res.json({ failures: [] });
+        return;
+      }
       const raw = firstQuery(req.query.alert_id);
       let alertId: number | undefined;
       if (raw !== undefined) {
