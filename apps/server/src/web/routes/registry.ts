@@ -112,6 +112,7 @@ export const ENDPOINTS = {
   api_access_users: '/api/access/users',
   api_access_user: '/api/access/users/{user_id}',
   api_access_user_create: '/api/access/users',
+  api_access_users_bulk: '/api/access/users/bulk',
   api_access_members: '/api/access/members',
   api_access_member: '/api/access/members/{member_id}',
   api_access_member_aliases: '/api/access/members/{member_id}/aliases',
@@ -120,6 +121,7 @@ export const ENDPOINTS = {
   api_access_link_ignore: '/api/access/links/ignore',
   api_access_link_unlink: '/api/access/links/unlink',
   api_access_links_reconcile: '/api/access/links/reconcile',
+  api_access_options: '/api/access/options',
   api_system_audit: '/api/system/audit',
   api_system_storage: '/api/system/storage',
   api_system_maintenance: '/api/system/maintenance',
@@ -147,6 +149,9 @@ export const ENDPOINTS = {
   api_users_plan: '/api/users/plan',
   api_users_execute: '/api/users/execute',
   api_users_execute_status: '/api/users/execute/status',
+  api_users_bulk_plan: '/api/users/bulk/plan',
+  api_users_bulk_execute: '/api/users/bulk/execute',
+  api_users_bulk_status: '/api/users/bulk/status',
   api_users_operations: '/api/users/operations',
 
   // --- ssh terminal --------------------------------------------------------

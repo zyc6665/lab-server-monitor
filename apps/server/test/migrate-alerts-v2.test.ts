@@ -53,7 +53,7 @@ describe('alerts schema v2 migration', () => {
 
     expect(columns(db)).toEqual(expect.arrayContaining(ALERT_COLUMNS));
     expect(db.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION);
-    expect(SCHEMA_VERSION).toBe(7);
+    expect(SCHEMA_VERSION).toBe(8);
     const row = db.prepare('SELECT * FROM alerts WHERE id = 1').get() as Record<string, unknown>;
     expect(row.fingerprint).toBe('fp1');
     expect(row.status).toBe('active');

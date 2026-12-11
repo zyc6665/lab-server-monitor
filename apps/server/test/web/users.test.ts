@@ -37,6 +37,7 @@ import {
   upsertUserBaseline,
   type UserAccountInput,
 } from '../../src/storage/users';
+import { addMemberAlias, createMember } from '../../src/storage/members';
 import { cleanupStorageTests, freshDb, type FreshDb } from '../storage-helpers';
 
 afterEach(() => {
@@ -689,5 +690,46 @@ describe('users routes — disabled hosts', () => {
     const block = res.body.hosts.find((item: { name: string }) => item.name === 'alpha');
     expect(block.status).toBe('error');
     expect(block.last_error).toBe('ssh timeout');
+  });
+});
+
+describe('users routes — bulk lifecycle', () => {
+  it('plans and executes account operations for a member cohort', async () => {
+    const h = setup({
+      servers: [makeServer('alpha', '10.0.0.1', { allow_user_write: true, sudo_password: 'pw' })],
+      deps: {
+        admin: makeAdmin(),
+        runExecuteJob: async (job) => {
+          job['ok'] = true;
+          job['state'] = 'done';
+          job['finished_at'] = new Date().toISOString();
+        },
+      },
+    });
+    enableWrite(h);
+    const member = createMember(h.fresh.db, { displayName: '张三', identity: 'student', researchGroup: '视觉组' });
+    addMemberAlias(h.fresh.db, member.id, 'username', 'zhangsan');
+    const plan = await h.post('/api/users/bulk/plan').send({
+      operation: 'create',
+      host_names: ['alpha'],
+      member_ids: [member.id],
+      password: 'secret-password',
+    });
+    expect(plan.status).toBe(200);
+    expect(plan.body.total).toBe(1);
+    expect(plan.body.plans[0]).toMatchObject({
+      host: 'alpha',
+      account: 'zhangsan',
+      member_id: member.id,
+      blocked: false,
+    });
+    const started = await h.post('/api/users/bulk/execute').send({ batch_id: plan.body.batch_id });
+    expect(started.status).toBe(202);
+    const status = await h.get(`/api/users/bulk/status?batch_id=${plan.body.batch_id}`);
+    expect(status.status).toBe(200);
+    expect(status.body.total).toBe(1);
+    expect(status.body.succeeded + status.body.running + status.body.pending).toBe(1);
+    const again = await h.post('/api/users/bulk/execute').send({ batch_id: plan.body.batch_id });
+    expect(again.status).toBe(409);
   });
 });

@@ -42,6 +42,7 @@ const ADMIN_READ_PREFIXES = [
   '/api/sftp',
   '/api/logs',
   '/api/runtime',
+  '/api/users/bulk',
 ];
 
 /** User-management read endpoints that are not covered by an admin prefix. */

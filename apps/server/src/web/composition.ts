@@ -608,7 +608,7 @@ export function createServerApp(opts: CreateServerAppOptions): Express {
         scheduler: overrides.tasks?.scheduler ?? null,
       });
       registerReportsRoutes(app, { ...overrides.reports, db, config, appVersion });
-      registerAccessRoutes(app, { db, appVersion });
+      registerAccessRoutes(app, { db, appVersion, servers: () => config.servers });
       registerInventoryRoutes(app, { db, appVersion });
       registerSlurmRoutes(app, {
         appVersion,

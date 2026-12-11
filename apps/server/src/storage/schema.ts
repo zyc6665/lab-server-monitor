@@ -26,7 +26,7 @@ type SqliteDatabase = import('better-sqlite3').Database;
  * Node-side initial version (the full 20-table DDL below). Task 3's migration
  * runner bumps it when a legacy database is upgraded.
  */
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 /**
  * Every `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS` statement
@@ -444,6 +444,9 @@ export const CREATE_STATEMENTS: string[] = [
     email TEXT,
     student_id TEXT,
     note TEXT,
+    research_group TEXT,
+    cohort TEXT,
+    identity TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );`,

@@ -44,6 +44,9 @@ describe('access management', () => {
     expect(res.status).toBe(200);
     expect(res.text).toContain('用户与权限');
     expect(res.text).toContain('pages/access.js');
+    expect(res.text).toContain('批量账号');
+    expect(res.text).toContain('批量服务器账号');
+    expect(res.text).toContain('课题组');
   });
 
   it('creates, updates and deletes accounts without leaking hashes', async () => {
@@ -158,5 +161,62 @@ describe('member management', () => {
     expect(unlinked.status).toBe(200);
     const links = await request(app).get('/api/access/links').set('Cookie', cookie);
     expect(links.body.links[0]).toMatchObject({ status: 'unmatched', member_id: null });
+  });
+
+  it('stores member classification and filters by it', async () => {
+    const { app, cookie } = build();
+    const created = await request(app)
+      .post('/api/access/members')
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({
+        display_name: '王五',
+        research_group: '视觉组',
+        cohort: '2024',
+        identity: 'student',
+      });
+    expect(created.status).toBe(201);
+    expect(created.body.member).toMatchObject({
+      research_group: '视觉组',
+      cohort: '2024',
+      identity: 'student',
+    });
+    const filtered = await request(app)
+      .get('/api/access/members?identity=student&research_group=%E8%A7%86%E8%A7%89%E7%BB%84')
+      .set('Cookie', cookie);
+    expect(filtered.status).toBe(200);
+    expect(filtered.body.members).toHaveLength(1);
+    expect(filtered.body.members[0].display_name).toBe('王五');
+  });
+
+  it('bulk-creates platform accounts for selected members', async () => {
+    const { app, cookie } = build();
+    const member = await request(app)
+      .post('/api/access/members')
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({ display_name: '赵六', identity: 'student' });
+    const id = member.body.member.id;
+    await request(app)
+      .post(`/api/access/members/${id}/aliases`)
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({ kind: 'username', value: 'zhaoliu' });
+    const bulk = await request(app)
+      .post('/api/access/users/bulk')
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({
+        member_ids: [id],
+        role: 'viewer',
+        scope: 'self',
+        password: 'correcthorse',
+      });
+    expect(bulk.status).toBe(201);
+    expect(bulk.body.created).toHaveLength(1);
+    expect(bulk.body.created[0]).toMatchObject({ username: 'zhaoliu', member_id: id, scope: 'self' });
+    const options = await request(app).get('/api/access/options').set('Cookie', cookie);
+    expect(options.status).toBe(200);
+    expect(Array.isArray(options.body.hosts)).toBe(true);
   });
 });

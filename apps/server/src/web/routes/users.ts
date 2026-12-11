@@ -62,7 +62,7 @@ import {
   type HostSnapshot,
 } from '../../storage/hosts';
 import { listAlerts, updateAlert } from '../../storage/alerts';
-import { getMember, getMemberAccountMap } from '../../storage/members';
+import { getMember, getMemberAccountMap, listMembers, listMemberUsernames } from '../../storage/members';
 import { nowIsoUtc } from '../../storage/time';
 import { createTemplating, type Templating } from '../templating';
 import type { SessionManager } from '../session';
@@ -845,7 +845,7 @@ function resolveUserPresentAlert(db: SqliteDatabase, hostName: string, username:
 class PlanCache {
   private readonly items = new Map<string, { created: number; plan: Obj }>();
 
-  constructor(private readonly ttlSeconds = 600, private readonly maxEntries = 32) {}
+  constructor(private readonly ttlSeconds = 600, private readonly maxEntries = 1024) {}
 
   put(plan: Obj): void {
     const now = Date.now() / 1000;
@@ -884,6 +884,27 @@ class PlanCache {
 
 const EXECUTE_JOB_TTL_SECONDS = 3600;
 
+interface BulkTarget {
+  host: string;
+  account: string;
+  member_id: number;
+  display_name: string;
+  plan_hash: string;
+  blocked: boolean;
+  job_id?: string;
+}
+
+interface BulkBatch {
+  id: string;
+  created: number;
+  actor: string;
+  operation: string;
+  targets: BulkTarget[];
+  skipped: Obj[];
+  started_at: string | null;
+  finished_at: string | null;
+}
+
 // ---------------------------------------------------------------------------
 // Route registration
 // ---------------------------------------------------------------------------
@@ -910,6 +931,7 @@ export function registerUsersRoutes(app: Express, deps: UsersRouteDeps): void {
   const db = deps.db;
   const planCache = new PlanCache();
   const executeJobs = new Map<string, Obj>();
+  const bulkBatches = new Map<string, BulkBatch>();
 
   const servers = (): HostConfig[] => (deps.currentServers ? deps.currentServers() : deps.config.servers);
 
@@ -969,6 +991,68 @@ export function registerUsersRoutes(app: Express, deps: UsersRouteDeps): void {
 
   const sendError = (res: Response, error: { status: number; body: Obj }): void => {
     res.status(error.status).json(error.body);
+  };
+
+  /** Create an execute job for a cached plan and start it in the background. */
+  const startPlanJob = (plan: Obj, actor: string): { jobId: string; done: Promise<void> } => {
+    const masked = asArray(plan['steps']).map((step) => {
+      const source = asObj(step);
+      const copy: Obj = {};
+      for (const [key, value] of Object.entries(source)) {
+        if (key !== 'stdin') copy[key] = value;
+      }
+      return copy;
+    });
+    const jobId = randomBytes(16).toString('hex');
+    const started = new Date();
+    const job: Obj = {
+      id: jobId,
+      host: plan['host'],
+      account: plan['account'],
+      operation: plan['operation'],
+      actor,
+      state: 'running',
+      ok: null,
+      error: '',
+      steps: masked,
+      started_at: nowIsoUtc(started),
+      finished_at: null,
+      _ts: Date.now() / 1000,
+    };
+    const now = Date.now() / 1000;
+    for (const [key, item] of executeJobs) {
+      if (now - (Number(item['_ts']) || 0) > EXECUTE_JOB_TTL_SECONDS) executeJobs.delete(key);
+    }
+    executeJobs.set(jobId, job);
+    planCache.drop(String(plan['plan_hash'] ?? ''));
+    const runner = deps.runExecuteJob;
+    if (!runner) {
+      job['state'] = 'error';
+      job['ok'] = false;
+      job['error'] = '执行服务未接入';
+      job['finished_at'] = nowIsoUtc();
+      return { jobId, done: Promise.resolve() };
+    }
+    const done = (async () => {
+      try {
+        await runner(job, plan);
+      } finally {
+        try {
+          saveUserOperation(db, String(plan['host'] ?? ''), String(plan['account'] ?? ''),
+            String(plan['operation'] ?? ''), job['ok'] === true ? 'success' : 'failed', {
+              actor,
+              planHash: String(plan['plan_hash'] ?? ''),
+              steps: asArray(job['steps']).map((step) => ({ ...asObj(step) })),
+              error: asString(job['error']),
+              createdAt: started,
+              finishedAt: typeof job['finished_at'] === 'string' ? job['finished_at'] : null,
+            });
+        } catch {
+          // Audit failures must not crash the background runner.
+        }
+      }
+    })();
+    return { jobId, done };
   };
 
   // -------------------------------------------------------------------------
@@ -1353,6 +1437,279 @@ export function registerUsersRoutes(app: Express, deps: UsersRouteDeps): void {
         return;
       }
       res.json(snapshot);
+    }),
+  );
+
+  // -------------------------------------------------------------------------
+  // Bulk provisioning
+  // -------------------------------------------------------------------------
+
+  app.post(
+    ENDPOINTS.api_users_bulk_plan,
+    wrap((req: Request, res: Response) => {
+      const admin = deps.admin;
+      if (!admin) {
+        res.status(503).json({ error: 'unavailable', message: '账号写操作服务暂未接入' });
+        return;
+      }
+      const settings = readUserSettings(db);
+      if (!settings.user_monitoring.write_enabled) {
+        res.status(403).json({
+          error: 'write_disabled',
+          message: '账号写操作总开关未开启。请到设置 → 服务器用户监控里开启。',
+        });
+        return;
+      }
+      const raw = jsonBody(req);
+      const payload = isMapping(raw) ? raw : {};
+      const operation = asString(payload['operation']).trim();
+      const hostNames = asArray(payload['host_names']).map((item) => asString(item).trim()).filter(Boolean);
+      const hostGroups = asArray(payload['host_groups']).map((item) => asString(item).trim()).filter(Boolean);
+      const hostTags = asArray(payload['host_tags']).map((item) => asString(item).trim()).filter(Boolean);
+      const memberIds = asArray(payload['member_ids'])
+        .map((item) => Number(item))
+        .filter((id) => Number.isInteger(id) && id > 0);
+      const identity = asString(payload['identity']).trim();
+      const cohort = asString(payload['cohort']).trim();
+      const researchGroup = asString(payload['research_group']).trim();
+      if (hostNames.length === 0 && hostGroups.length === 0 && hostTags.length === 0) {
+        res.status(400).json({ error: 'select_hosts', message: '请至少选择一台主机、一个主机组或标签。' });
+        return;
+      }
+      if (memberIds.length === 0 && !identity && !cohort && !researchGroup) {
+        res.status(400).json({ error: 'select_members', message: '请至少选择成员、身份、年级或课题组。' });
+        return;
+      }
+      const selectedHosts = servers().filter((server) => {
+        if (hostNames.length > 0 && !hostNames.includes(server.name)) return false;
+        if (hostGroups.length > 0 && !hostGroups.includes(server.group)) return false;
+        if (hostTags.length > 0 && !hostTags.some((tag) => server.tags.includes(tag))) return false;
+        return true;
+      });
+      if (selectedHosts.length === 0) {
+        res.status(404).json({ error: 'no_hosts', message: '没有匹配的主机。' });
+        return;
+      }
+      const allowedIdentities = new Set(['student', 'teacher', 'external', 'other']);
+      const members = listMembers(db, {
+        identity: allowedIdentities.has(identity)
+          ? identity as 'student' | 'teacher' | 'external' | 'other'
+          : null,
+        cohort,
+        researchGroup,
+      }).filter((member) => {
+        if (member.status !== 'active') return false;
+        return memberIds.length === 0 || memberIds.includes(member.id);
+      });
+      if (members.length === 0) {
+        res.status(404).json({ error: 'no_members', message: '没有匹配的启用成员。' });
+        return;
+      }
+      const overrides = isMapping(payload['username_overrides']) ? payload['username_overrides'] : {};
+      const withDocker = payload['with_docker'] === undefined ? true : Boolean(payload['with_docker']);
+      const withData = payload['with_data'] === undefined ? true : Boolean(payload['with_data']);
+      const maxTargets = Math.max(1, Math.min(asIntDefault(payload['max_targets'], 200), 500));
+      const batchId = randomBytes(16).toString('hex');
+      const actor = sessionUsername(req) || 'admin';
+      const targets: BulkTarget[] = [];
+      const skipped: Obj[] = [];
+      const seen = new Set<string>();
+      const blockedHosts = new Set<string>();
+      const snapshotsByHost = new Map<string, UserRow[]>();
+      for (const server of selectedHosts) {
+        snapshotsByHost.set(server.name, getHostUserSnapshot(db, server.name));
+      }
+      for (const member of members) {
+        const usernames = listMemberUsernames(db, member.id);
+        const existing = getMemberAccountMap(db, member.id);
+        for (const server of selectedHosts) {
+          if (targets.length >= maxTargets) {
+            skipped.push({ host: server.name, member_id: member.id, display_name: member.display_name, reason: '超过单批上限' });
+            continue;
+          }
+          if (blockedHosts.has(server.name)) {
+            skipped.push({ host: server.name, member_id: member.id, display_name: member.display_name, reason: '主机不可写' });
+            continue;
+          }
+          const key = `${member.id}:${server.name}`;
+          const override = isMapping(overrides) ? asString(overrides[key]).trim() : '';
+          const linked = existing.get(server.name);
+          const account = override || (linked ? Array.from(linked).sort()[0] ?? '' : '') || usernames[0] || '';
+          if (!account) {
+            skipped.push({ host: server.name, member_id: member.id, display_name: member.display_name, reason: '没有可用的服务器用户名或别名' });
+            continue;
+          }
+          try {
+            admin.validateAccountName(account);
+          } catch (err) {
+            skipped.push({ host: server.name, member_id: member.id, display_name: member.display_name, account, reason: String((err as Error).message) });
+            continue;
+          }
+          if (seen.has(`${server.name}\0${account}`)) {
+            skipped.push({ host: server.name, member_id: member.id, display_name: member.display_name, account, reason: '本批次内账号重复' });
+            continue;
+          }
+          seen.add(`${server.name}\0${account}`);
+          const gate = userWriteHost(settings, server.name, req);
+          if (gate.error) {
+            blockedHosts.add(server.name);
+            skipped.push({ host: server.name, member_id: member.id, display_name: member.display_name, account, reason: asString(gate.error.body['message'] || gate.error.body['error']) });
+            continue;
+          }
+          const rows = snapshotsByHost.get(server.name) ?? [];
+          const accountExists = rows.some((row) => row['username'] === account && row['state'] === 'present');
+          const dataSupported = rows.length === 0 || rows.some((row) => row['data_supported'] === true);
+          try {
+            const plan = admin.buildPlan(operation, {
+              hostName: server.name,
+              account,
+              password: payload['password'] || null,
+              accountExists,
+              dataSupported,
+              sudoOk: Boolean(server.sudo_password),
+              withDocker,
+              withData,
+              accountPolicy: settings.account_policy ?? undefined,
+            });
+            planCache.put(plan);
+            targets.push({
+              host: server.name,
+              account,
+              member_id: member.id,
+              display_name: member.display_name,
+              plan_hash: String(plan['plan_hash'] ?? ''),
+              blocked: plan['blocked'] === true,
+            });
+          } catch (err) {
+            if (err instanceof admin.AdminPlanError) {
+              skipped.push({ host: server.name, member_id: member.id, display_name: member.display_name, account, reason: String((err as Error).message) });
+            } else {
+              throw err;
+            }
+          }
+        }
+      }
+      if (targets.length === 0) {
+        res.status(400).json({ error: 'no_targets', message: '没有可执行的账号计划。', skipped });
+        return;
+      }
+      const batch: BulkBatch = {
+        id: batchId,
+        created: Date.now() / 1000,
+        actor,
+        operation,
+        targets,
+        skipped,
+        started_at: null,
+        finished_at: null,
+      };
+      for (const [key, item] of bulkBatches) {
+        if (batch.created - item.created > 3600) bulkBatches.delete(key);
+      }
+      bulkBatches.set(batchId, batch);
+      res.json({
+        ok: true,
+        batch_id: batchId,
+        operation,
+        total: targets.length,
+        blocked: targets.filter((target) => target.blocked).length,
+        plans: targets.map((target) => {
+          const plan = planCache.get(target.plan_hash);
+          return {
+            ...target,
+            plan: plan ? admin.publicPlan(plan) : null,
+          };
+        }),
+        skipped,
+      });
+    }),
+  );
+
+  app.post(
+    ENDPOINTS.api_users_bulk_execute,
+    wrap((req: Request, res: Response) => {
+      const admin = deps.admin;
+      if (!admin) {
+        res.status(503).json({ error: 'unavailable', message: '账号写操作服务暂未接入' });
+        return;
+      }
+      const raw = jsonBody(req);
+      const payload = isMapping(raw) ? raw : {};
+      const batchId = asString(payload['batch_id']).trim();
+      const batch = bulkBatches.get(batchId);
+      if (!batch) {
+        res.status(410).json({ error: 'batch_expired', message: '批量计划已过期，请重新预览。' });
+        return;
+      }
+      if (batch.finished_at !== null) {
+        res.status(409).json({ error: 'batch_finished', message: '这个批次已经执行过。' });
+        return;
+      }
+      if (batch.started_at !== null) {
+        res.status(409).json({ error: 'batch_running', message: '这个批次正在执行。' });
+        return;
+      }
+      batch.started_at = nowIsoUtc();
+      const actor = sessionUsername(req) || batch.actor || 'admin';
+      void (async () => {
+        try {
+          for (const target of batch.targets) {
+            if (target.blocked) {
+              target.job_id = undefined;
+              continue;
+            }
+            const plan = planCache.get(target.plan_hash);
+            if (!plan) continue;
+            const { jobId, done } = startPlanJob(plan, actor);
+            target.job_id = jobId;
+            await done;
+          }
+        } finally {
+          batch.finished_at = nowIsoUtc();
+        }
+      })();
+      res.status(202).json({ ok: true, batch_id: batch.id, total: batch.targets.length });
+    }),
+  );
+
+  app.get(
+    ENDPOINTS.api_users_bulk_status,
+    wrap((req: Request, res: Response) => {
+      const batchId = asString(req.query['batch_id']).trim();
+      const batch = bulkBatches.get(batchId);
+      if (!batch) {
+        res.status(404).json({ error: 'unknown_batch', message: '批次不存在或已过期。' });
+        return;
+      }
+      const items = batch.targets.map((target) => {
+        const job = target.job_id ? executeJobs.get(target.job_id) : undefined;
+        return {
+          ...target,
+          job: job ? {
+            id: job['id'],
+            state: job['state'],
+            ok: job['ok'],
+            error: job['error'],
+            started_at: job['started_at'],
+            finished_at: job['finished_at'],
+          } : null,
+        };
+      });
+      const count = (state: string): number => items.filter((item) => item.job?.['state'] === state).length;
+      res.json({
+        batch_id: batch.id,
+        operation: batch.operation,
+        started_at: batch.started_at,
+        finished_at: batch.finished_at,
+        total: items.length,
+        running: count('running'),
+        succeeded: items.filter((item) => item.job?.['ok'] === true).length,
+        failed: items.filter((item) => item.job && item.job['ok'] === false).length,
+        pending: items.filter((item) => item.job === null && !item.blocked).length,
+        blocked: items.filter((item) => item.blocked).length,
+        items,
+        skipped: batch.skipped,
+      });
     }),
   );
 

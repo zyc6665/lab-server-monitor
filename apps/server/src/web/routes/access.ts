@@ -17,6 +17,7 @@ import {
   linkAccountToMember,
   listMemberAliases,
   listMembers,
+  listMemberUsernames,
   listServerAccountLinks,
   MembersError,
   reconcileMemberLinks,
@@ -25,6 +26,7 @@ import {
 } from '../../storage/members';
 import { ENDPOINTS } from './registry';
 import { createTemplating, type Templating } from '../templating';
+import type { HostConfig } from '../../config/config';
 
 type SqliteDatabase = import('better-sqlite3').Database;
 
@@ -32,6 +34,7 @@ export interface AccessRouteDeps {
   db: SqliteDatabase;
   templating?: Templating;
   appVersion?: string;
+  servers?: () => HostConfig[];
 }
 
 function routePath(template: string): string {
@@ -118,6 +121,50 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
     }
   });
 
+  app.post(ENDPOINTS.api_access_users_bulk, (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const ids = Array.isArray(body.member_ids)
+      ? body.member_ids.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0)
+      : [];
+    if (ids.length === 0) {
+      res.status(400).json({ error: 'select_members', message: '请选择要开通平台账号的成员。' });
+      return;
+    }
+    const existing = new Set(listWebUsers(db).map((user) => user.member_id).filter((id): id is number => id !== null));
+    const created: unknown[] = [];
+    const skipped: Array<{ member_id: number; display_name: string; reason: string }> = [];
+    for (const member of listMembers(db).filter((item) => ids.includes(item.id))) {
+      if (existing.has(member.id)) {
+        skipped.push({ member_id: member.id, display_name: member.display_name, reason: '已有平台账号' });
+        continue;
+      }
+      const username = listMemberUsernames(db, member.id)[0] ?? '';
+      if (!username) {
+        skipped.push({ member_id: member.id, display_name: member.display_name, reason: '缺少登录名/用户名别名' });
+        continue;
+      }
+      try {
+        const user = createWebUser(db, {
+          username,
+          password: body.password,
+          role: body.role ?? 'viewer',
+          memberId: member.id,
+          scope: body.scope ?? 'self',
+          mustChangePassword: true,
+        });
+        created.push(user);
+        existing.add(member.id);
+      } catch (error) {
+        if (error instanceof WebUsersError) {
+          skipped.push({ member_id: member.id, display_name: member.display_name, reason: error.message });
+        } else {
+          throw error;
+        }
+      }
+    }
+    res.status(201).json({ created, skipped });
+  });
+
   app.patch(routePath(ENDPOINTS.api_access_user), (req, res) => {
     const id = parseId(req.params.user_id);
     if (id === null) {
@@ -159,8 +206,28 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
   });
 
   // --- laboratory members -------------------------------------------------
-  app.get(ENDPOINTS.api_access_members, (_req, res) => {
-    res.json({ members: listMembers(db) });
+  app.get(ENDPOINTS.api_access_members, (req, res) => {
+    const identity = String(req.query['identity'] ?? '').trim();
+    const allowed = new Set(['student', 'teacher', 'external', 'other']);
+    res.json({
+      members: listMembers(db, {
+        identity: allowed.has(identity) ? identity as 'student' | 'teacher' | 'external' | 'other' : null,
+        cohort: String(req.query['cohort'] ?? ''),
+        researchGroup: String(req.query['research_group'] ?? ''),
+        query: String(req.query['q'] ?? ''),
+      }),
+    });
+  });
+
+  app.get(ENDPOINTS.api_access_options, (_req, res) => {
+    const hosts = (deps.servers?.() ?? []).map((server) => ({
+      name: server.name,
+      group: server.group,
+      tags: server.tags,
+      allow_user_write: Boolean(server.allow_user_write),
+      sudo_ok: Boolean(server.sudo_password),
+    }));
+    res.json({ hosts, members: listMembers(db) });
   });
 
   app.post(ENDPOINTS.api_access_members, (req, res) => {
@@ -172,6 +239,9 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
         studentId: body.student_id,
         note: body.note,
         status: body.status,
+        researchGroup: body.research_group,
+        cohort: body.cohort,
+        identity: body.identity,
       });
       res.status(201).json({ member });
     } catch (error) {
@@ -193,6 +263,9 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
         studentId: body.student_id,
         note: body.note,
         status: body.status,
+        researchGroup: body.research_group,
+        cohort: body.cohort,
+        identity: body.identity,
       });
       res.json({ member });
     } catch (error) {

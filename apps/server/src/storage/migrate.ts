@@ -202,6 +202,15 @@ export function migrateLegacy(
       insertAlias.run(memberId, row.username, row.username.trim().normalize('NFKC').toLowerCase(), row.created_at);
     }
 
+    // Step 3e: member classification (research group / cohort / identity).
+    const memberColumns = tableColumns(db, 'members');
+    for (const column of ['research_group', 'cohort', 'identity'] as const) {
+      if (memberColumns.size > 0 && !memberColumns.has(column)) {
+        db.exec(`ALTER TABLE members ADD COLUMN ${column} TEXT`);
+        addedColumns.push(`members.${column}`);
+      }
+    }
+
     // Step 4: rebuild host_daily_summary when it lacks `tz` (base.py:568).
     const dailyColumns = tableColumns(db, 'host_daily_summary');
     if (dailyColumns.size > 0 && !dailyColumns.has('tz')) {

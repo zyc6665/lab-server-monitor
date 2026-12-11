@@ -16,12 +16,20 @@ const LINK_SOURCE_LABELS = {
   manual: '手工',
   system: '系统账号',
 };
+const IDENTITY_LABELS = {
+  student: '学生',
+  teacher: '老师',
+  external: '外部',
+  other: '其他',
+};
 
 const state = {
   users: [],
   members: [],
   aliases: new Map(),
   links: [],
+  hosts: [],
+  bulk: { batchId: null, plans: [] },
 };
 
 function fail(message) {
@@ -191,6 +199,8 @@ const memberCreate = document.getElementById('member-create');
 function renderMember(member) {
   const tr = document.createElement('tr');
   tr.append(cell(member.display_name), cell(member.login_username || '—', 'mono'));
+  tr.append(cell(member.research_group || '—'), cell(member.cohort || '—'));
+  tr.append(cell(IDENTITY_LABELS[member.identity] || member.identity || '—'));
   tr.append(cell(String(member.account_count ?? 0)), cell(member.status === 'disabled' ? '已停用' : '启用'));
 
   const aliasCell = document.createElement('td');
@@ -231,6 +241,29 @@ function renderMember(member) {
       if (!result) fail(errorOf(result, '保存失败'));
       await loadAll();
     }),
+    button('编辑分类', async () => {
+      const researchGroup = window.prompt('课题组（留空表示未填写）', member.research_group || '');
+      if (researchGroup === null) return;
+      const cohort = window.prompt('年级（留空表示未填写）', member.cohort || '');
+      if (cohort === null) return;
+      const identity = (
+        window.prompt('身份：student / teacher / external / other', member.identity || 'student') || ''
+      ).trim();
+      if (!['student', 'teacher', 'external', 'other'].includes(identity)) {
+        window.alert('身份必须是 student、teacher、external 或 other。');
+        return;
+      }
+      const result = await fetchJson(`/api/access/members/${member.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          research_group: researchGroup.trim(),
+          cohort: cohort.trim(),
+          identity,
+        }),
+      });
+      if (!result) fail(errorOf(result, '保存失败'));
+      await loadAll();
+    }),
     button('删除', async () => {
       if (!window.confirm(`删除成员 ${member.display_name}？其服务器账号关联会解除。`)) return;
       const result = await fetchJson(`/api/access/members/${member.id}`, { method: 'DELETE' });
@@ -241,7 +274,6 @@ function renderMember(member) {
   tr.append(aliasCell, actions);
   return tr;
 }
-
 async function loadMembers() {
   const payload = await fetchJson('/api/access/members');
   if (!payload) {
@@ -259,6 +291,11 @@ async function loadMembers() {
   memberRoot.replaceChildren(...state.members.map(renderMember));
   memberEmpty.hidden = state.members.length > 0;
   memberSummary.textContent = `${state.members.length} 位成员`;
+  const active = state.members.filter((member) => member.status === 'active');
+  const platformBulk = document.getElementById('platform-bulk-members');
+  platformBulk.replaceChildren(...active.map((member) => option(String(member.id), member.display_name)));
+  const bulkMembers = document.getElementById('bulk-members');
+  bulkMembers.replaceChildren(...active.map((member) => option(String(member.id), member.display_name)));
 }
 
 memberCreate.addEventListener('submit', async (event) => {
@@ -267,6 +304,9 @@ memberCreate.addEventListener('submit', async (event) => {
     display_name: document.getElementById('member-name').value.trim(),
     email: document.getElementById('member-email').value.trim(),
     student_id: document.getElementById('member-student-id').value.trim(),
+    research_group: document.getElementById('member-research-group').value.trim(),
+    cohort: document.getElementById('member-cohort').value.trim(),
+    identity: document.getElementById('member-identity').value,
   };
   const result = await fetchJson('/api/access/members', {
     method: 'POST',
@@ -368,10 +408,184 @@ linkReconcile.addEventListener('click', async () => {
   }
 });
 
+// --- bulk provisioning ----------------------------------------------------
+const platformBulkForm = document.getElementById('platform-bulk-form');
+const platformBulkResult = document.getElementById('platform-bulk-result');
+const bulkForm = document.getElementById('bulk-form');
+const bulkHosts = document.getElementById('bulk-hosts');
+const bulkPlanRows = document.getElementById('bulk-plan-rows');
+const bulkSummary = document.getElementById('bulk-summary');
+const bulkExecute = document.getElementById('bulk-execute');
+const bulkReset = document.getElementById('bulk-reset');
+const bulkStatus = document.getElementById('bulk-status');
+
+function selectedValues(select) {
+  return Array.from(select.selectedOptions || []).map((item) => item.value);
+}
+
+async function loadOptions() {
+  const payload = await fetchJson('/api/access/options');
+  if (!payload) return;
+  state.hosts = payload.hosts || [];
+  bulkHosts.replaceChildren(
+    ...state.hosts.map((host) => option(host.name, `${host.name}${host.group ? ` · ${host.group}` : ''}`)),
+  );
+  if (state.members.length === 0) state.members = payload.members || [];
+}
+
+platformBulkForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const memberIds = selectedValues(document.getElementById('platform-bulk-members')).map(Number);
+  if (memberIds.length === 0) {
+    window.alert('请选择要开通的成员。');
+    return;
+  }
+  const result = await fetchJson('/api/access/users/bulk', {
+    method: 'POST',
+    body: JSON.stringify({
+      member_ids: memberIds,
+      role: document.getElementById('platform-bulk-role').value,
+      scope: document.getElementById('platform-bulk-scope').value,
+      password: document.getElementById('platform-bulk-password').value,
+    }),
+  });
+  if (!result) {
+    fail(errorOf(result, '批量创建失败'));
+    return;
+  }
+  platformBulkResult.hidden = false;
+  platformBulkResult.textContent = `已创建 ${(result.created || []).length} 个账号，跳过 ${(result.skipped || []).length} 个。`;
+  platformBulkForm.reset();
+  await loadAll();
+});
+
+function renderBulkPlans(payload) {
+  const plans = payload.plans || [];
+  state.bulk = { batchId: payload.batch_id, plans };
+  bulkPlanRows.replaceChildren(
+    ...plans.map((plan) => {
+      const tr = document.createElement('tr');
+      tr.append(cell(plan.host, 'mono'), cell(plan.account, 'mono'), cell(plan.display_name || '—'));
+      tr.append(cell(plan.blocked ? '不可执行' : '待执行'));
+      return tr;
+    }),
+  );
+  const blocked = Number(payload.blocked || 0);
+  bulkSummary.hidden = false;
+  bulkSummary.textContent = `共 ${plans.length} 个目标，${blocked} 个不可执行，跳过 ${(payload.skipped || []).length} 个。`;
+  bulkExecute.hidden = plans.length === 0;
+  bulkReset.hidden = plans.length === 0;
+  bulkStatus.hidden = true;
+}
+
+async function refreshBulkStatus() {
+  if (!state.bulk.batchId) return;
+  const payload = await fetchJson(`/api/users/bulk/status?batch_id=${encodeURIComponent(state.bulk.batchId)}`);
+  if (!payload) return;
+  bulkStatus.hidden = false;
+  bulkStatus.textContent = `执行中：成功 ${payload.succeeded || 0}，失败 ${payload.failed || 0}，待执行 ${payload.pending || 0}，不可执行 ${payload.blocked || 0}。`;
+  const jobs = new Map((payload.items || []).map((item) => [`${item.host}\0${item.account}`, item]));
+  for (const tr of bulkPlanRows.querySelectorAll('tr')) {
+    const host = tr.children[0]?.textContent || '';
+    const account = tr.children[1]?.textContent || '';
+    const item = jobs.get(`${host}\0${account}`);
+    if (!item) continue;
+    const job = item.job;
+    tr.children[3].textContent = job
+      ? job.state === 'running'
+        ? '执行中'
+        : job.ok
+          ? '成功'
+          : `失败：${job.error || ''}`
+      : item.blocked
+        ? '不可执行'
+        : '待执行';
+  }
+  if (payload.finished_at) {
+    bulkExecute.hidden = true;
+    bulkStatus.textContent += ' 已完成。';
+  } else {
+    window.setTimeout(refreshBulkStatus, 1000);
+  }
+}
+
+bulkForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const operation = document.getElementById('bulk-operation').value;
+  const password = document.getElementById('bulk-password').value;
+  if ((operation === 'create' || operation === 'password') && password.length < 8) {
+    window.alert('创建或重置密码时，请填写至少 8 位密码。');
+    return;
+  }
+  const hosts = selectedValues(bulkHosts);
+  const group = document.getElementById('bulk-host-group').value.trim();
+  const tag = document.getElementById('bulk-host-tag').value.trim();
+  const memberIds = selectedValues(document.getElementById('bulk-members')).map(Number);
+  const identity = document.getElementById('bulk-identity').value;
+  const cohort = document.getElementById('bulk-cohort').value.trim();
+  const researchGroup = document.getElementById('bulk-research-group').value.trim();
+  if (hosts.length === 0 && !group && !tag) {
+    window.alert('请选择主机、主机组或标签。');
+    return;
+  }
+  if (memberIds.length === 0 && !identity && !cohort && !researchGroup) {
+    window.alert('请选择成员，或填写身份/年级/课题组筛选。');
+    return;
+  }
+  const result = await fetchJson('/api/users/bulk/plan', {
+    method: 'POST',
+    body: JSON.stringify({
+      operation,
+      host_names: hosts,
+      host_groups: group ? [group] : [],
+      host_tags: tag ? [tag] : [],
+      member_ids: memberIds,
+      identity,
+      cohort,
+      research_group: researchGroup,
+      password,
+      with_docker: document.getElementById('bulk-with-docker').checked,
+      with_data: document.getElementById('bulk-with-data').checked,
+    }),
+  });
+  if (!result) {
+    fail(errorOf(result, '生成批量计划失败'));
+    return;
+  }
+  renderBulkPlans(result);
+});
+
+bulkExecute.addEventListener('click', async () => {
+  if (!state.bulk.batchId) return;
+  if (!window.confirm(`确定执行这 ${state.bulk.plans.length} 个账号操作？`)) return;
+  const result = await fetchJson('/api/users/bulk/execute', {
+    method: 'POST',
+    body: JSON.stringify({ batch_id: state.bulk.batchId }),
+  });
+  if (!result) {
+    fail(errorOf(result, '启动批量执行失败'));
+    return;
+  }
+  bulkExecute.hidden = true;
+  bulkStatus.hidden = false;
+  bulkStatus.textContent = '已开始执行…';
+  window.setTimeout(refreshBulkStatus, 500);
+});
+
+bulkReset.addEventListener('click', () => {
+  state.bulk = { batchId: null, plans: [] };
+  bulkPlanRows.replaceChildren();
+  bulkSummary.hidden = true;
+  bulkExecute.hidden = true;
+  bulkReset.hidden = true;
+  bulkStatus.hidden = true;
+});
+
 async function loadAll() {
   await loadMembers();
   await loadUsers();
   await loadLinks();
+  await loadOptions();
 }
 
 loadAll();

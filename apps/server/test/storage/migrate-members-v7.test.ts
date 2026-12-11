@@ -36,7 +36,7 @@ describe('members schema v7 migration', () => {
 
     const result = await migrateWithBackup(dbPath, db);
     expect(result.backedUp).toBe(true);
-    expect(result.userVersion).toBe(7);
+    expect(result.userVersion).toBe(8);
     const user = db.prepare('SELECT username, member_id, scope, must_change_password, last_login_at FROM web_users').get() as {
       username: string;
       member_id: number;
@@ -45,6 +45,8 @@ describe('members schema v7 migration', () => {
       last_login_at: string | null;
     };
     expect(user).toMatchObject({ username: 'alice', scope: 'all', must_change_password: 0, last_login_at: null });
+    const memberColumns = (db.pragma('table_info(members)') as Array<{ name: string }>).map((column) => column.name);
+    expect(memberColumns).toEqual(expect.arrayContaining(['research_group', 'cohort', 'identity']));
     expect(user.member_id).toBeGreaterThan(0);
     expect(db.prepare('SELECT display_name FROM members WHERE id = ?').get(user.member_id)).toEqual({
       display_name: 'alice',

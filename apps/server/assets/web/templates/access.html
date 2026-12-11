@@ -13,6 +13,7 @@
   <button type="button" class="range-tab active" data-tab="accounts" role="tab" aria-selected="true">平台账号</button>
   <button type="button" class="range-tab" data-tab="members" role="tab" aria-selected="false">实验室成员</button>
   <button type="button" class="range-tab" data-tab="links" role="tab" aria-selected="false">账号匹配</button>
+  <button type="button" class="range-tab" data-tab="bulk" role="tab" aria-selected="false">批量账号</button>
 </div>
 
 <section class="card access-panel" data-panel="accounts">
@@ -83,6 +84,40 @@
     </table>
   </div>
   <p class="empty" id="access-empty" hidden>还没有可管理的账号。</p>
+
+  <div class="section-head">
+    <h2>批量开通平台账号</h2>
+    <span class="muted small">为还没有平台登录的成员批量创建 viewer 账号</span>
+  </div>
+  <form class="settings-grid" id="platform-bulk-form">
+    <label class="field">
+      <span>成员（可多选）</span>
+      <select id="platform-bulk-members" multiple size="6" required></select>
+    </label>
+    <label class="field">
+      <span>角色</span>
+      <select id="platform-bulk-role">
+        <option value="viewer">viewer（只读）</option>
+        <option value="operator">operator（可处理告警）</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>数据范围</span>
+      <select id="platform-bulk-scope">
+        <option value="self">self（仅自己的账号）</option>
+        <option value="all">all（全部账号）</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>初始密码（至少 8 位）</span>
+      <input type="password" id="platform-bulk-password" minlength="8" autocomplete="new-password" required>
+    </label>
+    <div class="field">
+      <span>&nbsp;</span>
+      <div><button type="submit" class="secondary-button">批量创建</button></div>
+    </div>
+  </form>
+  <p class="muted small" id="platform-bulk-result" hidden></p>
 </section>
 
 <section class="card access-panel" data-panel="members" hidden>
@@ -103,6 +138,23 @@
       <span>学号（可选）</span>
       <input type="text" id="member-student-id" maxlength="64" autocomplete="off">
     </label>
+    <label class="field">
+      <span>课题组（可选）</span>
+      <input type="text" id="member-research-group" maxlength="64" placeholder="例如 视觉组">
+    </label>
+    <label class="field">
+      <span>年级（可选）</span>
+      <input type="text" id="member-cohort" maxlength="64" placeholder="例如 2024">
+    </label>
+    <label class="field">
+      <span>身份</span>
+      <select id="member-identity">
+        <option value="student">学生</option>
+        <option value="teacher">老师</option>
+        <option value="external">外部</option>
+        <option value="other">其他</option>
+      </select>
+    </label>
     <div class="field">
       <span>&nbsp;</span>
       <div><button type="submit" class="primary-button">新建成员</button></div>
@@ -119,6 +171,9 @@
         <tr>
           <th>姓名</th>
           <th>平台登录</th>
+          <th>课题组</th>
+          <th>年级</th>
+          <th>身份</th>
           <th>已关联账号</th>
           <th>状态</th>
           <th>别名</th>
@@ -164,6 +219,88 @@
     </table>
   </div>
   <p class="empty" id="link-empty" hidden>还没有服务器账号记录。</p>
+</section>
+
+<section class="card access-panel" data-panel="bulk" hidden>
+  <div class="section-head">
+    <h2>批量服务器账号</h2>
+    <span class="muted small">按主机和成员分类批量生成计划，逐步执行</span>
+  </div>
+  <p class="muted small">账号名优先使用手工覆盖、已关联账号、成员用户名别名。计划中的密码只用于本次创建，不会保存。</p>
+  <form class="settings-grid" id="bulk-form">
+    <label class="field">
+      <span>操作</span>
+      <select id="bulk-operation">
+        <option value="create">创建账号</option>
+        <option value="password">重置密码</option>
+        <option value="docker">加入 docker 组</option>
+        <option value="data">创建 /data 目录</option>
+        <option value="disable">停用账号</option>
+        <option value="enable">恢复账号</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>主机组（可选）</span>
+      <input type="text" id="bulk-host-group" maxlength="64" placeholder="例如 GPU 节点">
+    </label>
+    <label class="field">
+      <span>主机标签（可选）</span>
+      <input type="text" id="bulk-host-tag" maxlength="64" placeholder="例如 a100">
+    </label>
+    <label class="field">
+      <span>主机（可多选，留空则按组/标签）</span>
+      <select id="bulk-hosts" multiple size="4"></select>
+    </label>
+    <label class="field">
+      <span>成员身份（可选）</span>
+      <select id="bulk-identity">
+        <option value="">全部身份</option>
+        <option value="student">学生</option>
+        <option value="teacher">老师</option>
+        <option value="external">外部</option>
+        <option value="other">其他</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>年级（可选）</span>
+      <input type="text" id="bulk-cohort" maxlength="64" placeholder="例如 2024">
+    </label>
+    <label class="field">
+      <span>课题组（可选）</span>
+      <input type="text" id="bulk-research-group" maxlength="64" placeholder="例如 视觉组">
+    </label>
+    <label class="field">
+      <span>成员（可多选，留空则按分类）</span>
+      <select id="bulk-members" multiple size="6"></select>
+    </label>
+    <label class="field">
+      <span>密码（创建/重置时必填）</span>
+      <input type="password" id="bulk-password" minlength="8" autocomplete="new-password">
+    </label>
+    <label class="field inline">
+      <span>创建选项</span>
+      <label><input type="checkbox" id="bulk-with-docker" checked> 加入 docker</label>
+      <label><input type="checkbox" id="bulk-with-data" checked> 创建 /data</label>
+    </label>
+    <div class="field">
+      <span>&nbsp;</span>
+      <div><button type="submit" class="primary-button">生成批量计划</button></div>
+    </div>
+  </form>
+  <p class="muted small" id="bulk-summary" hidden></p>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr><th>主机</th><th>服务器账号</th><th>成员</th><th>状态</th></tr>
+      </thead>
+      <tbody id="bulk-plan-rows"></tbody>
+    </table>
+  </div>
+  <div class="access-toolbar">
+    <button type="button" class="primary-button" id="bulk-execute" hidden>执行批量计划</button>
+    <button type="button" class="secondary-button" id="bulk-reset" hidden>清空结果</button>
+  </div>
+  <p class="muted small" id="bulk-status" hidden></p>
 </section>
 {% endblock %}
 

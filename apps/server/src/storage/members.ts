@@ -10,6 +10,7 @@ import { nowIsoUtc } from './time';
 type SqliteDatabase = import('better-sqlite3').Database;
 
 export type MemberStatus = 'active' | 'disabled';
+export type MemberIdentity = 'student' | 'teacher' | 'external' | 'other';
 export type LinkStatus = 'unmatched' | 'auto' | 'confirmed' | 'conflict' | 'ignored';
 export type LinkSource = 'login' | 'alias' | 'email' | 'student_id' | 'manual' | 'system';
 
@@ -20,6 +21,9 @@ export interface MemberRow {
   email: string | null;
   student_id: string | null;
   note: string | null;
+  research_group: string | null;
+  cohort: string | null;
+  identity: MemberIdentity | null;
   created_at: string;
   updated_at: string;
 }
@@ -62,7 +66,8 @@ export type MembersErrorCode =
   | 'invalid_alias'
   | 'duplicate_alias'
   | 'not_found'
-  | 'invalid_link';
+  | 'invalid_link'
+  | 'invalid_classification';
 
 export class MembersError extends Error {
   readonly code: MembersErrorCode;
@@ -75,6 +80,7 @@ export class MembersError extends Error {
 
 const ALIAS_KINDS = new Set(['username', 'email', 'student_id', 'other']);
 const LINK_STATUSES: readonly LinkStatus[] = ['unmatched', 'auto', 'confirmed', 'conflict', 'ignored'];
+const MEMBER_IDENTITIES: readonly MemberIdentity[] = ['student', 'teacher', 'external', 'other'];
 
 const SYSTEM_ACCOUNTS = new Set([
   'root', 'daemon', 'bin', 'sys', 'sync', 'games', 'man', 'lp', 'mail', 'news', 'uucp',
@@ -100,6 +106,11 @@ function decodeMember(row: Record<string, unknown>): MemberRow {
     email: row.email == null ? null : String(row.email),
     student_id: row.student_id == null ? null : String(row.student_id),
     note: row.note == null ? null : String(row.note),
+    research_group: row.research_group == null ? null : String(row.research_group),
+    cohort: row.cohort == null ? null : String(row.cohort),
+    identity: MEMBER_IDENTITIES.includes(String(row.identity) as MemberIdentity)
+      ? String(row.identity) as MemberIdentity
+      : null,
     created_at: String(row.created_at ?? ''),
     updated_at: String(row.updated_at ?? ''),
   };
@@ -128,7 +139,14 @@ function decodeLink(row: Record<string, unknown>): ServerAccountLinkRow {
   };
 }
 
-export function listMembers(db: SqliteDatabase): MemberWithLogin[] {
+export interface MemberFilter {
+  identity?: MemberIdentity | null;
+  cohort?: string | null;
+  researchGroup?: string | null;
+  query?: string | null;
+}
+
+export function listMembers(db: SqliteDatabase, filter: MemberFilter = {}): MemberWithLogin[] {
   const rows = db.prepare(
     `SELECT m.*, w.username AS login_username,
        (SELECT COUNT(*) FROM server_account_links l
@@ -137,11 +155,32 @@ export function listMembers(db: SqliteDatabase): MemberWithLogin[] {
      LEFT JOIN web_users w ON w.member_id = m.id
      ORDER BY m.display_name COLLATE NOCASE, m.id`,
   ).all() as Array<Record<string, unknown>>;
-  return rows.map((row) => ({
-    ...decodeMember(row),
-    login_username: row.login_username == null ? null : String(row.login_username),
-    account_count: Number(row.account_count ?? 0),
-  }));
+  const needle = (filter.query ?? '').trim().toLowerCase();
+  const cohort = (filter.cohort ?? '').trim();
+  const researchGroup = (filter.researchGroup ?? '').trim();
+  return rows
+    .map((row) => ({
+      ...decodeMember(row),
+      login_username: row.login_username == null ? null : String(row.login_username),
+      account_count: Number(row.account_count ?? 0),
+    }))
+    .filter((member) => {
+      if (filter.identity && member.identity !== filter.identity) return false;
+      if (cohort && member.cohort !== cohort) return false;
+      if (researchGroup && member.research_group !== researchGroup) return false;
+      if (needle) {
+        const haystack = [
+          member.display_name,
+          member.email ?? '',
+          member.student_id ?? '',
+          member.research_group ?? '',
+          member.cohort ?? '',
+          member.login_username ?? '',
+        ].join(' ').toLowerCase();
+        if (!haystack.includes(needle)) return false;
+      }
+      return true;
+    });
 }
 
 export function getMember(db: SqliteDatabase, id: number): MemberRow | null {
@@ -155,6 +194,9 @@ export interface CreateMemberInput {
   studentId?: unknown;
   note?: unknown;
   status?: unknown;
+  researchGroup?: unknown;
+  cohort?: unknown;
+  identity?: unknown;
 }
 
 function validateDisplayName(value: unknown): string {
@@ -171,6 +213,23 @@ function optionalText(value: unknown): string | null {
   return text === '' ? null : text;
 }
 
+function optionalClassification(value: unknown, label: string): string | null {
+  const text = optionalText(value);
+  if (text !== null && text.length > 64) {
+    throw new MembersError('invalid_classification', `${label}不能超过 64 个字符`);
+  }
+  return text;
+}
+
+function memberIdentity(value: unknown): MemberIdentity | null {
+  const text = optionalText(value);
+  if (text === null) return null;
+  if (!MEMBER_IDENTITIES.includes(text as MemberIdentity)) {
+    throw new MembersError('invalid_classification', '成员身份无效');
+  }
+  return text as MemberIdentity;
+}
+
 export function createMember(db: SqliteDatabase, input: CreateMemberInput): MemberRow {
   const displayName = validateDisplayName(input.displayName);
   const status = input.status === undefined ? 'active' : memberStatus(input.status);
@@ -180,11 +239,19 @@ export function createMember(db: SqliteDatabase, input: CreateMemberInput): Memb
   const at = nowIsoUtc();
   const email = optionalText(input.email);
   const studentId = optionalText(input.studentId);
+  const researchGroup = optionalClassification(input.researchGroup, '课题组');
+  const cohort = optionalClassification(input.cohort, '年级');
+  const identity = memberIdentity(input.identity);
   const id = db.transaction(() => {
     const info = db.prepare(
-      `INSERT INTO members (display_name, status, email, student_id, note, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    ).run(displayName, status, email, studentId, optionalText(input.note), at, at);
+      `INSERT INTO members (
+         display_name, status, email, student_id, note,
+         research_group, cohort, identity, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      displayName, status, email, studentId, optionalText(input.note),
+      researchGroup, cohort, identity, at, at,
+    );
     const memberId = Number(info.lastInsertRowid);
     const alias = db.prepare(
       `INSERT OR IGNORE INTO member_aliases (member_id, kind, value, normalized, created_at)
@@ -203,6 +270,9 @@ export interface UpdateMemberInput {
   studentId?: unknown;
   note?: unknown;
   status?: unknown;
+  researchGroup?: unknown;
+  cohort?: unknown;
+  identity?: unknown;
 }
 
 export function updateMember(db: SqliteDatabase, id: number, input: UpdateMemberInput): MemberRow {
@@ -213,15 +283,27 @@ export function updateMember(db: SqliteDatabase, id: number, input: UpdateMember
   if (input.status !== undefined && input.status !== 'active' && input.status !== 'disabled') {
     throw new MembersError('invalid_status', '成员状态无效');
   }
+  const researchGroup = input.researchGroup === undefined
+    ? current.research_group
+    : optionalClassification(input.researchGroup, '课题组');
+  const cohort = input.cohort === undefined
+    ? current.cohort
+    : optionalClassification(input.cohort, '年级');
+  const identity = input.identity === undefined ? current.identity : memberIdentity(input.identity);
   db.prepare(
-    `UPDATE members SET display_name = ?, status = ?, email = ?, student_id = ?, note = ?, updated_at = ?
-     WHERE id = ?`,
+    `UPDATE members
+        SET display_name = ?, status = ?, email = ?, student_id = ?, note = ?,
+            research_group = ?, cohort = ?, identity = ?, updated_at = ?
+      WHERE id = ?`,
   ).run(
     displayName,
     status,
     input.email === undefined ? current.email : optionalText(input.email),
     input.studentId === undefined ? current.student_id : optionalText(input.studentId),
     input.note === undefined ? current.note : optionalText(input.note),
+    researchGroup,
+    cohort,
+    identity,
     nowIsoUtc(),
     id,
   );
@@ -242,6 +324,22 @@ export function deleteMember(db: SqliteDatabase, id: number): void {
     db.prepare('DELETE FROM members WHERE id = ?').run(id);
   });
   tx();
+}
+
+/** Login names and username aliases that may be used as Linux account names. */
+export function listMemberUsernames(db: SqliteDatabase, memberId: number): string[] {
+  const names: string[] = [];
+  const login = db.prepare('SELECT username FROM web_users WHERE member_id = ?').get(memberId) as
+    | { username?: string }
+    | undefined;
+  if (login?.username) names.push(String(login.username));
+  const aliases = db.prepare(
+    "SELECT value FROM member_aliases WHERE member_id = ? AND kind = 'username' ORDER BY id",
+  ).all(memberId) as Array<{ value?: string }>;
+  for (const alias of aliases) {
+    if (alias.value) names.push(String(alias.value));
+  }
+  return Array.from(new Set(names.map((name) => name.trim()).filter(Boolean)));
 }
 
 export function listMemberAliases(db: SqliteDatabase, memberId: number): MemberAliasRow[] {
