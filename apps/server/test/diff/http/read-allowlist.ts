@@ -35,6 +35,13 @@
  * identical to the Python oracle.
  */
 export const ALLOWED_DIFFS: Record<string, string[]> = {
+  '/api/overview': [
+    // P1 collection-timing enrichment: each host row carries the summed stage
+    // duration, the slowest stage and the failed-stage count from the latest
+    // snapshot. These are additive Node-only keys; the frozen Python oracle
+    // predates per-stage timings.
+    'additive Node-only `collection_ms` / `collection_slowest_stage` / `collection_failed_stages` host fields',
+  ],
   '/api/alerts': [
     // Round 1 additive key: `notifications.desktop` tells the desktop shell
     // whether native notifications are enabled. The frozen Python oracle

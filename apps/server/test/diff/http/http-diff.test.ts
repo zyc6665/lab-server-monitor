@@ -104,7 +104,16 @@ const MATRIX: EndpointSpec[] = [
     skipContentType: true,
   },
   // --- authenticated JSON APIs ---
-  { name: 'get_overview', method: 'GET', path: '/api/overview', auth: true, capture: 'json' },
+  {
+    name: 'get_overview',
+    method: 'GET',
+    path: '/api/overview',
+    auth: true,
+    capture: 'json',
+    knownDifference:
+      'Node adds per-host `collection_ms`, `collection_slowest_stage` and '
+      + '`collection_failed_stages` from the latest stage timings; the frozen Python oracle predates per-stage timing.',
+  },
   { name: 'get_overview_capacity', method: 'GET', path: '/api/overview/capacity?days=30', auth: true, capture: 'json' },
   { name: 'get_overview_history', method: 'GET', path: '/api/overview/history?range=24h', auth: true, capture: 'json' },
   {

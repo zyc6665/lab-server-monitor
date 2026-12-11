@@ -81,7 +81,7 @@
         <tr>
           <th data-sort-key="name">名称</th><th data-sort-key="host">地址</th><th data-sort-key="group">分组</th><th data-sort-key="owner">负责人</th><th data-sort-key="status">状态</th><th data-sort-key="alerts" class="col-alerts" title="该主机当前未确认的告警数">告警</th>
           <th data-sort-key="cpu">CPU</th><th data-sort-key="memory">内存</th><th data-sort-key="disk" title="df -hP 读取的根分区等挂载点最高使用率，不是账号目录 du">文件系统使用率（df）</th><th data-sort-key="gpu">GPU 显存</th><th data-sort-key="users">登录用户</th>
-          <th data-sort-key="checks">检查</th><th data-sort-key="health" title="storcli 读到的物理盘与阵列健康">阵列健康</th><th data-sort-key="collected">采集时间</th><th>操作</th>
+          <th data-sort-key="checks">检查</th><th data-sort-key="health" title="storcli 读到的物理盘与阵列健康">阵列健康</th><th data-sort-key="collected">采集时间</th><th data-sort-key="collection" title="最近一次采集全部阶段的耗时总和，点开主机可看各阶段">采集耗时</th><th>操作</th>
         </tr>
       </thead>
       <tbody id="host-table-body">
@@ -113,6 +113,7 @@
             <span class="health-counts">健康 {{ host.disk_health.healthy }} · 告警 {{ host.disk_health.warning }} · 严重 {{ host.disk_health.critical }}</span>
           </td>
           <td class="mono"{% if host.collected_at %} title="{{ host.collected_at }}"{% endif %}>{{ host.collected_at|stamp }}</td>
+          <td class="mono"{% if host.collection_slowest_stage %} title="最慢阶段：{{ host.collection_slowest_stage }}"{% endif %}>{% if host.collection_ms is not none %}{{ host.collection_ms }} ms{% if host.collection_failed_stages %} · {{ host.collection_failed_stages }} 失败{% endif %}{% else %}—{% endif %}</td>
           <td class="host-actions">
             <button type="button" class="btn-link host-collect" data-host-name="{{ host.name }}">采集</button>
             <a class="btn-link terminal-link" href="/terminal?host={{ host.name|urlencode }}">终端</a>

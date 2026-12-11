@@ -198,6 +198,9 @@ function buildApp(renderer: ReturnType<typeof createTemplating>): Express {
           checks: { ok: 4, total: 5, failed: 1, unknown: 0 },
           disk_health: { status: 'healthy', healthy: 2, warning: 0, critical: 0 },
           collected_at: '2024-03-05T07:08:09',
+          collection_ms: 4321,
+          collection_slowest_stage: 'docker_containers',
+          collection_failed_stages: 0,
         },
       ],
       summary: { online: 1, offline: 0 },
@@ -277,6 +280,9 @@ describe('template smoke: hosts.html', () => {
     expect(res.text).toContain('在线');
     expect(res.text).toContain('data-tags="prod|gpu"');
     expect(res.text).toContain('4/5');
+    expect(res.text).toContain('采集耗时');
+    expect(res.text).toContain('4321 ms');
+    expect(res.text).toContain('最慢阶段：docker_containers');
   });
 });
 

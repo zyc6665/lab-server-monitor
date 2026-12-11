@@ -128,14 +128,25 @@
 </section>
 
 <section class="card" id="host-stage-timings" data-host-panel="overview">
-  <details class="stage-timings">
+  {% set timing = detail.stage_timing_summary or {} %}
+  <details class="stage-timings" open>
     <summary class="section-head">
       <h2>采集耗时</h2>
-      <span class="muted">{% if detail.stage_timings and detail.stage_timings|length %}{{ detail.stage_timings|length }} 个阶段{% else %}暂无{% endif %}</span>
+      <span class="stage-timing-summary">
+        {% if detail.stage_timings and detail.stage_timings|length %}
+        <span class="stage-timing-chip">总计 <strong>{{ timing.total_ms or 0 }}</strong> ms</span>
+        {% if timing.slowest_stage %}<span class="stage-timing-chip">最慢 <span class="mono">{{ timing.slowest_stage }}</span> {{ timing.slowest_ms or 0 }} ms</span>{% endif %}
+        {% if timing.failed %}<span class="stage-timing-chip is-failed">{{ timing.failed }} 个失败</span>{% endif %}
+        {% if timing.slow %}<span class="stage-timing-chip is-slow">{{ timing.slow }} 个慢阶段</span>{% endif %}
+        {% else %}
+        <span class="muted">暂无</span>
+        {% endif %}
+      </span>
     </summary>
     {% if detail.stage_timings and detail.stage_timings|length %}
+    <p class="muted stage-timing-help">单阶段耗时达到 {{ detail.stage_timing_slow_threshold_ms }} ms 标记为慢阶段；条形长度相对本次最慢阶段。</p>
     <div class="table-wrap">
-      <table class="data-table">
+      <table class="data-table stage-timing-table">
         <thead>
           <tr><th>阶段</th><th>耗时</th><th>状态</th><th>错误</th></tr>
         </thead>
@@ -143,7 +154,12 @@
           {% for row in detail.stage_timings %}
           <tr>
             <td class="mono">{{ row.stage or '—' }}</td>
-            <td class="mono">{{ '%.0f'|format(row.ms) }} ms</td>
+            <td class="stage-timing-cell">
+              <span class="mono stage-timing-value">{{ '%.0f'|format(row.ms) }} ms</span>
+              <span class="stage-timing-track" aria-hidden="true">
+                <span class="stage-timing-fill{% if not row.ok %} is-failed{% elif row.ms >= detail.stage_timing_slow_threshold_ms %} is-slow{% endif %}" style="width: {{ 0 if not timing.max_ms else (row.ms / timing.max_ms * 100) }}%"></span>
+              </span>
+            </td>
             <td>{% if row.ok %}<span class="status status-ok">正常</span>{% else %}<span class="status status-failed">失败</span>{% endif %}</td>
             <td class="mono">{{ row.error or '—' }}</td>
           </tr>

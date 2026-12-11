@@ -14,6 +14,7 @@ export function hostSortValue(host, key) {
   }
   if (key === 'group') { return String(host.group || '未分组').toLowerCase(); }
   if (key === 'collected') { return String(host.collected_at || ''); }
+  if (key === 'collection') { return host.collection_ms == null ? NaN : Number(host.collection_ms); }
   return String(host[key] || '').toLowerCase();
 }
 

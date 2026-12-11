@@ -624,6 +624,7 @@ interface HostRowInput {
   checks: Obj;
   spark: SparklineSeries | undefined;
   collectionUptime: Obj;
+  stageTimings?: StageTimingRow[];
 }
 
 function hostRow(input: HostRowInput): Obj {
@@ -631,6 +632,8 @@ function hostRow(input: HostRowInput): Obj {
     cpu: [...(input.spark?.cpu ?? [])],
     memory: [...(input.spark?.memory ?? [])],
   };
+  const collectionSummary = summarizeStageTimings(input.stageTimings ?? []);
+  const collectionMs = (input.stageTimings?.length ?? 0) > 0 ? collectionSummary.total_ms : null;
   const metrics = asObj(input.snapshot?.metrics);
   const containerCount = asArray(metrics.containers).length;
   const temperatureC = hottestTemperature(metrics);
@@ -664,6 +667,9 @@ function hostRow(input: HostRowInput): Obj {
       temperature_c: temperatureC,
       gpu_memory: gpuTotals,
       collection_uptime: input.collectionUptime,
+      collection_ms: collectionMs,
+      collection_slowest_stage: collectionSummary.slowest_stage,
+      collection_failed_stages: collectionSummary.failed,
       ...meta,
     };
   }
@@ -684,6 +690,9 @@ function hostRow(input: HostRowInput): Obj {
     temperature_c: temperatureC,
     gpu_memory: gpuTotals,
     collection_uptime: input.collectionUptime,
+    collection_ms: collectionMs,
+    collection_slowest_stage: collectionSummary.slowest_stage,
+    collection_failed_stages: collectionSummary.failed,
     ...meta,
   };
 }
@@ -905,6 +914,7 @@ export function buildOverview(
   } catch {
     sampleCounts = {};
   }
+  const stageTimingsByHost = fetchAllHostStageTimings(db);
   const expectedPolls = Math.max(
     1,
     Math.trunc((24 * 3600) / Math.max(60, Math.trunc(settings.pollIntervalSeconds || 600))),
@@ -968,6 +978,7 @@ export function buildOverview(
           samples: sampleCounts[hostName] ?? 0,
           expected: expectedPolls,
         },
+        stageTimings: stageTimingsByHost.get(hostName) ?? [],
       }),
     );
   }
@@ -1073,6 +1084,47 @@ export interface StageTimingRow {
   error?: string;
 }
 
+export interface StageTimingSummary {
+  total_ms: number;
+  max_ms: number;
+  slowest_stage: string | null;
+  slowest_ms: number;
+  failed: number;
+  slow: number;
+}
+
+/** A stage at or above this wall-clock time is highlighted as slow. */
+export const STAGE_SLOW_THRESHOLD_MS = 1000;
+
+function summarizeStageTimings(rows: StageTimingRow[]): StageTimingSummary {
+  let total = 0;
+  let max = 0;
+  let slowest: string | null = null;
+  let failed = 0;
+  let slow = 0;
+  for (const row of rows) {
+    total += row.ms;
+    if (row.ms > max) {
+      max = row.ms;
+      slowest = row.stage;
+    }
+    if (!row.ok) {
+      failed += 1;
+    }
+    if (row.ms >= STAGE_SLOW_THRESHOLD_MS) {
+      slow += 1;
+    }
+  }
+  return {
+    total_ms: Math.round(total),
+    max_ms: Math.round(max),
+    slowest_stage: slowest,
+    slowest_ms: Math.round(max),
+    failed,
+    slow,
+  };
+}
+
 interface HostDetail {
   name: string;
   host: string | undefined;
@@ -1093,6 +1145,8 @@ interface HostDetail {
   collection_uptime: CollectionUptime;
   uptime_strip: UptimeStrip;
   stage_timings: StageTimingRow[];
+  stage_timing_summary: StageTimingSummary;
+  stage_timing_slow_threshold_ms: number;
   diagnostics: DiagnosticRow[];
   diagnostics_summary: DiagnosticsSummary;
   alert_days: AlertDay[];
@@ -1448,6 +1502,7 @@ export function buildHostDetail(
     precomputed.uptimeStrip ?? fetchHostUptimeStrip(db, name, { hours: 24, bucketMinutes: 15 });
   // P1-1: Node-only per-stage collection timings; legacy snapshots → [].
   const stageTimings = precomputed.stageTimings ?? readHostStageTimings(db, name);
+  const stageTimingSummary = summarizeStageTimings(stageTimings);
 
   const detail: HostDetail = {
     name,
@@ -1472,6 +1527,8 @@ export function buildHostDetail(
     },
     uptime_strip: uptimeStrip,
     stage_timings: stageTimings,
+    stage_timing_summary: stageTimingSummary,
+    stage_timing_slow_threshold_ms: STAGE_SLOW_THRESHOLD_MS,
     diagnostics: [],
     diagnostics_summary: { crit: 0, warn: 0, ok: 0, attention: 0 },
     alert_days: [],

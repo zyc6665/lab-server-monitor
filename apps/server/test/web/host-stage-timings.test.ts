@@ -155,6 +155,14 @@ describe('buildHostDetail — stage_timings (P1-1)', () => {
       { stage: 'kernel', ms: 8, ok: false, error: 'command exited 2' },
       { stage: 'uptime', ms: 3, ok: false },
     ]);
+    expect(detail.stage_timing_summary).toEqual({
+      total_ms: 23,
+      max_ms: 12,
+      slowest_stage: 'hostname',
+      slowest_ms: 12,
+      failed: 2,
+      slow: 0,
+    });
   });
 
   it('also accepts the snake_case stage_timings storage spelling', () => {
@@ -250,6 +258,18 @@ function hostFixture(stageTimings: Obj[] | undefined): Record<string, unknown> {
   };
   if (stageTimings !== undefined) {
     detail.stage_timings = stageTimings;
+    const rows = stageTimings as Array<{ stage: string; ms: number; ok: boolean }>;
+    const max = rows.reduce((value, row) => Math.max(value, Number(row.ms) || 0), 0);
+    const slowest = rows.find((row) => Number(row.ms) === max);
+    detail.stage_timing_summary = {
+      total_ms: rows.reduce((sum, row) => sum + (Number(row.ms) || 0), 0),
+      max_ms: max,
+      slowest_stage: slowest ? slowest.stage : null,
+      slowest_ms: max,
+      failed: rows.filter((row) => !row.ok).length,
+      slow: rows.filter((row) => Number(row.ms) >= 1000).length,
+    };
+    detail.stage_timing_slow_threshold_ms = 1000;
   }
   return {
     active_page: 'hosts',
@@ -269,12 +289,27 @@ describe('render: host.html — 采集耗时', () => {
     ]));
 
     expect(html).toContain('采集耗时');
-    expect(html).toContain('2 个阶段');
+    expect(html).toContain('总计');
+    expect(html).toContain('<strong>20</strong> ms');
+    expect(html).toContain('最慢');
     expect(html).toContain('hostname');
     expect(html).toContain('12 ms');
+    expect(html).toContain('stage-timing-fill');
     expect(html).toContain('status-ok');
     expect(html).toContain('status-failed');
     expect(html).toContain('command exited 2');
+  });
+
+  it('highlights slow and failed stages with proportional bars', () => {
+    const html = renderer.render('host.html', hostFixture([
+      { stage: 'docker_containers', ms: 1200, ok: true },
+      { stage: 'kernel', ms: 300, ok: false, error: 'command exited 2' },
+    ]));
+
+    expect(html).toContain('1 个慢阶段');
+    expect(html).toContain('1 个失败');
+    expect(html).toContain('stage-timing-fill is-slow');
+    expect(html).toContain('stage-timing-fill is-failed');
   });
 
   it('renders the muted empty line when there are no timings', () => {

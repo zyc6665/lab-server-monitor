@@ -4847,3 +4847,35 @@ html[data-theme="dark"] .group-summary-cpu.is-critical { color: var(--danger-tex
 @media (max-width: 520px) {
   .ops-stat-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Collection stage timings ------------------------------------------------ */
+.stage-timing-summary { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.stage-timing-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--surface-hover);
+  color: var(--muted);
+  font-size: 12px;
+}
+.stage-timing-chip strong { color: var(--text); }
+.stage-timing-chip.is-slow { background: var(--warn-soft); color: var(--warn); }
+.stage-timing-chip.is-failed { background: var(--danger-soft); color: var(--danger); }
+.stage-timing-help { margin: 10px 0 12px; }
+.stage-timing-cell { min-width: 190px; }
+.stage-timing-value { display: inline-block; min-width: 64px; }
+.stage-timing-track {
+  display: inline-block;
+  width: calc(100% - 74px);
+  height: 8px;
+  margin-left: 8px;
+  overflow: hidden;
+  vertical-align: middle;
+  border-radius: 999px;
+  background: var(--border-soft);
+}
+.stage-timing-fill { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.stage-timing-fill.is-slow { background: var(--warn); }
+.stage-timing-fill.is-failed { background: var(--danger); }
