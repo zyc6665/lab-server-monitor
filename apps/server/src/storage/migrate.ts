@@ -228,6 +228,13 @@ export function migrateLegacy(
       db.exec(statement);
     }
 
+    // Step 3g: schema v10 session revocation version.
+    const sessionColumns = tableColumns(db, 'web_users');
+    if (sessionColumns.size > 0 && !sessionColumns.has('session_version')) {
+      db.exec('ALTER TABLE web_users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 1');
+      addedColumns.push('web_users.session_version');
+    }
+
     // Step 4: rebuild host_daily_summary when it lacks `tz` (base.py:568).
     const dailyColumns = tableColumns(db, 'host_daily_summary');
     if (dailyColumns.size > 0 && !dailyColumns.has('tz')) {

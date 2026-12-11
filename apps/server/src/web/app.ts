@@ -26,6 +26,7 @@ import { DEFAULT_SESSION_LIFETIME_HOURS, SessionManager, resolveSessionSecret } 
 import { setupGuard } from './middleware/setup-guard';
 import { csrf } from './middleware/csrf';
 import { auth } from './middleware/auth';
+import { validateSessionUser } from '../auth/session';
 import { registerOpsMiddleware } from './ops-middleware';
 import { usermode, type ViewMode } from './middleware/usermode';
 import { roleGate, scopeGate } from './middleware/authorize';
@@ -205,7 +206,10 @@ export function createWebApp(options: CreateWebAppOptions): Express {
   // unblocks the same app instance (the Python oracle reads it dynamically too).
   app.use(setupGuard({ required: () => publicSettings(db).setup_required === true }));
   app.use(csrf(session));
-  app.use(auth(session, { enabled: resolved.authEnabled }));
+  app.use(auth(session, {
+    enabled: resolved.authEnabled,
+    validateSession: (data) => validateSessionUser(db, data),
+  }));
   app.use(usermode({ mode: resolved.mode }));
   // Scope first: a self member hitting an admin page is redirected to /my,
   // while a fleet-wide viewer still hits the role gate below.

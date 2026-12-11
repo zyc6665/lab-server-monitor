@@ -380,7 +380,7 @@ export function registerAuthRoutes(app: Express, deps: AuthRouteDeps): void {
     const username = field(body, 'username');
     const password = field(body, 'password');
 
-    let authenticated: { username: string; role: 'admin' | 'operator' | 'viewer'; user_id?: number; member_id?: number | null; scope?: 'all' | 'self' } | null = null;
+    let authenticated: { username: string; role: 'admin' | 'operator' | 'viewer'; user_id?: number; member_id?: number | null; scope?: 'all' | 'self'; session_version?: number } | null = null;
     if (authEnabled(req)) {
       const webUser = findWebUser(db, username);
       if (webUser) {
@@ -394,6 +394,7 @@ export function registerAuthRoutes(app: Express, deps: AuthRouteDeps): void {
             user_id: verified.id,
             member_id: verified.member_id,
             scope: verified.role === 'viewer' ? 'self' : verified.scope,
+            session_version: verified.session_version,
           };
         }
       } else if (verifyAdminCredential(db, username, password)) {

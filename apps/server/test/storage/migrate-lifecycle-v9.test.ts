@@ -33,10 +33,10 @@ describe('account lifecycle schema v9 migration', () => {
 
     const result = await migrateWithBackup(dbPath, db);
     expect(result.backedUp).toBe(true);
-    expect(result.userVersion).toBe(9);
+    expect(result.userVersion).toBe(10);
     const webColumns = (db.pragma('table_info(web_users)') as Array<{ name: string }>).map((column) => column.name);
     const linkColumns = (db.pragma('table_info(server_account_links)') as Array<{ name: string }>).map((column) => column.name);
-    expect(webColumns).toContain('expires_at');
+    expect(webColumns).toEqual(expect.arrayContaining(['expires_at', 'session_version']));
     expect(linkColumns).toEqual(expect.arrayContaining(['expires_at', 'disabled_at', 'disabled_reason', 'disabled_by']));
     const indexes = (db.prepare(
       "SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_%expiry' ORDER BY name",

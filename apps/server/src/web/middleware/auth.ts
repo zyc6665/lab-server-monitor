@@ -11,12 +11,14 @@
  */
 import type { RequestHandler } from 'express';
 
-import type { SessionManager } from '../session';
+import type { SessionData, SessionManager } from '../session';
 import { isApiRequest, isStaticRequest } from './paths';
 
 export interface AuthOptions {
   /** Whether dashboard authentication is enabled (`dashboard.auth.enabled`). */
   enabled: boolean;
+  /** Optional live-account check; false clears the cookie and forces re-login. */
+  validateSession?: (session: SessionData) => boolean;
 }
 
 /** Paths that must remain reachable before login. */
@@ -33,9 +35,17 @@ export function auth(session: SessionManager, options: AuthOptions): RequestHand
     if (exempt.has(path) || isStaticRequest(path)) {
       return next();
     }
-    if (session.getSession(req)?.logged_in !== true) {
+    const data = session.getSession(req);
+    if (data?.logged_in !== true) {
       if (isApiRequest(path)) {
         return res.status(401).json({ error: 'unauthorized' });
+      }
+      return res.redirect('/login');
+    }
+    if (options.validateSession && !options.validateSession(data)) {
+      session.clearSession(res);
+      if (isApiRequest(path)) {
+        return res.status(401).json({ error: 'session_revoked' });
       }
       return res.redirect('/login');
     }

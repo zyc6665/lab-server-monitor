@@ -21,6 +21,7 @@ vi.mock('../../src/storage/dpapi', () => ({
 
 import { createWebApp } from '../../src/web/app';
 import { registerAuthRoutes, setAdminPassword } from '../../src/web/routes/auth';
+import { createWebUser, updateWebUser } from '../../src/auth/users';
 import { verifyPassword } from '../../src/web/security/password';
 import type { SessionManager } from '../../src/web/session';
 import { SECRET_ADMIN } from '../../src/config/secrets';
@@ -214,6 +215,29 @@ describe('auth routes', () => {
     const who = await request(app).get('/api/whoami').set('Cookie', cookie);
     expect(who.status).toBe(200);
     expect(who.body).toEqual({ username: 'admin' });
+  });
+
+  it('revokes an existing cookie when the account is disabled', async () => {
+    const fresh = freshDb();
+    seedAdmin(fresh, 'admin', CORRECT);
+    const ops = createWebUser(fresh.db, {
+      username: 'ops',
+      password: NEW_PASSWORD,
+      role: 'operator',
+    });
+    const app = makeApp(fresh);
+    const login = await request(app)
+      .post('/login')
+      .type('form')
+      .send({ username: 'ops', 'password': NEW_PASSWORD });
+    expect(login.status).toBe(302);
+    const cookie = sessionCookieFrom(login);
+    await request(app).get('/api/whoami').set('Cookie', cookie).expect(200);
+
+    updateWebUser(fresh.db, ops.id, { disabled: true });
+    const revoked = await request(app).get('/api/whoami').set('Cookie', cookie);
+    expect(revoked.status).toBe(401);
+    expect(revoked.body).toEqual({ error: 'session_revoked' });
   });
 
   it('only marks the session cookie Secure when explicitly configured', async () => {

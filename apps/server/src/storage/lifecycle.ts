@@ -94,7 +94,7 @@ export function expirePlatformAccounts(
   const today = todayIso(options.now);
   try {
     const result = db.prepare(
-      `UPDATE web_users SET disabled = 1
+      `UPDATE web_users SET disabled = 1, session_version = session_version + 1
         WHERE disabled = 0 AND expires_at IS NOT NULL AND date(expires_at) <= date(?)`,
     ).run(today);
     return result.changes;

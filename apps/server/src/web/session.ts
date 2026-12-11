@@ -45,6 +45,8 @@ export interface SessionData {
   member_id?: number | null;
   /** Data scope (`all` fleet or `self` linked accounts). */
   scope?: 'all' | 'self';
+  /** Bumped whenever the account is disabled, re-roled or its password changes. */
+  session_version?: number;
   [key: string]: unknown;
 }
 

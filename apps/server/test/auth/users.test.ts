@@ -41,6 +41,7 @@ describe('web_users', () => {
         must_change_password: 0,
         last_login_at: null,
         expires_at: null,
+        session_version: 1,
       },
     ]);
     expect(findWebUser(db, 'root')?.iterations).toBe(10);

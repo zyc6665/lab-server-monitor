@@ -36,7 +36,7 @@ describe('members schema v7 migration', () => {
 
     const result = await migrateWithBackup(dbPath, db);
     expect(result.backedUp).toBe(true);
-    expect(result.userVersion).toBe(9);
+    expect(result.userVersion).toBe(10);
     const user = db.prepare('SELECT username, member_id, scope, must_change_password, last_login_at FROM web_users').get() as {
       username: string;
       member_id: number;

@@ -27,6 +27,7 @@ export interface WebUserRow {
   must_change_password: number;
   last_login_at: string | null;
   expires_at: string | null;
+  session_version: number;
   created_at: string;
 }
 
@@ -74,13 +75,14 @@ function decode(row: Record<string, unknown>): WebUserRow {
     must_change_password: Number(row.must_change_password ?? 0),
     last_login_at: row.last_login_at == null ? null : String(row.last_login_at),
     expires_at: row.expires_at == null ? null : String(row.expires_at),
+    session_version: Number(row.session_version ?? 1),
     created_at: String(row.created_at ?? ''),
   };
 }
 
 export function listWebUsers(db: SqliteDatabase): WebUserRow[] {
   const rows = db
-    .prepare('SELECT id, username, role, disabled, member_id, scope, must_change_password, last_login_at, expires_at, created_at FROM web_users ORDER BY username')
+    .prepare('SELECT id, username, role, disabled, member_id, scope, must_change_password, last_login_at, expires_at, session_version, created_at FROM web_users ORDER BY username')
     .all() as Array<Record<string, unknown>>;
   return rows.map(decode);
 }
@@ -94,7 +96,7 @@ export interface WebUserCredentialRow extends WebUserRow {
 export function findWebUser(db: SqliteDatabase, username: string): WebUserCredentialRow | null {
   const row = db
     .prepare(
-      'SELECT id, username, password_hash, salt, iterations, role, disabled, member_id, scope, must_change_password, last_login_at, expires_at, created_at FROM web_users WHERE username = ?',
+      'SELECT id, username, password_hash, salt, iterations, role, disabled, member_id, scope, must_change_password, last_login_at, expires_at, session_version, created_at FROM web_users WHERE username = ?',
     )
     .get(username) as Record<string, unknown> | undefined;
   if (!row) return null;
@@ -108,7 +110,7 @@ export function findWebUser(db: SqliteDatabase, username: string): WebUserCreden
 
 export function getWebUser(db: SqliteDatabase, id: number): WebUserRow | null {
   const row = db
-    .prepare('SELECT id, username, role, disabled, member_id, scope, must_change_password, last_login_at, expires_at, created_at FROM web_users WHERE id = ?')
+    .prepare('SELECT id, username, role, disabled, member_id, scope, must_change_password, last_login_at, expires_at, session_version, created_at FROM web_users WHERE id = ?')
     .get(id) as Record<string, unknown> | undefined;
   return row ? decode(row) : null;
 }
@@ -237,9 +239,11 @@ export function updateWebUser(
 
   const assignments = ['role = ?', 'disabled = ?'];
   const values: Array<string | number | null> = [nextRole, nextDisabled ? 1 : 0];
+  let bumpSessionVersion = nextRole !== current.role || nextDisabled !== (current.disabled !== 0);
   if (input.scope !== undefined || nextScope !== current.scope) {
     assignments.push('scope = ?');
     values.push(nextScope);
+    bumpSessionVersion = bumpSessionVersion || nextScope !== current.scope;
   }
   if (input.memberId !== undefined) {
     const memberId = input.memberId === null ? null : Number(input.memberId);
@@ -255,6 +259,7 @@ export function updateWebUser(
     }
     assignments.push('member_id = ?');
     values.push(memberId);
+    bumpSessionVersion = bumpSessionVersion || memberId !== current.member_id;
   }
   if (input.expiresAt !== undefined) {
     let expiresAt: string | null;
@@ -275,7 +280,9 @@ export function updateWebUser(
     const hashed = hashPassword(password);
     assignments.push('password_hash = ?', 'salt = ?', 'iterations = ?', 'must_change_password = 0');
     values.push(hashed.hash, hashed.salt, hashed.iterations);
+    bumpSessionVersion = true;
   }
+  if (bumpSessionVersion) assignments.push('session_version = session_version + 1');
   values.push(id);
   db.prepare(`UPDATE web_users SET ${assignments.join(', ')} WHERE id = ?`).run(...values);
   return getWebUser(db, id) as WebUserRow;
@@ -314,6 +321,7 @@ export function verifyWebUser(
     must_change_password: row.must_change_password,
     last_login_at: row.last_login_at,
     expires_at: row.expires_at,
+    session_version: row.session_version,
     created_at: row.created_at,
   };
 }
@@ -343,7 +351,7 @@ export function syncAdminCredential(
   const existing = findWebUser(db, username);
   if (existing) {
     db.prepare(
-      "UPDATE web_users SET password_hash = ?, salt = ?, iterations = ?, role = 'admin', disabled = 0 WHERE id = ?",
+      "UPDATE web_users SET password_hash = ?, salt = ?, iterations = ?, role = 'admin', disabled = 0, session_version = session_version + 1 WHERE id = ?",
     ).run(hashed.hash, hashed.salt, hashed.iterations, existing.id);
     return;
   }
