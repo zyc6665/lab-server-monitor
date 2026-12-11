@@ -26,7 +26,7 @@ type SqliteDatabase = import('better-sqlite3').Database;
  * Node-side initial version (the full 20-table DDL below). Task 3's migration
  * runner bumps it when a legacy database is upgraded.
  */
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 /**
  * Every `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS` statement
@@ -61,6 +61,17 @@ export const MEMBER_INDEX_STATEMENTS: string[] = [
     ON server_account_links(member_id);`,
   `CREATE INDEX IF NOT EXISTS idx_server_account_links_status
     ON server_account_links(status);`,
+];
+
+/**
+ * Indexes that depend on schema-v9 lifecycle columns. Executed after the
+ * expiry columns are added so a v8 database can migrate in place.
+ */
+export const LIFECYCLE_INDEX_STATEMENTS: string[] = [
+  `CREATE INDEX IF NOT EXISTS idx_server_account_links_expiry
+    ON server_account_links(expires_at);`,
+  `CREATE INDEX IF NOT EXISTS idx_web_users_expiry
+    ON web_users(expires_at);`,
 ];
 
 export const CREATE_STATEMENTS: string[] = [
@@ -474,6 +485,10 @@ export const CREATE_STATEMENTS: string[] = [
     updated_at TEXT NOT NULL,
     confirmed_by TEXT,
     confirmed_at TEXT,
+    expires_at TEXT,
+    disabled_at TEXT,
+    disabled_reason TEXT,
+    disabled_by TEXT,
     UNIQUE(host_name, username)
 );`,
   `CREATE TABLE IF NOT EXISTS web_users (
@@ -488,6 +503,7 @@ export const CREATE_STATEMENTS: string[] = [
     scope TEXT NOT NULL DEFAULT 'all',
     must_change_password INTEGER NOT NULL DEFAULT 0,
     last_login_at TEXT,
+    expires_at TEXT,
     created_at TEXT NOT NULL
 );`,
   `CREATE INDEX IF NOT EXISTS idx_web_users_username
@@ -541,6 +557,9 @@ export function initSchema(db: SqliteDatabase, opts: InitSchemaOptions = {}): vo
       db.exec(statement);
     }
     for (const statement of MEMBER_INDEX_STATEMENTS) {
+      db.exec(statement);
+    }
+    for (const statement of LIFECYCLE_INDEX_STATEMENTS) {
       db.exec(statement);
     }
     db.pragma(`user_version = ${SCHEMA_VERSION}`);

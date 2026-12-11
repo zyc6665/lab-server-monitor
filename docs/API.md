@@ -3,7 +3,7 @@
 > 自动生成，请勿手工编辑。运行 `pnpm --filter servermonitor-backend run api:doc` 重新生成。
 > 端点注册表来源：`apps/server/src/web/routes/registry.ts`。
 
-- API 端点：107 个
+- API 端点：111 个
 - 页面路由：23 个
 - 运行时可通过 `GET /api/system/endpoints` 获取 JSON 版本。
 
@@ -83,6 +83,10 @@
 | `api_access_link_ignore` | `/api/access/links/ignore` |
 | `api_access_link_unlink` | `/api/access/links/unlink` |
 | `api_access_links_reconcile` | `/api/access/links/reconcile` |
+| `api_access_link_disable` | `/api/access/links/disable` |
+| `api_access_link_enable` | `/api/access/links/enable` |
+| `api_access_lifecycle` | `/api/access/lifecycle` |
+| `api_access_lifecycle_expire` | `/api/access/lifecycle/expire` |
 | `api_access_options` | `/api/access/options` |
 | `api_system_audit` | `/api/system/audit` |
 | `api_system_storage` | `/api/system/storage` |

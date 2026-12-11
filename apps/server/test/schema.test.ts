@@ -120,6 +120,7 @@ const EXPECTED_INDEXES = [
   'idx_inventory_host_time',
   'idx_member_aliases_member',
   'idx_report_runs_created',
+  'idx_server_account_links_expiry',
   'idx_server_account_links_member',
   'idx_server_account_links_status',
   'idx_ssh_audit_started_at',
@@ -128,6 +129,7 @@ const EXPECTED_INDEXES = [
   'idx_user_usage_history',
   'idx_user_usage_history_collected_at',
   'idx_user_usage_history_series',
+  'idx_web_users_expiry',
   'idx_web_users_member',
   'idx_web_users_username',
 ];
@@ -172,7 +174,7 @@ describe('initSchema on a fresh database', () => {
   it('sets PRAGMA user_version to SCHEMA_VERSION', () => {
     const db = freshDb();
     initSchema(db);
-    expect(SCHEMA_VERSION).toBe(8);
+    expect(SCHEMA_VERSION).toBe(9);
     expect(db.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION);
   });
 });

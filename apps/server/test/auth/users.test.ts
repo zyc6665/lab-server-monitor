@@ -40,6 +40,7 @@ describe('web_users', () => {
         scope: 'all',
         must_change_password: 0,
         last_login_at: null,
+        expires_at: null,
       },
     ]);
     expect(findWebUser(db, 'root')?.iterations).toBe(10);

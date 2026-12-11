@@ -170,6 +170,10 @@ function renderUser(user) {
       const password = window.prompt(`为 ${user.username} 设置新密码（至少 8 位）`);
       if (password) patchUser(user.id, { password });
     }),
+    button('到期日', () => {
+      const value = window.prompt('到期日（YYYY-MM-DD，留空表示不限期）', user.expires_at || '');
+      if (value !== null) patchUser(user.id, { expires_at: value.trim() || null });
+    }),
     button('删除', async () => {
       if (!window.confirm(`确定删除账号 ${user.username}？`)) return;
       const result = await fetchJson(`/api/access/users/${user.id}`, { method: 'DELETE' });
@@ -178,7 +182,7 @@ function renderUser(user) {
     }),
   );
 
-  tr.append(memberCell, roleCell, scopeCell, status, cell(formatTime(user.last_login_at), 'mono'), actions);
+  tr.append(memberCell, roleCell, scopeCell, status, cell(user.expires_at || '—', 'mono'), cell(formatTime(user.last_login_at), 'mono'), actions);
   return tr;
 }
 
@@ -203,6 +207,7 @@ accessCreate.addEventListener('submit', async (event) => {
     username: document.getElementById('access-username').value.trim(),
     password: document.getElementById('access-password').value,
     role: document.getElementById('access-role').value,
+    expires_at: document.getElementById('access-expires-at').value || null,
     scope:
       document.getElementById('access-role').value === 'viewer'
         ? 'self'
@@ -613,11 +618,138 @@ bulkReset.addEventListener('click', () => {
   bulkStatus.hidden = true;
 });
 
+// --- lifecycle ------------------------------------------------------------
+const lifecycleFilter = document.getElementById('lifecycle-filter');
+const lifecycleSummary = document.getElementById('lifecycle-summary');
+const lifecycleRows = document.getElementById('lifecycle-rows');
+const lifecycleEmpty = document.getElementById('lifecycle-empty');
+const lifecycleRefresh = document.getElementById('lifecycle-refresh');
+const lifecycleExpire = document.getElementById('lifecycle-expire');
+const LIFECYCLE_LABELS = {
+  expired: '已过期',
+  expiring: '即将到期',
+  disabled: '已停用',
+  dormant: '长期休眠',
+  stale: '长期未登录',
+  orphaned: '孤立账号',
+};
+const SUMMARY_CARDS = [
+  ['platform_expired', '平台账号过期'],
+  ['platform_expiring', '平台账号即将到期'],
+  ['account_expired', '服务器账号过期'],
+  ['account_expiring', '服务器账号即将到期'],
+  ['account_disabled', '手工停用'],
+  ['orphaned', '孤立账号'],
+  ['stale', '长期未登录'],
+  ['dormant', '长期休眠'],
+];
+
+function renderLifecycleSummary(summary) {
+  lifecycleSummary.replaceChildren(
+    ...SUMMARY_CARDS.map(([key, label]) => {
+      const card = document.createElement('div');
+      card.className = 'stat-card';
+      const value = document.createElement('div');
+      value.className = 'stat-value';
+      value.textContent = String(summary?.[key] ?? 0);
+      const name = document.createElement('div');
+      name.className = 'stat-label';
+      name.textContent = label;
+      card.append(value, name);
+      return card;
+    }),
+  );
+}
+
+function lifecycleActions(account) {
+  const actions = document.createElement('td');
+  actions.className = 'access-actions';
+  if (account.disabled_at) {
+    actions.append(button('启用', async () => {
+      const result = await fetchJson('/api/access/links/enable', {
+        method: 'POST',
+        body: JSON.stringify({ host_name: account.host_name, username: account.username }),
+      });
+      if (!result) fail(errorOf(result, '启用失败'));
+      await loadLifecycle();
+    }));
+  } else {
+    actions.append(button('停用', async () => {
+      const reason = window.prompt('停用原因', 'manual');
+      if (reason === null) return;
+      const result = await fetchJson('/api/access/links/disable', {
+        method: 'POST',
+        body: JSON.stringify({
+          host_name: account.host_name,
+          username: account.username,
+          reason: reason.trim() || 'manual',
+        }),
+      });
+      if (!result) fail(errorOf(result, '停用失败'));
+      await loadLifecycle();
+    }));
+  }
+  return actions;
+}
+
+function renderLifecycleAccount(account) {
+  const tr = document.createElement('tr');
+  tr.append(cell(account.host_name, 'mono'), cell(account.username, 'mono'));
+  tr.append(cell(account.display_name || memberName(account.member_id) || '—'));
+  const tags = [];
+  if (account.disabled_reason === 'expired') tags.push('已过期');
+  if (account.disabled_at && account.disabled_reason !== 'expired') tags.push('已停用');
+  if (account.status === 'unmatched' || account.status === 'conflict' || account.member_id === null) {
+    tags.push('孤立');
+  }
+  tr.append(cell(tags.join(' · ') || '正常'));
+  tr.append(cell(account.expires_at || '—', 'mono'));
+  tr.append(cell(formatTime(account.last_seen_at), 'mono'));
+  tr.append(cell(account.disabled_reason || '—'));
+  tr.append(lifecycleActions(account));
+  return tr;
+}
+
+async function loadLifecycle() {
+  const status = lifecycleFilter.value || 'all';
+  const payload = await fetchJson(`/api/access/lifecycle?status=${encodeURIComponent(status)}`);
+  if (!payload) {
+    lifecycleEmpty.hidden = false;
+    lifecycleEmpty.textContent = fetchJson.lastError || '加载失败';
+    return;
+  }
+  renderLifecycleSummary(payload.summary || {});
+  const accounts = payload.accounts || [];
+  lifecycleRows.replaceChildren(...accounts.map(renderLifecycleAccount));
+  lifecycleEmpty.hidden = accounts.length > 0;
+  lifecycleEmpty.textContent = '没有符合条件的账号。';
+}
+
+lifecycleFilter.addEventListener('change', () => loadLifecycle());
+lifecycleRefresh.addEventListener('click', () => loadLifecycle());
+lifecycleExpire.addEventListener('click', async () => {
+  if (!window.confirm('停用已到期的平台账号，并忽略已到期的服务器账号？')) return;
+  lifecycleExpire.disabled = true;
+  try {
+    const result = await fetchJson('/api/access/lifecycle/expire', { method: 'POST' });
+    if (!result) {
+      fail(errorOf(result, '到期处理失败'));
+      return;
+    }
+    window.alert(`已停用 ${result.platform || 0} 个平台账号，处理 ${result.accounts || 0} 个服务器账号。`);
+    await loadLifecycle();
+    await loadUsers();
+  } finally {
+    lifecycleExpire.disabled = false;
+  }
+});
+
 async function loadAll() {
   await loadMembers();
   await loadUsers();
   await loadLinks();
   await loadOptions();
+  await loadLifecycle();
 }
 
 loadAll();

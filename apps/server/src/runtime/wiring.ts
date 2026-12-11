@@ -1478,6 +1478,19 @@ function buildMonthlyReportTask(
   };
 }
 
+function buildAccountLifecycleTask(db: SqliteDatabase): ScheduledTask {
+  return {
+    name: 'account-lifecycle',
+    intervalSeconds: 3_600,
+    run: async () => {
+      const { expirePlatformAccounts, expireServerAccounts } = await import('../storage/lifecycle');
+      const platform = expirePlatformAccounts(db);
+      const accounts = expireServerAccounts(db);
+      return `ok: platform=${platform} accounts=${accounts}`;
+    },
+  };
+}
+
 export function buildScheduledTasks(options: BuildScheduledTasksOptions): ScheduledTask[] {
   const { db, config } = options;
   const deps = options.deps ?? {};
@@ -1523,6 +1536,7 @@ export function buildScheduledTasks(options: BuildScheduledTasksOptions): Schedu
   if (anyUserHost) {
     tasks.push(buildUserScanTask(db, config, settings, sharedDeps));
   }
+  tasks.push(buildAccountLifecycleTask(db));
 
   if (readBoolean(section(settings, 'alerts'), 'escalation_enabled', true)) {
     tasks.push(buildAlertEscalateTask(db, settings, deps));

@@ -24,6 +24,16 @@ import {
   setAccountLinkManualState,
   updateMember,
 } from '../../storage/members';
+import {
+  accountLifecycleSummary,
+  expirePlatformAccounts,
+  expireServerAccounts,
+  listLifecycleAccounts,
+  markAccountDisabled,
+  markAccountEnabled,
+  type LifecycleStatus,
+} from '../../storage/lifecycle';
+import { recordAudit } from '../../storage/audit';
 import { ENDPOINTS } from './registry';
 import { createTemplating, type Templating } from '../templating';
 import type { HostConfig } from '../../config/config';
@@ -113,6 +123,7 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
           memberId,
           scope: body.scope,
           mustChangePassword: true,
+          expiresAt: body.expires_at,
         });
       })();
       res.status(201).json({ user });
@@ -151,6 +162,7 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
           memberId: member.id,
           scope: body.scope ?? 'self',
           mustChangePassword: true,
+          expiresAt: body.expires_at,
         });
         created.push(user);
         existing.add(member.id);
@@ -180,6 +192,7 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
         memberId: body.member_id,
         scope: body.scope,
         mustChangePassword: body.must_change_password,
+        expiresAt: body.expires_at,
       });
       res.json({ user });
     } catch (error) {
@@ -374,5 +387,95 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
 
   app.post(ENDPOINTS.api_access_links_reconcile, (_req, res) => {
     res.json({ result: reconcileMemberLinks(db) });
+  });
+
+  // --- account lifecycle --------------------------------------------------
+  const lifecycleStatuses = new Set<LifecycleStatus>([
+    'all', 'orphaned', 'expired', 'expiring', 'disabled', 'dormant', 'stale',
+  ]);
+  app.get(ENDPOINTS.api_access_lifecycle, (req, res) => {
+    const requested = String(req.query['status'] ?? 'all');
+    const status = lifecycleStatuses.has(requested as LifecycleStatus)
+      ? requested as LifecycleStatus
+      : 'all';
+    const number = (value: unknown, fallback: number, min: number, max: number): number => {
+      const parsed = Number(value);
+      return Number.isFinite(parsed) ? Math.min(max, Math.max(min, Math.trunc(parsed))) : fallback;
+    };
+    const staleDays = number(req.query['stale_days'], 90, 1, 3650);
+    const dormantDays = number(req.query['dormant_days'], 180, 1, 3650);
+    const expiringDays = number(req.query['expiring_days'], 30, 1, 365);
+    res.json({
+      summary: accountLifecycleSummary(db, { staleDays, dormantDays, expiringDays }),
+      accounts: listLifecycleAccounts(db, { status, staleDays, dormantDays, expiringDays }),
+    });
+  });
+
+  app.post(ENDPOINTS.api_access_lifecycle_expire, (req, res) => {
+    const session = req.app.locals['session']?.getSession?.(req) as
+      | { username?: string }
+      | null
+      | undefined;
+    const platform = expirePlatformAccounts(db);
+    const accounts = expireServerAccounts(db);
+    recordAudit(db, {
+      actor: session?.username ?? null,
+      action: 'POST /api/access/lifecycle/expire',
+      target: 'lifecycle',
+      result: `ok platform=${platform} accounts=${accounts}`,
+    });
+    res.json({ ok: true, platform, accounts });
+  });
+
+  const linkTarget = (req: import('express').Request): { hostName: string; username: string } | null => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const hostName = String(body.host_name ?? '').trim();
+    const username = String(body.username ?? '').trim();
+    return hostName && username ? { hostName, username } : null;
+  };
+
+  app.post(ENDPOINTS.api_access_link_disable, (req, res) => {
+    const target = linkTarget(req);
+    if (!target) {
+      res.status(400).json({ error: 'invalid_link' });
+      return;
+    }
+    const session = req.app.locals['session']?.getSession?.(req) as
+      | { username?: string }
+      | null
+      | undefined;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    markAccountDisabled(db, {
+      ...target,
+      actor: session?.username ?? null,
+      reason: typeof body.reason === 'string' ? body.reason : undefined,
+    });
+    recordAudit(db, {
+      actor: session?.username ?? null,
+      action: 'POST /api/access/links/disable',
+      target: `${target.hostName}/${target.username}`,
+      result: 'ok',
+    });
+    res.json({ ok: true });
+  });
+
+  app.post(ENDPOINTS.api_access_link_enable, (req, res) => {
+    const target = linkTarget(req);
+    if (!target) {
+      res.status(400).json({ error: 'invalid_link' });
+      return;
+    }
+    const session = req.app.locals['session']?.getSession?.(req) as
+      | { username?: string }
+      | null
+      | undefined;
+    markAccountEnabled(db, target);
+    recordAudit(db, {
+      actor: session?.username ?? null,
+      action: 'POST /api/access/links/enable',
+      target: `${target.hostName}/${target.username}`,
+      result: 'ok',
+    });
+    res.json({ ok: true });
   });
 }

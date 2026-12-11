@@ -57,6 +57,10 @@ export interface ServerAccountLinkRow {
   updated_at: string;
   confirmed_by: string | null;
   confirmed_at: string | null;
+  expires_at: string | null;
+  disabled_at: string | null;
+  disabled_reason: string | null;
+  disabled_by: string | null;
   display_name?: string | null;
 }
 
@@ -135,6 +139,10 @@ function decodeLink(row: Record<string, unknown>): ServerAccountLinkRow {
     updated_at: String(row.updated_at ?? ''),
     confirmed_by: row.confirmed_by == null ? null : String(row.confirmed_by),
     confirmed_at: row.confirmed_at == null ? null : String(row.confirmed_at),
+    expires_at: row.expires_at == null ? null : String(row.expires_at),
+    disabled_at: row.disabled_at == null ? null : String(row.disabled_at),
+    disabled_reason: row.disabled_reason == null ? null : String(row.disabled_reason),
+    disabled_by: row.disabled_by == null ? null : String(row.disabled_by),
     display_name: row.display_name == null ? null : String(row.display_name),
   };
 }

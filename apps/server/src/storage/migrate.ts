@@ -24,7 +24,7 @@ import Database from 'better-sqlite3';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 
-import { ALERT_V2_INDEX_STATEMENTS, CREATE_STATEMENTS, MEMBER_INDEX_STATEMENTS, SCHEMA_VERSION } from './schema';
+import { ALERT_V2_INDEX_STATEMENTS, CREATE_STATEMENTS, LIFECYCLE_INDEX_STATEMENTS, MEMBER_INDEX_STATEMENTS, SCHEMA_VERSION } from './schema';
 
 type SqliteDatabase = import('better-sqlite3').Database;
 
@@ -209,6 +209,23 @@ export function migrateLegacy(
         db.exec(`ALTER TABLE members ADD COLUMN ${column} TEXT`);
         addedColumns.push(`members.${column}`);
       }
+    }
+
+    // Step 3f: schema v9 account lifecycle columns and indexes.
+    const lifecycleUserColumns = tableColumns(db, 'web_users');
+    if (lifecycleUserColumns.size > 0 && !lifecycleUserColumns.has('expires_at')) {
+      db.exec('ALTER TABLE web_users ADD COLUMN expires_at TEXT');
+      addedColumns.push('web_users.expires_at');
+    }
+    const linkColumns = tableColumns(db, 'server_account_links');
+    for (const column of ['expires_at', 'disabled_at', 'disabled_reason', 'disabled_by'] as const) {
+      if (linkColumns.size > 0 && !linkColumns.has(column)) {
+        db.exec(`ALTER TABLE server_account_links ADD COLUMN ${column} TEXT`);
+        addedColumns.push(`server_account_links.${column}`);
+      }
+    }
+    for (const statement of LIFECYCLE_INDEX_STATEMENTS) {
+      db.exec(statement);
     }
 
     // Step 4: rebuild host_daily_summary when it lacks `tz` (base.py:568).

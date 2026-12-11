@@ -14,6 +14,7 @@
   <button type="button" class="range-tab" data-tab="members" role="tab" aria-selected="false">实验室成员</button>
   <button type="button" class="range-tab" data-tab="links" role="tab" aria-selected="false">账号匹配</button>
   <button type="button" class="range-tab" data-tab="bulk" role="tab" aria-selected="false">批量账号</button>
+  <button type="button" class="range-tab" data-tab="lifecycle" role="tab" aria-selected="false">生命周期</button>
 </div>
 
 <section class="card access-panel" data-panel="accounts">
@@ -55,6 +56,10 @@
         <option value="">自动新建成员</option>
       </select>
     </label>
+    <label class="field">
+      <span>到期日（可选）</span>
+      <input type="date" id="access-expires-at">
+    </label>
     <div class="field">
       <span>&nbsp;</span>
       <div><button type="submit" class="primary-button">创建账号</button></div>
@@ -76,6 +81,7 @@
           <th>角色</th>
           <th>范围</th>
           <th>状态</th>
+          <th>到期日</th>
           <th>最近登录</th>
           <th>操作</th>
         </tr>
@@ -301,6 +307,45 @@
     <button type="button" class="secondary-button" id="bulk-reset" hidden>清空结果</button>
   </div>
   <p class="muted small" id="bulk-status" hidden></p>
+</section>
+
+<section class="card access-panel" data-panel="lifecycle" hidden>
+  <div class="section-head">
+    <h2>账号生命周期</h2>
+    <div class="access-toolbar">
+      <select id="lifecycle-filter" aria-label="生命周期状态">
+        <option value="all">全部账号</option>
+        <option value="orphaned">孤立账号</option>
+        <option value="expired">已过期</option>
+        <option value="expiring">即将到期</option>
+        <option value="disabled">已停用</option>
+        <option value="dormant">长期休眠</option>
+        <option value="stale">长期未登录</option>
+      </select>
+      <button type="button" class="secondary-button" id="lifecycle-refresh">刷新</button>
+      <button type="button" class="primary-button" id="lifecycle-expire">执行到期处理</button>
+    </div>
+  </div>
+  <div class="stat-grid ops-stat-grid" id="lifecycle-summary"></div>
+  <p class="muted small">到期处理会停用已到期的平台账号，并把已到期的服务器账号标记为忽略；不会删除家目录或 /data。</p>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>主机</th>
+          <th>服务器账号</th>
+          <th>成员</th>
+          <th>状态</th>
+          <th>到期日</th>
+          <th>最近发现</th>
+          <th>停用原因</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody id="lifecycle-rows"></tbody>
+    </table>
+  </div>
+  <p class="empty" id="lifecycle-empty" hidden>没有符合条件的账号。</p>
 </section>
 {% endblock %}
 

@@ -120,6 +120,7 @@ node apps/server/dist/main.cjs --serve
 - 管理员初始密码首次登录后立即修改；
 - 全局 sudo 密码只保存在 `app_secrets`（加密），设置页只显示“已配置/未配置”；单主机 sudo 密码优先，备份数据库即可保留；
 - 普通成员固定 `scope=self`，只能查看与其服务器账号关联的主机；服务器清单与账号匹配仅管理员可编辑；
+- 账号到期后由每小时任务自动停用平台账号、忽略服务器账号；到期处理只改变状态，不删除家目录或 `/data`；
 - 限制 `/metrics` 和 SFTP 等高风险功能，默认关闭；远程终端 / SFTP 仅已登录的 `admin` 可用；
 - Docker 镜像使用非 root、只读根文件系统与 `no-new-privileges`；systemd unit 开启 `ProtectSystem=strict`、`ProtectHome`、`NoNewPrivileges`。
 

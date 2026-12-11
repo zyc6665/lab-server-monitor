@@ -6,6 +6,7 @@
  * so additional accounts can be managed without breaking existing installs.
  * Roles are ordered `viewer < operator < admin`.
  */
+import { parseLifecycleDate } from '../storage/lifecycle';
 import { nowIsoUtc } from '../storage/time';
 import { hashPassword, verifyPassword } from '../web/security/password';
 
@@ -25,6 +26,7 @@ export interface WebUserRow {
   scope: Scope;
   must_change_password: number;
   last_login_at: string | null;
+  expires_at: string | null;
   created_at: string;
 }
 
@@ -34,6 +36,7 @@ export type WebUsersErrorCode =
   | 'invalid_role'
   | 'invalid_scope'
   | 'invalid_member'
+  | 'invalid_expiry'
   | 'member_already_bound'
   | 'duplicate_username'
   | 'not_found'
@@ -70,13 +73,14 @@ function decode(row: Record<string, unknown>): WebUserRow {
     scope: row.scope === 'self' ? 'self' : 'all',
     must_change_password: Number(row.must_change_password ?? 0),
     last_login_at: row.last_login_at == null ? null : String(row.last_login_at),
+    expires_at: row.expires_at == null ? null : String(row.expires_at),
     created_at: String(row.created_at ?? ''),
   };
 }
 
 export function listWebUsers(db: SqliteDatabase): WebUserRow[] {
   const rows = db
-    .prepare('SELECT id, username, role, disabled, member_id, scope, must_change_password, last_login_at, created_at FROM web_users ORDER BY username')
+    .prepare('SELECT id, username, role, disabled, member_id, scope, must_change_password, last_login_at, expires_at, created_at FROM web_users ORDER BY username')
     .all() as Array<Record<string, unknown>>;
   return rows.map(decode);
 }
@@ -90,7 +94,7 @@ export interface WebUserCredentialRow extends WebUserRow {
 export function findWebUser(db: SqliteDatabase, username: string): WebUserCredentialRow | null {
   const row = db
     .prepare(
-      'SELECT id, username, password_hash, salt, iterations, role, disabled, member_id, scope, must_change_password, last_login_at, created_at FROM web_users WHERE username = ?',
+      'SELECT id, username, password_hash, salt, iterations, role, disabled, member_id, scope, must_change_password, last_login_at, expires_at, created_at FROM web_users WHERE username = ?',
     )
     .get(username) as Record<string, unknown> | undefined;
   if (!row) return null;
@@ -104,7 +108,7 @@ export function findWebUser(db: SqliteDatabase, username: string): WebUserCreden
 
 export function getWebUser(db: SqliteDatabase, id: number): WebUserRow | null {
   const row = db
-    .prepare('SELECT id, username, role, disabled, member_id, scope, must_change_password, last_login_at, created_at FROM web_users WHERE id = ?')
+    .prepare('SELECT id, username, role, disabled, member_id, scope, must_change_password, last_login_at, expires_at, created_at FROM web_users WHERE id = ?')
     .get(id) as Record<string, unknown> | undefined;
   return row ? decode(row) : null;
 }
@@ -147,6 +151,7 @@ export function createWebUser(
     memberId?: unknown;
     scope?: unknown;
     mustChangePassword?: unknown;
+    expiresAt?: unknown;
   },
 ): WebUserRow {
   const username = typeof input.username === 'string' ? input.username.trim() : '';
@@ -182,11 +187,17 @@ export function createWebUser(
     : input.scope as Scope;
   assertScopeForRole(input.role, scope);
   const mustChange = input.mustChangePassword === true ? 1 : 0;
+  let expiresAt: string | null = null;
+  try {
+    expiresAt = parseLifecycleDate(input.expiresAt, 'expires_at');
+  } catch (error) {
+    throw new WebUsersError('invalid_expiry', (error as Error).message);
+  }
   const info = db
     .prepare(
-      'INSERT INTO web_users (username, password_hash, salt, iterations, role, disabled, member_id, scope, must_change_password, created_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)',
+      'INSERT INTO web_users (username, password_hash, salt, iterations, role, disabled, member_id, scope, must_change_password, expires_at, created_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)',
     )
-    .run(username, hashed.hash, hashed.salt, hashed.iterations, input.role, memberId, scope, mustChange, at);
+    .run(username, hashed.hash, hashed.salt, hashed.iterations, input.role, memberId, scope, mustChange, expiresAt, at);
   return getWebUser(db, Number(info.lastInsertRowid)) as WebUserRow;
 }
 
@@ -200,6 +211,7 @@ export function updateWebUser(
     memberId?: unknown;
     scope?: unknown;
     mustChangePassword?: unknown;
+    expiresAt?: unknown;
   },
 ): WebUserRow {
   const current = getWebUser(db, id);
@@ -243,6 +255,16 @@ export function updateWebUser(
     }
     assignments.push('member_id = ?');
     values.push(memberId);
+  }
+  if (input.expiresAt !== undefined) {
+    let expiresAt: string | null;
+    try {
+      expiresAt = parseLifecycleDate(input.expiresAt, 'expires_at');
+    } catch (error) {
+      throw new WebUsersError('invalid_expiry', (error as Error).message);
+    }
+    assignments.push('expires_at = ?');
+    values.push(expiresAt);
   }
   if (input.mustChangePassword !== undefined && input.password === undefined) {
     assignments.push('must_change_password = ?');
@@ -291,6 +313,7 @@ export function verifyWebUser(
     scope: row.scope,
     must_change_password: row.must_change_password,
     last_login_at: row.last_login_at,
+    expires_at: row.expires_at,
     created_at: row.created_at,
   };
 }
