@@ -135,6 +135,8 @@ export interface ListAlertsOptions {
   assignee?: string | null;
   category?: string | null;
   host?: string | null;
+  /** Restrict to any of these hosts (used by `scope=self` members). */
+  hosts?: readonly string[] | null;
   limit?: number;
 }
 
@@ -671,6 +673,12 @@ export function listAlerts(db: SqliteDatabase, opts: ListAlertsOptions = {}): Al
     clauses.push('host_name = ?');
     params.push(opts.host);
   }
+  if (opts.hosts !== null && opts.hosts !== undefined) {
+    const hosts = [...new Set(opts.hosts.filter((host) => host !== ''))];
+    if (hosts.length === 0) return [];
+    clauses.push(`host_name IN (${hosts.map(() => '?').join(',')})`);
+    params.push(...hosts);
+  }
   let sql = 'SELECT * FROM alerts';
   if (clauses.length > 0) {
     sql += ' WHERE ' + clauses.join(' AND ');
@@ -975,12 +983,23 @@ export function countActiveCriticalAlerts(db: SqliteDatabase): number {
  */
 export function countAlertsByStatus(
   db: SqliteDatabase,
-  opts: { since?: Date | string | null } = {},
+  opts: { since?: Date | string | null; hosts?: readonly string[] | null } = {},
 ): AlertStatusCounts {
   const counts: AlertStatusCounts = { active: 0, acknowledged: 0, resolved: 0, total: 0 };
   const since = normaliseSince(opts.since);
-  const clause = since !== null ? ' WHERE created_at >= ?' : '';
-  const params = since !== null ? [since] : [];
+  const clauses: string[] = [];
+  const params: Array<string | number> = [];
+  if (since !== null) {
+    clauses.push('created_at >= ?');
+    params.push(since);
+  }
+  if (opts.hosts !== null && opts.hosts !== undefined) {
+    const hosts = [...new Set(opts.hosts.filter((host) => host !== ''))];
+    if (hosts.length === 0) return counts;
+    clauses.push(`host_name IN (${hosts.map(() => '?').join(',')})`);
+    params.push(...hosts);
+  }
+  const clause = clauses.length > 0 ? ` WHERE ${clauses.join(' AND ')}` : '';
 
   let rows: Array<{ status: unknown; count: number }>;
   try {

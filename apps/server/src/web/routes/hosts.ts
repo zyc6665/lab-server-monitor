@@ -91,6 +91,7 @@ import { toLocalIso as sharedToLocalIso } from '../local-iso';
 import { buildHostDiagnostics, hostAlertDays, summarizeDiagnostics } from '../host-diagnostics';
 import { buildHostReport as buildHostReportShared } from './overview';
 import { buildUserRows } from './users';
+import { filterVisibleHosts, isHostVisible, requestHostScope } from '../host-scope';
 
 type SqliteDatabase = import('better-sqlite3').Database;
 type Obj = Record<string, unknown>;
@@ -556,6 +557,67 @@ export function registerHostsRoutes(app: Express, deps: HostsRouteDeps): void {
   const buildHostReport = (detail: Obj, generatedAt: Date): string =>
     deps.buildHostReport ? deps.buildHostReport(detail, generatedAt) : buildHostReportLocal(detail, generatedAt);
 
+  /**
+   * Applies `scope=self` to a host detail. The host itself must be visible and
+   * the user table is trimmed to the member's own linked accounts.
+   */
+  const visibleHostDetail = (req: Request, name: string): Obj | null => {
+    const scope = requestHostScope(db, req);
+    if (!isHostVisible(scope, name)) return null;
+    const detail = buildHostDetail(name);
+    if (detail === null || scope.all) return detail;
+    const allowed = scope.accountsByHost.get(name) ?? new Set<string>();
+    const users = Array.isArray(detail['users']) ? detail['users'] : [];
+    return {
+      ...detail,
+      users: users.filter((row) => {
+        const username = typeof row === 'object' && row !== null
+          ? String((row as Obj)['username'] ?? '')
+          : '';
+        return allowed.has(username);
+      }),
+    };
+  };
+
+  /** Trims the fleet overview payload to the member's visible hosts. */
+  const visibleHostsPayload = (req: Request, data: Obj): Obj => {
+    const scope = requestHostScope(db, req);
+    if (scope.all) return data;
+    const hosts = filterVisibleHosts(
+      scope,
+      Array.isArray(data['hosts']) ? (data['hosts'] as Obj[]) : [],
+      (row) => String(row['name'] ?? ''),
+    );
+    const groups = new Set<string>();
+    const tags = new Set<string>();
+    let online = 0;
+    let activeAlerts = 0;
+    for (const row of hosts) {
+      if (row['online'] === true) online += 1;
+      const group = String(row['group'] ?? '');
+      if (group !== '') groups.add(group);
+      if (Array.isArray(row['tags'])) {
+        for (const tag of row['tags']) tags.add(String(tag));
+      }
+      activeAlerts += Math.trunc(Number(row['active_alert_count'] ?? 0));
+    }
+    return {
+      ...data,
+      summary: {
+        online,
+        offline: hosts.length - online,
+        active_alerts: activeAlerts,
+      },
+      meta: {
+        groups: [...groups].sort(),
+        tags: [...tags].sort(),
+        has_groups: groups.size > 0,
+        has_tags: tags.size > 0,
+      },
+      hosts,
+    };
+  };
+
   // -- helpers shared by the settings-style endpoints --------------------------
 
   /** Returns `false` and emits the 404 payload when settings are unavailable. */
@@ -595,8 +657,8 @@ export function registerHostsRoutes(app: Express, deps: HostsRouteDeps): void {
   // Pages
   // =========================================================================
 
-  app.get(ENDPOINTS.hosts_page, (_req: Request, res: Response) => {
-    const data = buildOverview();
+  app.get(ENDPOINTS.hosts_page, (req: Request, res: Response) => {
+    const data = visibleHostsPayload(req, buildOverview());
     templating.renderPage(res, 'hosts.html', {
       active_page: 'hosts',
       summary: data.summary,
@@ -607,7 +669,7 @@ export function registerHostsRoutes(app: Express, deps: HostsRouteDeps): void {
 
   app.get(routePath(ENDPOINTS.host_page), (req: Request, res: Response) => {
     const name = String(req.params['name'] ?? '');
-    const detail = buildHostDetail(name);
+    const detail = visibleHostDetail(req, name);
     if (detail === null) {
       templating.renderPage(res, 'host.html', { active_page: 'hosts', name, detail: null }, 404);
       return;
@@ -621,7 +683,7 @@ export function registerHostsRoutes(app: Express, deps: HostsRouteDeps): void {
 
   app.get(routePath(ENDPOINTS.api_host), (req: Request, res: Response) => {
     const name = String(req.params['name'] ?? '');
-    const detail = buildHostDetail(name);
+    const detail = visibleHostDetail(req, name);
     if (detail === null) {
       res.status(404).json({ error: 'not found' });
       return;
@@ -631,7 +693,7 @@ export function registerHostsRoutes(app: Express, deps: HostsRouteDeps): void {
 
   app.get(routePath(ENDPOINTS.api_host_report), (req: Request, res: Response) => {
     const name = String(req.params['name'] ?? '');
-    const detail = buildHostDetail(name);
+    const detail = visibleHostDetail(req, name);
     if (detail === null) {
       res.status(404).json({ error: 'not found' });
       return;
@@ -665,7 +727,7 @@ export function registerHostsRoutes(app: Express, deps: HostsRouteDeps): void {
       }
       maxPoints = Number(text);
     }
-    const detail = buildHostDetail(name);
+    const detail = visibleHostDetail(req, name);
     if (detail === null) {
       res.status(404).json({ error: 'not found' });
       return;
@@ -689,6 +751,7 @@ export function registerHostsRoutes(app: Express, deps: HostsRouteDeps): void {
       res.json({ statuses: {} });
       return;
     }
+    const scope = requestHostScope(db, req);
     const rawNames = req.query['names'];
     let names: string[] | null = null;
     if (rawNames !== undefined) {
@@ -697,11 +760,23 @@ export function registerHostsRoutes(app: Express, deps: HostsRouteDeps): void {
         .map((item) => item.trim())
         .filter((item) => item.length > 0);
     }
+    if (!scope.all) {
+      names = names === null ? [...scope.hosts] : names.filter((name) => scope.hosts.has(name));
+      if (names.length === 0) {
+        res.json({ statuses: {} });
+        return;
+      }
+    }
     let statuses: Record<string, unknown> = {};
     try {
       statuses = await deps.collectionStatus(names);
     } catch {
       statuses = {};
+    }
+    if (!scope.all) {
+      statuses = Object.fromEntries(
+        Object.entries(statuses).filter(([name]) => scope.hosts.has(name)),
+      );
     }
     res.json({ statuses });
   }));

@@ -166,11 +166,18 @@ export function scopeGate(): RequestHandler {
     const path = req.path;
     if (
       path === '/my'
+      || path === '/hosts'
+      || path === '/alerts'
+      || path.startsWith('/host/')
       || path === '/login'
       || path === '/logout'
       || path === '/api/settings/password'
+      || path === '/api/settings/hosts/collection-status'
       || path.startsWith('/api/my/')
       || path.startsWith('/api/auth/')
+      || path.startsWith('/api/host/')
+      || path === '/api/alerts'
+      || path.startsWith('/api/alerts/')
       || path === '/api/users'
       || path.startsWith('/api/users/')
       || path === '/favicon.ico'

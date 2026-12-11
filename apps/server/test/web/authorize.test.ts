@@ -117,18 +117,26 @@ describe('scope gate', () => {
     app.use(scopeGate());
     app.get('/my', (_req, res) => res.send('my'));
     app.get('/hosts', (_req, res) => res.send('hosts'));
+    app.get('/alerts', (_req, res) => res.send('alerts'));
+    app.get('/settings', (_req, res) => res.send('settings'));
     app.get('/api/my/summary', (_req, res) => res.json({ ok: true }));
+    app.get('/api/host/x', (_req, res) => res.json({ ok: true }));
+    app.get('/api/alerts', (_req, res) => res.json({ ok: true }));
     app.get('/api/overview', (_req, res) => res.json({ ok: true }));
     return app;
   }
 
-  it('redirects self-scoped members to /my and denies other APIs', async () => {
+  it('allows scoped host pages but redirects admin pages and denies fleet APIs', async () => {
     const app = scopeApp('self');
-    const page = await request(app).get('/hosts');
+    expect((await request(app).get('/my')).status).toBe(200);
+    expect((await request(app).get('/hosts')).status).toBe(200);
+    expect((await request(app).get('/alerts')).status).toBe(200);
+    expect((await request(app).get('/api/my/summary')).status).toBe(200);
+    expect((await request(app).get('/api/host/x')).status).toBe(200);
+    expect((await request(app).get('/api/alerts')).status).toBe(200);
+    const page = await request(app).get('/settings');
     expect(page.status).toBe(302);
     expect(page.headers.location).toBe('/my');
-    expect((await request(app).get('/my')).status).toBe(200);
-    expect((await request(app).get('/api/my/summary')).status).toBe(200);
     const denied = await request(app).get('/api/overview');
     expect(denied.status).toBe(403);
     expect(denied.body).toEqual({ error: 'forbidden', scope: 'self' });

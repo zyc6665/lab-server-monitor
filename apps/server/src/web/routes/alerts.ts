@@ -69,6 +69,7 @@ import {
 import { dpapiAvailable } from '../../storage/dpapi';
 import { nowIsoUtc } from '../../storage/time';
 import { createTemplating, type Templating } from '../templating';
+import { filterVisibleHosts, isHostVisible, requestHostScope } from '../host-scope';
 import { ENDPOINTS } from './registry';
 import { toLocalIso as sharedToLocalIso } from '../local-iso';
 
@@ -309,17 +310,30 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
       const alertStatus = alertStatusFilter(firstQuery(req.query.status));
       const since = alertRangeSince(rangeKey);
       const timeZone = readTimezone(db);
-      const alerts = localizeAlerts(
-        listAlerts(db, { status: alertStatus === 'all' ? null : alertStatus, since }),
-        timeZone,
+      const scope = requestHostScope(db, req);
+      const rows = filterVisibleHosts(
+        scope,
+        listAlerts(db, {
+          status: alertStatus === 'all' ? null : alertStatus,
+          since,
+          hosts: scope.all ? null : [...scope.hosts],
+        }),
+        (row) => row.host_name ?? '',
       );
+      const alerts = localizeAlerts(rows, timeZone);
+      const visibleHosts = config.servers
+        .map((server) => server.name)
+        .filter((name) => isHostVisible(scope, name));
       templating.renderPage(res, 'alerts.html', {
         active_page: 'alerts',
         alerts,
-        hosts: config.servers.map((server) => server.name),
+        hosts: visibleHosts,
         alert_range: rangeKey,
         alert_status: alertStatus,
-        alert_counts: countAlertsByStatus(db, { since }),
+        alert_counts: countAlertsByStatus(db, {
+          since,
+          hosts: scope.all ? null : [...scope.hosts],
+        }),
       });
     }),
   );
@@ -343,6 +357,12 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
       const host = String(firstQuery(req.query.host) ?? '').trim() || null;
       const from = String(firstQuery(req.query.from) ?? '').trim() || null;
       const to = String(firstQuery(req.query.to) ?? '').trim() || null;
+      const scope = requestHostScope(db, req);
+      if (host !== null && !isHostVisible(scope, host)) {
+        res.status(403).json({ error: 'forbidden_host', scope: 'self' });
+        return;
+      }
+      const scopedHosts = scope.all ? null : host === null ? [...scope.hosts] : [host];
       const rows = listAlerts(db, {
         status,
         since: from ?? since,
@@ -350,11 +370,12 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
         assignee,
         category,
         host,
+        hosts: scopedHosts,
       });
       const alerts = localizeAlerts(rows, timeZone);
       res.json({
         alerts,
-        counts: countAlertsByStatus(db, { since }),
+        counts: countAlertsByStatus(db, { since, hosts: scopedHosts }),
         assignees: [...new Set(rows.map((row) => row.assignee).filter((value): value is string => Boolean(value)))].sort(),
         notifications: readNotificationSettings(db),
       });
@@ -595,6 +616,10 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
         res.status(404).json({ error: 'not_found' });
         return;
       }
+      if (!isHostVisible(requestHostScope(db, req), row.host_name ?? '')) {
+        res.status(404).json({ error: 'not_found' });
+        return;
+      }
       const timeZone = readTimezone(db);
       res.json({
         alert: localizeAlerts([row], timeZone)[0],
@@ -609,6 +634,10 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
       const alertId = intParam(req.params.alert_id);
       const row = alertId === null ? null : getAlert(db, alertId);
       if (row === null || alertId === null) {
+        res.status(404).json({ error: 'not_found' });
+        return;
+      }
+      if (!isHostVisible(requestHostScope(db, req), row.host_name ?? '')) {
         res.status(404).json({ error: 'not_found' });
         return;
       }
