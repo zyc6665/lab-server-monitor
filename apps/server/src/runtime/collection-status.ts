@@ -28,6 +28,7 @@ export interface CollectionStatusEntry {
 /** Mutable registry of per-host collection statuses. */
 export class CollectionStatusRegistry {
   private readonly states = new Map<string, CollectionStatusEntry>();
+  private readonly durations = new Map<string, number>();
 
   private set(name: string, entry: CollectionStatusEntry): void {
     this.states.set(name, entry);
@@ -64,6 +65,18 @@ export class CollectionStatusRegistry {
         error: null,
       });
     }
+  }
+
+  /** Records the last successful/failed collection duration for one host. */
+  markDuration(name: string, durationMs: number): void {
+    if (Number.isFinite(durationMs) && durationMs >= 0) {
+      this.durations.set(name, Math.round(durationMs));
+    }
+  }
+
+  /** Last known collection duration per host, in milliseconds. */
+  durationSnapshot(): Record<string, number> {
+    return Object.fromEntries(this.durations);
   }
 
   /** Marks `names` as successfully collected. */
@@ -114,6 +127,11 @@ export class CollectionStatusRegistry {
 }
 
 const registries = new WeakMap<object, CollectionStatusRegistry>();
+
+/** Last collection duration per host for the metrics exporter. */
+export function getCollectionDurations(db: object): Record<string, number> {
+  return getCollectionStatusRegistry(db).durationSnapshot();
+}
 
 /** Returns the registry bound to `db` (creating it on first use). */
 export function getCollectionStatusRegistry(db: object): CollectionStatusRegistry {

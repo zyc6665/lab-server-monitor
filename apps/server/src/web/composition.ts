@@ -38,8 +38,11 @@ import { SshClient, type SshConnectConfig } from '../collect/ssh-client';
 import type { CommandResult } from '../collect/types';
 import { coerceHostCheckConfig, runHostChecks, type CheckRunner } from '../runtime/availability';
 import { collectHostsNow } from '../runtime/wiring';
-import { getCollectionStatusRegistry } from '../runtime/collection-status';
+import { getCollectionStatusRegistry, getCollectionDurations } from '../runtime/collection-status';
+import { createEventBus, type EventBus } from '../runtime/event-bus';
 import { getAllHostSnapshots } from '../storage/hosts';
+import { taskRunStats } from '../storage/task-runs';
+import { getQueryMetrics } from '../storage/query-metrics';
 import { recordSshSessionEnd, recordSshSessionStart } from '../storage/runtime';
 import { getAllUserScanStates } from '../storage/users';
 import { runUserScan, type ScanSummary } from '../users/collection';
@@ -67,6 +70,7 @@ import { registerSlurmRoutes } from './routes/slurm';
 import { registerSftpRoutes } from './routes/sftp';
 import { canUseTerminal } from './middleware/authorize';
 import { registerMetricsRoutes } from './routes/metrics';
+import { registerEventsRoutes } from './routes/events';
 
 type SqliteDatabase = import('better-sqlite3').Database;
 
@@ -104,6 +108,8 @@ export interface CreateServerAppOptions {
   staticDir?: string;
   /** Disable the static mount (tests that do not need it). */
   mountStatic?: boolean;
+  /** Shared server event bus (the scheduler receives the same instance). */
+  eventBus?: EventBus;
 }
 
 // ---------------------------------------------------------------------------
@@ -530,6 +536,7 @@ export function createServerApp(opts: CreateServerAppOptions): Express {
   const { db, config } = opts;
   const appVersion = config.appVersion;
   const overrides = opts.deps ?? {};
+  const eventBus = opts.eventBus ?? createEventBus();
 
   // The database is the authoritative host inventory (design §7.7). `config.servers`
   // only carries config-file servers, which are imported into the DB on first run, so
@@ -577,6 +584,7 @@ export function createServerApp(opts: CreateServerAppOptions): Express {
         appVersion,
       });
       registerSystemRoutes(app, { ...overrides.system, db, config, appVersion });
+      registerEventsRoutes(app, { bus: eventBus });
       registerPagesRoutes(app, {
         ...defaults.pages,
         ...overrides.pages,
@@ -610,6 +618,9 @@ export function createServerApp(opts: CreateServerAppOptions): Express {
       registerMetricsRoutes(app, {
         db,
         config,
+        taskStats: () => taskRunStats(db),
+        collectDurations: () => getCollectionDurations(db),
+        queryMetrics: () => getQueryMetrics(db),
         settings: () => {
           const monitoring = asRecord(loadEffectiveSettings(db).monitoring) ?? {};
           return {
@@ -626,8 +637,9 @@ export function createServerApp(opts: CreateServerAppOptions): Express {
       });
     },
   });
-  // `startServer.close()` uses this to close live SSH sessions (and write their
-  // audit end rows) before the HTTP server finishes shutting down.
+  // `startServer.close()` uses these to close live SSH sessions / SSE streams
+  // before the HTTP server finishes shutting down.
   app.locals.sshSessions = sshTerminal.sshSessions ?? null;
+  app.locals.eventBus = eventBus;
   return app;
 }

@@ -21,7 +21,13 @@ import {
   TaskRunningError,
   type ScheduledTaskInfo,
 } from '../../runtime/scheduler';
-import { latestRunByTask, type TaskRunRow } from '../../storage/task-runs';
+import {
+  latestRunByTask,
+  listTaskRunsForTask,
+  taskRunStats,
+  type TaskRunRow,
+  type TaskRunStats,
+} from '../../storage/task-runs';
 import { listTaskStates, type TaskStateRow } from '../../storage/tasks';
 import { createTemplating, type Templating } from '../templating';
 import { ENDPOINTS } from './registry';
@@ -67,6 +73,11 @@ export interface TaskSummary {
   last_result: string | null;
   running: boolean;
   last_duration_ms: number | null;
+  last_ok: boolean | null;
+  last_error: string | null;
+  last_finished_at: string | null;
+  run_count: number;
+  failure_count: number;
 }
 
 /** Resolve the (possibly late-bound) scheduler for one request. */
@@ -107,6 +118,7 @@ function buildTaskSummaries(
     states.set(row.task_name, row);
   }
   const latest: Record<string, TaskRunRow> = latestRunByTask(db);
+  const stats: Record<string, TaskRunStats> = taskRunStats(db);
   return scheduler.taskInfos().map((info) => {
     const state = states.get(info.name);
     const lastRun = latest[info.name];
@@ -118,6 +130,18 @@ function buildTaskSummaries(
       last_result: state?.last_result ?? null,
       running: info.running || scheduler.isRunning(info.name),
       last_duration_ms: lastRun?.duration_ms ?? null,
+      last_ok:
+        lastRun === undefined
+          ? null
+          : lastRun.status === 'ok'
+            ? true
+            : lastRun.status === 'error'
+              ? false
+              : null,
+      last_error: lastRun?.status === 'error' ? lastRun.error : null,
+      last_finished_at: lastRun?.finished_at ?? null,
+      run_count: stats[info.name]?.run_count ?? 0,
+      failure_count: stats[info.name]?.failure_count ?? 0,
     };
   });
 }
@@ -154,6 +178,21 @@ export function registerTasksRoutes(app: Express, deps: TasksRouteDeps): void {
   app.get(ENDPOINTS.api_system_tasks, (_req, res) => {
     res.json({ tasks: buildTaskSummaries(deps.db, resolveScheduler(deps)) });
   });
+
+  app.get(
+    routePath(ENDPOINTS.api_system_task_runs),
+    (req, res) => {
+      const scheduler = resolveScheduler(deps);
+      const name = String(req.params.name ?? '');
+      if (scheduler !== null && !scheduler.taskInfos().some((info) => info.name === name)) {
+        res.status(404).json({ error: 'unknown_task' });
+        return;
+      }
+      const raw = Number.parseInt(String(req.query['limit'] ?? '20'), 10);
+      const limit = Number.isFinite(raw) ? Math.max(1, Math.min(200, raw)) : 20;
+      res.json({ task: name, runs: listTaskRunsForTask(deps.db, name, limit) });
+    },
+  );
 
   app.post(
     routePath(ENDPOINTS.api_run_system_task),

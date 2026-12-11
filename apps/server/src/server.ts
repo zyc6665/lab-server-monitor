@@ -7,6 +7,7 @@ import * as path from 'node:path';
 
 import { APP_VERSION } from './version';
 import type { AppConfig } from './config/config';
+import { createEventBus } from './runtime/event-bus';
 
 type SqliteDatabase = import('better-sqlite3').Database;
 
@@ -98,6 +99,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Starte
   // better-sqlite3 / @primno/dpapi modules at startup.
   let app: Express;
   let stopScheduler: (() => void) | null = null;
+  const eventBus = createEventBus();
   if (opts.db && opts.config) {
     // Start the background scheduler before composing the web app so the task
     // center routes can see the live scheduler instance (late binding). The
@@ -109,7 +111,11 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Starte
     if (shouldStartScheduler) {
       try {
         const { startSchedulerIfConfigured } = await import('./runtime/wiring');
-        const handle = startSchedulerIfConfigured({ db: opts.db, config: opts.config });
+        const handle = startSchedulerIfConfigured({
+          db: opts.db,
+          config: opts.config,
+          deps: { events: eventBus },
+        });
         if (handle) {
           stopScheduler = handle.stop;
           schedulerForTasks = handle.scheduler;
@@ -125,6 +131,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Starte
         db: opts.db,
         config: opts.config,
         deps: schedulerForTasks ? { tasks: { scheduler: schedulerForTasks } } : undefined,
+        eventBus,
       });
     } catch (err) {
       // The scheduler is already live at this point; do not leave it ticking
@@ -133,6 +140,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Starte
         stopScheduler();
         stopScheduler = null;
       }
+      eventBus.close();
       throw err;
     }
   } else {
@@ -183,6 +191,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Starte
         // Close terminal SSH sessions before draining HTTP: force-closing the
         // SSE stream alone would leave the ssh2 client alive and skip the
         // session's audit end row.
+        eventBus.close();
         if (!sshSessionsDisposed) {
           sshSessionsDisposed = true;
           const sessions = app.locals?.['sshSessions'] as
@@ -230,6 +239,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Starte
     if (listening) {
       await new Promise<void>((resolve) => httpServer.close(() => resolve()));
     }
+    eventBus.close();
     throw err;
   }
 }

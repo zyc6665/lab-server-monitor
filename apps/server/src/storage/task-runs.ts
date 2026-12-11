@@ -246,6 +246,86 @@ export function latestRunByTask(
   return out;
 }
 
+/** Aggregated run history for one task (last N runs). */
+export interface TaskRunStats {
+  task: string;
+  run_count: number;
+  failure_count: number;
+  last_duration_ms: number | null;
+  last_ok: boolean | null;
+  last_error: string | null;
+  last_started_at: string | null;
+  last_finished_at: string | null;
+}
+
+/** Default per-task window for {@link taskRunStats}. */
+export const DEFAULT_TASK_STATS_WINDOW = 20;
+
+/** Hard cap for the per-task stats window. */
+export const MAX_TASK_STATS_WINDOW = 200;
+
+/**
+ * Aggregates the newest `perTaskLimit` runs for every task.
+ *
+ * The window is applied with `ROW_NUMBER()` rather than one COUNT query per
+ * task, so the task center and Prometheus exporter can share one read. A
+ * missing table (old/uninitialised database) returns an empty record.
+ */
+export function taskRunStats(
+  db: SqliteDatabase,
+  perTaskLimit = DEFAULT_TASK_STATS_WINDOW,
+): Record<string, TaskRunStats> {
+  const rawLimit = Number.isFinite(perTaskLimit) ? Math.floor(perTaskLimit) : DEFAULT_TASK_STATS_WINDOW;
+  const limit = Math.max(1, Math.min(rawLimit, MAX_TASK_STATS_WINDOW));
+  let rows: Array<TaskRunRow & { rn: number }>;
+  try {
+    rows = db
+      .prepare(
+        `SELECT id, task, trigger, started_at, finished_at, status, error,
+                duration_ms, rn
+           FROM (
+             SELECT ${TASK_RUN_COLUMNS},
+                    ROW_NUMBER() OVER (
+                      PARTITION BY task
+                      ORDER BY started_at DESC, id DESC
+                    ) AS rn
+               FROM task_runs
+           )
+          WHERE rn <= ?
+          ORDER BY task, started_at DESC, id DESC`,
+      )
+      .all(limit) as Array<TaskRunRow & { rn: number }>;
+  } catch (err) {
+    if (isMissingTable(err)) {
+      return {};
+    }
+    throw err;
+  }
+
+  const out: Record<string, TaskRunStats> = Object.create(null);
+  for (const row of rows) {
+    const current = out[row.task];
+    if (current === undefined) {
+      out[row.task] = {
+        task: row.task,
+        run_count: 1,
+        failure_count: row.status === 'error' ? 1 : 0,
+        last_duration_ms: row.duration_ms,
+        last_ok: row.status === 'ok' ? true : row.status === 'error' ? false : null,
+        last_error: row.status === 'error' ? row.error : null,
+        last_started_at: row.started_at,
+        last_finished_at: row.finished_at,
+      };
+      continue;
+    }
+    current.run_count += 1;
+    if (row.status === 'error') {
+      current.failure_count += 1;
+    }
+  }
+  return out;
+}
+
 function listLatestRuns(db: SqliteDatabase): TaskRunRow[] {
   try {
     return db

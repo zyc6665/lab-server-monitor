@@ -50,6 +50,7 @@ function report(
     cpu?: number | null;
     checks?: HostCheckResult[];
     collectedAt?: string;
+    durationMs?: number;
   } = {},
 ): HostReport {
   const metrics = emptyHostMetrics();
@@ -64,6 +65,7 @@ function report(
     errors: [],
     checks: options.checks ?? [],
     users: [],
+    stageTimings: [{ stage: 'test', ms: options.durationMs ?? 5, ok: true }],
   };
 }
 
@@ -128,6 +130,43 @@ describe('collect cycle alert wiring', () => {
     );
     expect(spy.closed.map((entry) => entry.category)).toEqual(
       expect.arrayContaining(['offline', 'stale']),
+    );
+  });
+
+  it('publishes collection and alert events for SSE clients', async () => {
+    const db = freshDb().db;
+    await seedAlerts(db);
+    const spy = spyEngine();
+    const published: Array<Record<string, unknown>> = [];
+    const deps: SchedulerWiringDeps = {
+      collectAllHosts: async () => [report('gpu-01', { cpu: 95, durationMs: 123 })],
+      alertEngine: spy.engine,
+      events: { publish: (event) => published.push(event as Record<string, unknown>) },
+    };
+
+    await collectHostsNow(db, config([host()]), null, deps);
+
+    expect(published).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'collection',
+          host: 'gpu-01',
+          ok: true,
+          duration_ms: 123,
+        }),
+        expect.objectContaining({
+          type: 'collection',
+          scope: 'cycle',
+          hosts: 1,
+          failed: 0,
+        }),
+        expect.objectContaining({
+          type: 'alert',
+          host: 'gpu-01',
+          category: 'system',
+          fingerprint: 'system:gpu-01:cpu',
+        }),
+      ]),
     );
   });
 

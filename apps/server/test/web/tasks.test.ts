@@ -192,6 +192,11 @@ describe('tasks routes — GET /api/system/tasks', () => {
       last_result: null,
       running: false,
       last_duration_ms: null,
+      last_ok: null,
+      last_error: null,
+      last_finished_at: null,
+      run_count: 0,
+      failure_count: 0,
     });
   });
 
@@ -210,6 +215,35 @@ describe('tasks routes — GET /api/system/tasks', () => {
     });
     expect(res.body.tasks[0].last_run_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     expect(typeof res.body.tasks[0].last_duration_ms).toBe('number');
+    expect(res.body.tasks[0]).toMatchObject({
+      last_ok: true,
+      last_error: null,
+      run_count: 1,
+      failure_count: 0,
+    });
+  });
+
+  it('returns recent run history for one task', async () => {
+    const harness = setup({ tasks: [intervalTask('collect')] });
+    await harness.scheduler.runPending();
+    await harness.scheduler.runPending();
+
+    const res = await request(harness.app)
+      .get('/api/system/tasks/collect/runs?limit=1')
+      .set('Cookie', harness.cookie);
+    expect(res.status).toBe(200);
+    expect(res.body.task).toBe('collect');
+    expect(res.body.runs).toHaveLength(1);
+    expect(res.body.runs[0]).toMatchObject({ task: 'collect', status: 'ok' });
+  });
+
+  it('returns 404 for an unknown task history when the scheduler is wired', async () => {
+    const harness = setup({ tasks: [intervalTask('collect')] });
+    const res = await request(harness.app)
+      .get('/api/system/tasks/missing/runs')
+      .set('Cookie', harness.cookie);
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ error: 'unknown_task' });
   });
 });
 

@@ -44,6 +44,7 @@ import {
   type TaskRunTrigger,
 } from '../storage/task-runs';
 import { getTaskState, setTaskState } from '../storage/tasks';
+import type { EventBusLike } from './event-bus';
 import { nowIsoUtc } from '../storage/time';
 
 type SqliteDatabase = import('better-sqlite3').Database;
@@ -98,6 +99,8 @@ export interface SchedulerOptions {
   now?: () => Date;
   /** Background tick in milliseconds; clamped to 1_000…60_000. Defaults to the smallest positive task interval. */
   tickMs?: number;
+  /** Optional event bus for task start/finish notifications. */
+  events?: EventBusLike;
 }
 
 /** Thrown by {@link Scheduler.runTaskNow} when the task is already in flight. */
@@ -197,6 +200,7 @@ export class Scheduler {
   private readonly tz: string;
   private readonly now: () => Date;
   private readonly _tickMs: number;
+  private readonly events?: EventBusLike;
   private timer: ReturnType<typeof setInterval> | null = null;
   private ticking = false;
   /** Names whose task body is currently executing (single-flight guard). */
@@ -216,6 +220,7 @@ export class Scheduler {
     this.db = options.db;
     this.tz = options.tz;
     this.now = options.now ?? (() => new Date());
+    this.events = options.events;
     this._tickMs = clampTick(
       options.tickMs ?? Scheduler.defaultTick(this.tasks),
     );
@@ -483,13 +488,33 @@ export class Scheduler {
     if (this.running.has(task.name)) {
       throw new TaskRunningError(task.name);
     }
+    const startedAt = this.now();
     const runId = recordTaskRunStart(this.db, {
       task: task.name,
       trigger,
-      startedAt: nowIsoUtc(this.now()),
+      startedAt: nowIsoUtc(startedAt),
     });
     this.running.add(task.name);
-    return { runId, done: this.completeTask(task, runId, instant) };
+    this.publishEvent({
+      type: 'task',
+      name: task.name,
+      status: 'started',
+      trigger,
+      run_id: runId,
+    });
+    return {
+      runId,
+      done: this.completeTask(task, runId, instant, trigger, startedAt),
+    };
+  }
+
+  /** Publish an event without letting a broken subscriber fail a task. */
+  private publishEvent(event: Parameters<EventBusLike['publish']>[0]): void {
+    try {
+      this.events?.publish(event);
+    } catch {
+      // Events are advisory; never fail the scheduler because of a subscriber.
+    }
   }
 
   /** Run the body, persist the outcome, release the single-flight slot. */
@@ -497,6 +522,8 @@ export class Scheduler {
     task: ScheduledTask,
     runId: number,
     instant: Date,
+    trigger: TaskRunTrigger,
+    startedAt: Date,
   ): Promise<void> {
     return (async () => {
       try {
@@ -508,18 +535,30 @@ export class Scheduler {
           failed = true;
           result = describeError(exc);
         }
+        const finishedAt = this.now();
         this.finishRun(
           runId,
           failed
             ? { status: 'error', error: result.slice(0, MAX_RESULT_LENGTH) }
             : { status: 'ok' },
+          finishedAt,
         );
+        this.publishEvent({
+          type: 'task',
+          name: task.name,
+          status: 'finished',
+          trigger,
+          run_id: runId,
+          ok: !failed,
+          duration_ms: Math.max(0, finishedAt.getTime() - startedAt.getTime()),
+          error: failed ? result.slice(0, MAX_RESULT_LENGTH) : null,
+        });
         // A background run may outlive its interval. Record its finish time so
         // the next run starts after a full quiet period, not immediately.
         this.record(
           task.name,
           task.background === true && task.calendar === undefined
-            ? this.now()
+            ? finishedAt
             : instant,
           result,
         );
@@ -533,11 +572,12 @@ export class Scheduler {
   private finishRun(
     runId: number,
     input: { status: 'ok' | 'error'; error?: string },
+    finishedAt: Date,
   ): void {
     try {
       recordTaskRunFinish(this.db, runId, {
         ...input,
-        finishedAt: nowIsoUtc(this.now()),
+        finishedAt: nowIsoUtc(finishedAt),
       });
     } catch {
       // ignore — run bookkeeping must never abort the scheduler loop

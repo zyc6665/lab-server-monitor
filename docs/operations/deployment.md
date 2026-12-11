@@ -125,7 +125,8 @@ node apps/server/dist/main.cjs --serve
 
 - `/healthz`：进程存活，不访问数据库，适合 liveness probe；
 - `/readyz`：检查 SQLite 可读、`user_version` 与代码 schema 版本一致、关键表存在、数据目录可写；任一失败返回 503，适合 readiness probe 与容器健康检查；
-- `/metrics`：可选 Prometheus 指标，默认关闭；
+- `/api/events`：鉴权 SSE 事件流（任务、采集、告警），客户端断线后自动重连；
+- `/metrics`：可选 Prometheus 指标，默认关闭；除主机/告警指标外，还包含任务运行/失败次数、任务与采集耗时、用户历史慢查询计数；
 - `/api/system/health`：登录后的详细系统状态。
 
 升级后如果 `/readyz` 返回 503，不要恢复流量；响应中的 `checks` 会指出数据库、schema、表或目录问题。

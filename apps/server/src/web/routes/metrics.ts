@@ -10,6 +10,8 @@ import { timingSafeEqual } from 'node:crypto';
 
 import type { AppConfig } from '../../config/config';
 import { buildOverview } from './overview';
+import type { TaskRunStats } from '../../storage/task-runs';
+import type { QueryMetric } from '../../storage/query-metrics';
 import { ENDPOINTS } from './registry';
 
 type SqliteDatabase = import('better-sqlite3').Database;
@@ -23,6 +25,12 @@ export interface MetricsRouteDeps {
   db: SqliteDatabase;
   config: AppConfig;
   settings: () => MetricsSettings;
+  /** Last task-run aggregates (optional; omitted in health-only deployments). */
+  taskStats?: () => Record<string, TaskRunStats>;
+  /** Last collection duration per host, in milliseconds. */
+  collectDurations?: () => Record<string, number>;
+  /** Timings for known-expensive storage queries. */
+  queryMetrics?: () => QueryMetric[];
 }
 
 function loopback(req: Request): boolean {
@@ -95,6 +103,54 @@ export function registerMetricsRoutes(app: Express, deps: MetricsRouteDeps): voi
       }
       if (rows.length > 0) lines.push(metric(name, help, 'gauge', rows));
     }
+    const taskStats = deps.taskStats?.() ?? {};
+    const runLines: string[] = [];
+    const failureLines: string[] = [];
+    const durationLines: string[] = [];
+    for (const [task, stats] of Object.entries(taskStats).sort(([a], [b]) => a.localeCompare(b))) {
+      const name = label(task);
+      runLines.push(`servermonitor_task_runs_total{task=${name}} ${stats.run_count}`);
+      failureLines.push(`servermonitor_task_failures_total{task=${name}} ${stats.failure_count}`);
+      if (stats.last_duration_ms !== null) {
+        durationLines.push(`servermonitor_task_last_duration_ms{task=${name}} ${stats.last_duration_ms}`);
+      }
+    }
+    if (runLines.length > 0) {
+      lines.push(metric('servermonitor_task_runs_total', 'Recorded task runs in the recent window.', 'counter', runLines));
+      lines.push(metric('servermonitor_task_failures_total', 'Failed task runs in the recent window.', 'counter', failureLines));
+    }
+    if (durationLines.length > 0) {
+      lines.push(metric('servermonitor_task_last_duration_ms', 'Duration of the most recent task run.', 'gauge', durationLines));
+    }
+
+    const collectDurations = deps.collectDurations?.() ?? {};
+    const queryMetrics = deps.queryMetrics?.() ?? [];
+    const slowLines: string[] = [];
+    const queryLastLines: string[] = [];
+    const queryMaxLines: string[] = [];
+    for (const metric of queryMetrics) {
+      const name = label(metric.query);
+      if (metric.slow_count > 0) {
+        slowLines.push(`servermonitor_query_slow_total{query=${name}} ${metric.slow_count}`);
+      }
+      queryLastLines.push(`servermonitor_query_last_duration_ms{query=${name}} ${metric.last_ms}`);
+      queryMaxLines.push(`servermonitor_query_max_duration_ms{query=${name}} ${metric.max_ms}`);
+    }
+    if (queryMetrics.length > 0) {
+      lines.push(metric('servermonitor_query_last_duration_ms', 'Duration of the most recent query.', 'gauge', queryLastLines));
+      lines.push(metric('servermonitor_query_max_duration_ms', 'Maximum observed query duration.', 'gauge', queryMaxLines));
+    }
+    if (slowLines.length > 0) {
+      lines.push(metric('servermonitor_query_slow_total', 'Queries slower than 100 ms.', 'counter', slowLines));
+    }
+
+    const collectLines = Object.entries(collectDurations)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([host, duration]) => `servermonitor_collect_duration_ms{host=${label(host)}} ${duration}`);
+    if (collectLines.length > 0) {
+      lines.push(metric('servermonitor_collect_duration_ms', 'Most recent collection duration per host.', 'gauge', collectLines));
+    }
+
     res.type('text/plain; version=0.0.4; charset=utf-8').send(lines.join(''));
   });
 }

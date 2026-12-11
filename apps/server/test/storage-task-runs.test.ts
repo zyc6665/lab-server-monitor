@@ -6,6 +6,7 @@ import {
   DEFAULT_TASK_RUN_LIMIT,
   latestRunByTask,
   listTaskRuns,
+  taskRunStats,
   listTaskRunsForTask,
   pruneTaskRuns,
   recordTaskRunFinish,
@@ -222,4 +223,49 @@ describe('task_runs storage', () => {
       recordTaskRunStart(db, { task: 'collect', trigger: 'schedule' }),
     ).toThrow(/no such table/i);
   });
+  it('aggregates the newest runs per task', () => {
+    db = open();
+    const a1 = start(db, 'collect', '2026-01-01T00:00:00.000000+00:00');
+    recordTaskRunFinish(db, a1, { status: 'ok', finishedAt: '2026-01-01T00:00:01.000000+00:00' });
+    const a2 = start(db, 'collect', '2026-01-01T00:01:00.000000+00:00');
+    recordTaskRunFinish(db, a2, { status: 'error', error: 'boom', finishedAt: '2026-01-01T00:01:02.000000+00:00' });
+    const b1 = start(db, 'prune', '2026-01-01T00:02:00.000000+00:00');
+
+    const stats = taskRunStats(db);
+    expect(stats['collect']).toMatchObject({
+      run_count: 2,
+      failure_count: 1,
+      last_duration_ms: 2000,
+      last_ok: false,
+      last_error: 'boom',
+      last_started_at: '2026-01-01T00:01:00.000000+00:00',
+      last_finished_at: '2026-01-01T00:01:02.000000+00:00',
+    });
+    expect(stats['prune']).toMatchObject({
+      run_count: 1,
+      failure_count: 0,
+      last_duration_ms: null,
+      last_ok: null,
+      last_error: null,
+      last_started_at: '2026-01-01T00:02:00.000000+00:00',
+    });
+    expect(stats['missing']).toBeUndefined();
+  });
+
+  it('limits the per-task stats window', () => {
+    db = open();
+    for (let i = 0; i < 5; i += 1) {
+      const id = start(db, 'collect', `2026-01-01T00:0${i}:00.000000+00:00`);
+      recordTaskRunFinish(db, id, { status: i === 4 ? 'error' : 'ok' });
+      if (i === 4) {
+        // incomplete run above is intentional
+      }
+    }
+    expect(taskRunStats(db, 2)['collect']).toMatchObject({
+      run_count: 2,
+      failure_count: 1,
+      last_ok: false,
+    });
+  });
+
 });

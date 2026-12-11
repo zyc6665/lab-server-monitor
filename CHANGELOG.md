@@ -1,3 +1,11 @@
+## v0.7.4 实时事件、任务可观测性与运维指标
+
+- 新增鉴权 SSE 流 `GET /api/events`：调度器发布任务开始/完成事件，采集周期发布每台主机的采集耗时与周期汇总，告警评估发布新告警提示；客户端可据此增量刷新，不必只靠轮询。
+- 任务中心补充最近运行窗口统计：成功/失败次数、最近结果、最近错误、最近结束时间；新增 `GET /api/system/tasks/{name}/runs` 查看单个任务的历史运行记录。
+- Prometheus `/metrics` 增加 `servermonitor_task_runs_total`、`servermonitor_task_failures_total`、`servermonitor_task_last_duration_ms`、`servermonitor_collect_duration_ms`，以及用户历史慢查询 `servermonitor_query_slow_total` / 查询耗时指标。
+- 采集状态记录每台主机最近一次采集耗时；用户历史查询增加进程内计时，不包住所有 SQL，避免给热路径增加额外开销。
+- 新增事件总线、调度事件、SSE 路由、任务统计/历史、指标导出和慢查询聚合测试；版本号 0.7.4。
+
 # 更新日志
 
 ## v0.7.3 服务端运维与部署

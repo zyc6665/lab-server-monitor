@@ -39,7 +39,10 @@
  * through `./time` (`nowIsoUtc`, `YYYY-MM-DDTHH:MM:SS.ffffff+00:00`).
  * Booleans in INTEGER columns are stored as `0`/`1`.
  */
+import { performance } from 'node:perf_hooks';
+
 import { dumpJson } from './json';
+import { recordQueryMetric } from './query-metrics';
 import { nowIsoUtc } from './time';
 
 type SqliteDatabase = import('better-sqlite3').Database;
@@ -1014,6 +1017,7 @@ export function getUserUsageDeltas(
   const days = Math.max(1, Math.trunc(options.days ?? 7));
   const since = shiftInstant(parseInstant(momentString(options.now)), -days * 86_400_000);
 
+  const queryStarted = performance.now();
   const rows = db
     .prepare(
       'SELECT username, collected_at, home_size_bytes, data_size_bytes'
@@ -1027,6 +1031,7 @@ export function getUserUsageDeltas(
       home_size_bytes: number | null;
       data_size_bytes: number | null;
     }>;
+  recordQueryMetric(db, 'user_usage_deltas', performance.now() - queryStarted);
 
   const samples = new Map<string, Array<[string, number]>>();
   for (const row of rows) {
@@ -1095,11 +1100,13 @@ export function getAllUserUsageDeltas(
   // Bound host discovery to the same window. The covering
   // (collected_at, host_name) index avoids walking all retained history; the
   // per-host queries below then read the window through the host index.
+  const discoveryStarted = performance.now();
   const hostRows = db
     .prepare(
       'SELECT DISTINCT host_name FROM host_user_usage_history WHERE collected_at >= ?',
     )
     .all(since) as Array<{ host_name: string }>;
+  recordQueryMetric(db, 'user_usage_hosts', performance.now() - discoveryStarted);
 
   const hostOptions: UsageDeltasOptions = { ...options, now: reference };
   const result: Array<[string, Record<string, UserUsageDelta>]> = [];
@@ -1136,6 +1143,7 @@ export function getUserUsageSeries(
     data_size_bytes: number | null;
   }>;
   try {
+    const queryStarted = performance.now();
     rows = db
       .prepare(
         `SELECT username, collected_at, home_size_bytes, data_size_bytes
@@ -1144,6 +1152,7 @@ export function getUserUsageSeries(
           ORDER BY username, collected_at`,
       )
       .all(hostName, cutoff) as typeof rows;
+    recordQueryMetric(db, 'user_usage_series', performance.now() - queryStarted);
   } catch (err) {
     if (err instanceof Error && /no such table/i.test(err.message)) {
       return {};

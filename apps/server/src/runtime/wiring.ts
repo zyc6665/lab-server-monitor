@@ -57,6 +57,7 @@ import { cleanupLogs as defaultCleanupLogs, directorySize as defaultDirectorySiz
 import { backupDatabase as defaultBackupDatabase } from '../storage/runtime';
 import { pruneStorageSamples, recordStorageSample } from '../storage/storage-samples';
 import { Scheduler, type CalendarSpec, type ScheduledTask } from './scheduler';
+import type { EventBusLike } from './event-bus';
 import { hasReportRunSince, recordReportRun } from '../storage/report-runs';
 import {
   getLastSuccessAt,
@@ -263,6 +264,8 @@ export interface SchedulerWiringDeps {
   ) => Promise<import('../collect/capacity').HostCapacityForecast[]>;
   /** Inventory collector; defaults to one `nvidia-smi` query per host. */
   inventoryCollect?: (db: SqliteDatabase, config: AppConfig, settings: Settings, now: Date) => Promise<number>;
+  /** Optional server event bus (task/collection hints for SSE clients). */
+  events?: EventBusLike;
 }
 
 /**
@@ -594,6 +597,20 @@ async function evaluateCollectAlerts(
   if (events.length > 0) {
     try {
       await engine.process(events);
+      for (const event of events) {
+        try {
+          deps.events?.publish({
+            type: 'alert',
+            host: event.host_name,
+            category: event.category,
+            severity: event.severity,
+            title: event.title,
+            fingerprint: event.fingerprint,
+          });
+        } catch {
+          // Event delivery must never fail alert processing.
+        }
+      }
     } catch (error) {
       console.error('采集告警处理失败', error);
     }
@@ -644,6 +661,7 @@ async function runCollectCycle(
   const collectHosts = deps.collectAllHosts ?? defaultCollectAllHosts;
   const persist = deps.persistReports ?? defaultPersistReports;
   const registry = getCollectionStatusRegistry(db);
+  const cycleStartedAt = Date.now();
 
   const servers = selectServers(config, names);
   const serverNames = servers.map((host) => host.name);
@@ -662,11 +680,46 @@ async function runCollectCycle(
     const tz = readString(monitoring, 'timezone', 'UTC');
     persist(db, storageReports, { diskMounts: diskMountsByHost(config), tz });
 
+    const reportDurations = new Map<string, number>();
+    for (const report of reports) {
+      const durationMs = report.stageTimings?.reduce(
+        (total, timing) => total + (Number.isFinite(timing.ms) ? timing.ms : 0),
+        0,
+      );
+      if (durationMs !== undefined) {
+        reportDurations.set(report.hostName, durationMs);
+        registry.markDuration(report.hostName, durationMs);
+        try {
+          deps.events?.publish({
+            type: 'collection',
+            host: report.hostName,
+            ok: report.success,
+            duration_ms: Math.round(durationMs),
+            error: report.success ? null : report.errors[0]?.message ?? 'collection failed',
+          });
+        } catch {
+          // Event delivery must never fail a collection cycle.
+        }
+      }
+    }
+
     const failedReports = reports.filter((report) => !report.success);
     const failedNames = new Set(failedReports.map((report) => report.hostName));
     registry.markDone(serverNames.filter((name) => !failedNames.has(name)));
     for (const name of serverNames.filter((n) => failedNames.has(n))) {
       registry.markError([name], 'collection failed');
+    }
+    try {
+      deps.events?.publish({
+        type: 'collection',
+        scope: 'cycle',
+        ok: failedReports.length === 0,
+        duration_ms: Math.max(0, Date.now() - cycleStartedAt),
+        hosts: reports.length,
+        failed: failedReports.length,
+      });
+    } catch {
+      // Event delivery must never fail a collection cycle.
     }
 
     await evaluateCollectAlerts(db, config, settings, deps, reports);
@@ -1507,7 +1560,12 @@ export function startSchedulerIfConfigured(
   const settings = loadEffectiveSettings(db);
   const tz = readString(section(settings, 'monitoring'), 'timezone', 'UTC') || 'UTC';
   const tasks = buildScheduledTasks({ db, config, deps: options.deps });
-  const scheduler = new Scheduler(tasks, { db, tz, now: options.deps?.now });
+  const scheduler = new Scheduler(tasks, {
+    db,
+    tz,
+    now: options.deps?.now,
+    events: options.deps?.events,
+  });
   scheduler.start();
 
   let stopped = false;
