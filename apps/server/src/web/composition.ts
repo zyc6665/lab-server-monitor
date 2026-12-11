@@ -63,6 +63,7 @@ import { registerPagesRoutes, type PagesRouteDeps } from './routes/pages';
 import { registerDiskHealthRoutes, type DiskHealthRouteDeps } from './routes/disk-health';
 import { registerSshTerminalRoutes, type SshTerminalRouteDeps } from './routes/ssh-terminal';
 import { registerTasksRoutes, type TasksRouteDeps } from './routes/tasks';
+import { registerOperationsRoutes } from './routes/operations';
 import { registerReportsRoutes, type ReportsRouteDeps } from './routes/reports';
 import { registerAccessRoutes } from './routes/access';
 import { registerInventoryRoutes } from './routes/inventory';
@@ -602,6 +603,12 @@ export function createServerApp(opts: CreateServerAppOptions): Express {
       });
       registerTasksRoutes(app, {
         ...overrides.tasks,
+        db,
+        config,
+        appVersion,
+        scheduler: overrides.tasks?.scheduler ?? null,
+      });
+      registerOperationsRoutes(app, {
         db,
         config,
         appVersion,

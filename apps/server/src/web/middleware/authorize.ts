@@ -28,6 +28,7 @@ const ADMIN_PREFIXES = [
   '/api/settings',
   '/api/access',
   '/api/system',
+  '/api/operations',
   '/api/ssh',
   '/api/sftp',
   '/api/audit',
@@ -38,6 +39,7 @@ const ADMIN_READ_PREFIXES = [
   '/api/settings',
   '/api/access',
   '/api/system',
+  '/api/operations',
   '/api/ssh',
   '/api/sftp',
   '/api/logs',
@@ -68,7 +70,7 @@ const OPERATOR_READ_PATHS = new Set([
 ]);
 
 /** Admin-only pages; viewer/operator get redirected before rendering. */
-const ADMIN_PAGES = new Set(['/settings', '/access', '/audit', '/terminal']);
+const ADMIN_PAGES = new Set(['/settings', '/access', '/audit', '/terminal', '/operations']);
 
 /** Operator-readable pages; viewers cannot browse them. */
 const OPERATOR_PAGES = new Set(['/users', '/tasks', '/reports']);

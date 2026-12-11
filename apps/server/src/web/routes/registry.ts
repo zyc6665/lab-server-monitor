@@ -16,6 +16,7 @@
 export const ENDPOINTS = {
   // --- pages ---------------------------------------------------------------
   overview_page: '/',
+  operations_page: '/operations',
   hosts_page: '/hosts',
   host_page: '/host/{name}',
   alerts_page: '/alerts',
@@ -40,6 +41,7 @@ export const ENDPOINTS = {
   api_change_password: '/api/settings/password',
 
   // --- overview ------------------------------------------------------------
+  api_operations: '/api/operations',
   api_overview: '/api/overview',
   api_overview_capacity: '/api/overview/capacity',
   api_overview_history: '/api/overview/history',

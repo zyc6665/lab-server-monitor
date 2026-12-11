@@ -106,7 +106,7 @@ function isTaskNotFoundError(err: unknown): boolean {
 }
 
 /** Merge scheduler metadata with persisted task state + latest run row. */
-function buildTaskSummaries(
+export function buildTaskSummaries(
   db: SqliteDatabase,
   scheduler: TasksScheduler | null,
 ): TaskSummary[] {

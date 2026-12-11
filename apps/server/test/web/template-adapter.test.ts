@@ -97,8 +97,8 @@ describe('template compile: all reused templates', () => {
     .filter((file: string) => file.endsWith('.html'))
     .sort();
 
-  it('finds all 21 templates', () => {
-    expect(names).toHaveLength(21);
+  it('finds all 22 templates', () => {
+    expect(names).toHaveLength(22);
   });
 
   it.each(names)('%s compiles without a syntax error', (name: string) => {

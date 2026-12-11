@@ -4808,3 +4808,42 @@ html[data-theme="dark"] .group-summary-cpu.is-critical { color: var(--danger-tex
 .access-actions .secondary-button { padding: 3px 8px; font-size: 12px; }
 .access-alias-list { display: flex; flex-wrap: wrap; gap: 4px; }
 .access-alias-list .badge { font-weight: 500; }
+
+/* Operations center ------------------------------------------------------- */
+.ops-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.ops-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: inherit;
+  text-decoration: none;
+}
+.ops-stat:hover {
+  border-color: var(--accent);
+  background: var(--surface-hover);
+}
+.ops-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.ops-grid .card {
+  margin: 0;
+  min-width: 0;
+}
+.ops-sev-critical { color: var(--danger); font-weight: 600; }
+.ops-sev-warning { color: var(--warn-text); font-weight: 600; }
+.ops-sev-ok { color: var(--success-text); }
+@media (max-width: 900px) {
+  .ops-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ops-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 520px) {
+  .ops-stat-grid { grid-template-columns: minmax(0, 1fr); }
+}
