@@ -57,12 +57,14 @@ class FakeRunner implements PlanRunner {
 }
 
 describe('constants', () => {
-  it('exposes the four fixed operations and their labels', () => {
-    expect(OPERATIONS).toEqual(['create', RESET, 'docker', 'data']);
+  it('exposes the fixed operations and their labels', () => {
+    expect(OPERATIONS).toEqual(['create', RESET, 'docker', 'data', 'disable', 'enable']);
     expect(OPERATION_LABELS.create).toBe('创建账号');
     expect(OPERATION_LABELS[RESET]).toBe('重置密码');
     expect(OPERATION_LABELS.docker).toBe('加入 docker 组');
     expect(OPERATION_LABELS.data).toBe('创建 /data 目录');
+    expect(OPERATION_LABELS.disable).toBe('停用账号');
+    expect(OPERATION_LABELS.enable).toBe('恢复账号');
   });
 
   it('pins the numeric limits and account regex', () => {
@@ -336,6 +338,54 @@ describe('buildPlan - data', () => {
   });
 });
 
+describe('buildPlan - disable / enable', () => {
+  it('locks and expires the account without deleting data', () => {
+    const plan = buildPlan({
+      operation: 'disable',
+      host_name: 'h',
+      account: 'bob',
+      account_exists: true,
+      now: FIXED_NOW,
+    });
+    expect(plan.operation_label).toBe('停用账号');
+    expect(plan.blocked).toBe(false);
+    expect(plan.steps.map((item) => item.id)).toEqual(['lock', 'expire', 'verify-status']);
+    expect(stepById(plan, 'lock').command).toBe('usermod -L -- bob');
+    expect(stepById(plan, 'expire').command).toBe('chage -E 0 -- bob');
+    expect(stepById(plan, 'verify-status').command).toBe('passwd -S -- bob');
+    expect(stepById(plan, 'verify-status').elevated).toBe(true);
+    expect(plan.warnings.join(' ')).toContain('不会删除家目录');
+  });
+
+  it('unlocks and clears expiry when restoring', () => {
+    const plan = buildPlan({
+      operation: 'enable',
+      host_name: 'h',
+      account: 'bob',
+      account_exists: true,
+      now: FIXED_NOW,
+    });
+    expect(plan.operation_label).toBe('恢复账号');
+    expect(plan.steps.map((item) => item.id)).toEqual(['unlock', 'expire', 'verify-status']);
+    expect(stepById(plan, 'unlock').command).toBe('usermod -U -- bob');
+    expect(stepById(plan, 'expire').command).toBe('chage -E -1 -- bob');
+  });
+
+  it('blocks disable/enable when the account is missing', () => {
+    for (const operation of ['disable', 'enable']) {
+      const plan = buildPlan({
+        operation,
+        host_name: 'h',
+        account: 'bob',
+        account_exists: false,
+        now: FIXED_NOW,
+      });
+      expect(plan.blocked).toBe(true);
+      expect(plan.blocked_reasons[0]).toContain('不存在');
+    }
+  });
+});
+
 describe('buildPlan - validation', () => {
   it('rejects unknown operations with the verbatim message', () => {
     expect(() =>
@@ -477,6 +527,8 @@ describe('rollbackHint', () => {
     expect(rollbackHint(RESET, 'alice')).toBe(
       '本操作只修改密码或组成员关系，可用原密码或 `sudo gpasswd -d alice docker` 撤销。',
     );
+    expect(rollbackHint('disable', 'alice')).toContain('不会删除数据');
+    expect(rollbackHint('enable', 'alice')).toContain('解除锁定');
     expect(rollbackHint('docker', 'alice')).toBe(
       '本操作只修改密码或组成员关系，可用原密码或 `sudo gpasswd -d alice docker` 撤销。',
     );

@@ -6,7 +6,7 @@
  * plan structure with snake_case keys, same hash payload). Everything here is
  * deliberately conservative, exactly like the Python oracle:
  *
- * - only four fixed operations exist (create, password, docker, data);
+ * - only fixed operations exist (create, password, docker, data, disable, enable);
  * - commands are built from validated arguments, never from free-form text;
  * - the new password travels through the SSH stdin channel (`chpasswd`) and is
  *   never part of a command line, a log line, an audit row or an API response;
@@ -28,7 +28,7 @@ import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { dumpJson } from '../storage/json';
 
 /** The operations the UI may request.  Anything else is rejected. */
-export const OPERATIONS = ['create', 'password', 'docker', 'data'] as const;
+export const OPERATIONS = ['create', 'password', 'docker', 'data', 'disable', 'enable'] as const;
 
 export type Operation = (typeof OPERATIONS)[number];
 
@@ -37,6 +37,8 @@ export const OPERATION_LABELS: Record<Operation, string> = {
   'password': '重置密码',
   docker: '加入 docker 组',
   data: '创建 /data 目录',
+  disable: '停用账号',
+  enable: '恢复账号',
 };
 
 /** `useradd`-compatible names: lowercase, no leading dash, no spaces. */
@@ -431,6 +433,22 @@ export function buildPlan(params: BuildPlanParams): AdminPlan {
     steps.push(step('docker', '加入 docker 组', `gpasswd -a ${name} docker`));
     steps.push(step('verify-groups', '验证组成员', `id -nG -- ${name}`, { elevated: false }));
     warnings.push('组成员关系在用户下次登录时生效，已经登录的会话需要重新登录。');
+  } else if (operation === 'disable') {
+    if (!accountExists) {
+      blocked.push(`账号 ${name} 不存在，无法停用。`);
+    }
+    steps.push(step('lock', '锁定密码', `usermod -L -- ${name}`));
+    steps.push(step('expire', '设置账号立即过期', `chage -E 0 -- ${name}`));
+    steps.push(step('verify-status', '验证账号状态', `passwd -S -- ${name}`));
+    warnings.push('停用会锁定密码并让账号立即过期，但不会删除家目录、/data 或已经登录的会话；离校回收请在停用后人工确认数据处置。');
+  } else if (operation === 'enable') {
+    if (!accountExists) {
+      blocked.push(`账号 ${name} 不存在，无法恢复。`);
+    }
+    steps.push(step('unlock', '解锁密码', `usermod -U -- ${name}`));
+    steps.push(step('expire', '取消账号过期', `chage -E -1 -- ${name}`));
+    steps.push(step('verify-status', '验证账号状态', `passwd -S -- ${name}`));
+    warnings.push('恢复只解除锁定和过期，不会自动恢复此前移除的组或 sudo 规则。');
   } else {
     // data
     if (!accountExists) {
@@ -473,6 +491,12 @@ export function rollbackHint(operation: string, name: string): string {
   }
   if (operation === 'data') {
     return `如果目录是本次新建的，可以手工执行 \`sudo rmdir /data/${name}\`（仅在目录为空时有效）。`;
+  }
+  if (operation === 'disable') {
+    return `停用不会删除数据。如需恢复登录，可执行 \`sudo usermod -U ${name}\` 与 \`sudo chage -E -1 ${name}\`；确认离校时再人工处理家目录和 /data。`;
+  }
+  if (operation === 'enable') {
+    return `恢复只解除锁定和过期；如需重新限制，可执行 \`sudo usermod -L ${name}\` 与 \`sudo chage -E 0 ${name}\`。`;
   }
   return `本操作只修改密码或组成员关系，可用原密码或 \`sudo gpasswd -d ${name} docker\` 撤销。`;
 }

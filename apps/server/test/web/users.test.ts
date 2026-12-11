@@ -568,6 +568,63 @@ describe('users routes — plan + execute write gates', () => {
     expect(status.body.steps[0]).not.toHaveProperty('stdin');
   });
 
+  it('passes the configured account policy into the planner', async () => {
+    const base = makeAdmin();
+    let seen: Record<string, unknown> | null = null;
+    const spyAdmin: UsersAdminApi = {
+      ...base,
+      buildPlan: (operation, opts) => {
+        seen = opts;
+        return base.buildPlan(operation, opts);
+      },
+    };
+    const h2 = setup({
+      servers: [makeServer('alpha', '10.0.0.1', { allow_user_write: true, sudo_password: 'pw' })],
+      deps: { admin: spyAdmin },
+    });
+    enableWrite(h2);
+    saveSection(h2.fresh.db, 'user_monitoring', {
+      account_policy: { naming_regex: '^z', default_template: 'standard', expiry_days: 30 },
+    }, { writable: true });
+    const res = await h2.post('/api/users/plan').send({ host: 'alpha', account: 'alice', operation: 'create' });
+    expect(res.status).toBe(200);
+    expect(seen).not.toBeNull();
+    expect((seen as Record<string, unknown>)['accountPolicy']).toMatchObject({ naming_regex: '^z', expiry_days: 30 });
+  });
+
+  it('persists a completed execute job to the operations audit', async () => {
+    const h = setup({
+      servers: [makeServer('alpha', '10.0.0.1', { allow_user_write: true, sudo_password: 'pw' })],
+      deps: {
+        admin: makeAdmin(),
+        runExecuteJob: async (job) => {
+          job['state'] = 'done';
+          job['ok'] = true;
+          job['finished_at'] = '2026-12-11T05:00:00.000000+00:00';
+        },
+      },
+    });
+    enableWrite(h);
+    await h.post('/api/users/plan').send({ host: 'alpha', account: 'alice', operation: 'create' });
+    const exec = await h.post('/api/users/execute').send({
+      plan_hash: 'plan-hash-1',
+      confirm_host: 'alpha',
+      confirm_account: 'alice',
+    });
+    expect(exec.status).toBe(200);
+    await new Promise((resolve) => setImmediate(resolve));
+    const ops = await h.get('/api/users/operations');
+    expect(ops.status).toBe(200);
+    expect(ops.body.items[0]).toMatchObject({
+      host_name: 'alpha',
+      account: 'alice',
+      operation: 'create',
+      status: 'success',
+      actor: 'admin',
+      plan_hash: 'plan-hash-1',
+    });
+  });
+
   it('rejects execute when the confirmation text does not match', async () => {
     const h = setup({
       servers: [makeServer('alpha', '10.0.0.1', { allow_user_write: true, sudo_password: 'pw' })],

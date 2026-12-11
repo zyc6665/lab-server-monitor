@@ -26,15 +26,12 @@
  * The middleware gate chain (setup / CSRF / auth / user-mode) is installed by
  * `createWebApp`; this module only registers handlers.
  *
- * NOT PORTED (minimal placeholder + TODO):
- *   - The `user_admin.py` planner (`build_plan`, ~160 lines, one branch per
- *     operation) and the SSH `execute_plan` runner are not ported in this task.
- *     `/api/users/plan` delegates to an injected {@link UsersAdminApi}; when it
- *     is absent the endpoint returns `503 {error:'unavailable'}`. `/api/users/execute`
- *     delegates the background run to an injected `runExecuteJob`; with no cached
- *     plan it returns `410 plan_expired` exactly like the oracle.
- *   - The in-worker `refresh_users` / `user_scan_status` capabilities are injected
- *     via {@link UsersMonitorService}.
+ * Provisioning is delegated to injected collaborators so tests never open SSH:
+ * `/api/users/plan` uses {@link UsersAdminApi} (503 when absent), and
+ * `/api/users/execute` runs {@link UsersExecuteRunner} in the background and
+ * persists the completed job to `user_operations`. The in-worker
+ * `refresh_users` / `user_scan_status` capabilities come from
+ * {@link UsersMonitorService}.
  */
 import { randomBytes } from 'node:crypto';
 import type { Express, NextFunction, Request, RequestHandler, Response } from 'express';
@@ -52,6 +49,7 @@ import {
   getUserUsageDeltas,
   getUserUsageSeries,
   listUserOperations,
+  saveUserOperation,
   topUserGrowth,
   type UserRow,
   type UserScanState,
@@ -250,6 +248,7 @@ interface UserMonitoringSettings {
 interface UserSettings {
   timezone: string;
   user_monitoring: UserMonitoringSettings;
+  account_policy: Obj | null;
 }
 
 /** Reads the timezone + user-monitoring switches the routes need from the DB. */
@@ -265,6 +264,7 @@ function readUserSettings(db: SqliteDatabase): UserSettings {
       enabled: userMonitoring.enabled !== false,
       write_enabled: userMonitoring.write_enabled === true,
     },
+    account_policy: isMapping(userMonitoring.account_policy) ? userMonitoring.account_policy : null,
   };
 }
 
@@ -1175,15 +1175,18 @@ export function registerUsersRoutes(app: Express, deps: UsersRouteDeps): void {
         const accountExists = rows.some(
           (row) => row['username'] === account && row['state'] === 'present',
         );
+        // No snapshot yet means "unknown"; don't block a first-time account.
+        const dataSupported = rows.length === 0 || rows.some((row) => row['data_supported'] === true);
         const plan = admin.buildPlan(operation, {
           hostName: server.name,
           account,
           password: payload['password'] || null,
           accountExists,
-          dataSupported: true,
+          dataSupported,
           sudoOk: Boolean(server.sudo_password),
           withDocker: Boolean(payload['with_docker'] ?? true),
           withData: Boolean(payload['with_data'] ?? true),
+          accountPolicy: settings.account_policy ?? undefined,
         });
         planCache.put(plan);
         res.json({ ok: true, plan: admin.publicPlan(plan) });
@@ -1278,7 +1281,25 @@ export function registerUsersRoutes(app: Express, deps: UsersRouteDeps): void {
       planCache.drop(planHash);
       const runner = deps.runExecuteJob;
       if (runner) {
-        void Promise.resolve(runner(job, plan)).catch(() => undefined);
+        void (async () => {
+          try {
+            await runner(job, plan);
+          } finally {
+            try {
+              saveUserOperation(db, String(plan['host'] ?? ''), String(plan['account'] ?? ''),
+                String(plan['operation'] ?? ''), job['ok'] === true ? 'success' : 'failed', {
+                  actor,
+                  planHash,
+                  steps: asArray(job['steps']).map((step) => ({ ...asObj(step) })),
+                  error: asString(job['error']),
+                  createdAt: started,
+                  finishedAt: typeof job['finished_at'] === 'string' ? job['finished_at'] : null,
+                });
+            } catch {
+              // Audit failures must not crash the background runner.
+            }
+          }
+        })();
       }
       res.json({ ok: true, job_id: jobId });
     }),

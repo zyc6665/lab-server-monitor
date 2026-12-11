@@ -750,7 +750,9 @@
       [
         { operation: 'password', label: '重置密码' },
         { operation: 'docker', label: '加入 docker 组' },
-        { operation: 'data', label: '建 data 目录' }
+        { operation: 'data', label: '建 data 目录' },
+        { operation: 'disable', label: '停用账号' },
+        { operation: 'enable', label: '恢复账号' }
       ].forEach(function (action) {
         var actionButton = document.createElement('button');
         actionButton.type = 'button';
