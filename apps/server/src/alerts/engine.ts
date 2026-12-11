@@ -58,7 +58,7 @@ import {
   updateAlert,
   type AlertRow,
 } from '../storage/alerts';
-import { recordDeliveryFailure } from '../storage/alert-delivery';
+import { clearDeliveryRetry, recordDeliveryFailure } from '../storage/alert-delivery';
 import { buildMessage, sendReport, type SendReportOptions, type SmtpConfig } from './mailer';
 import {
   sendWebhook,
@@ -1099,9 +1099,27 @@ export class AlertEngine {
         this.config,
         this._failureHook(alertId === null ? [] : [alertId]),
       );
-      return Array.isArray(channels) ? [...channels] : [];
+      const accepted = Array.isArray(channels) ? [...channels] : [];
+      if (alertId !== null) {
+        this._clearDelivered([alertId], accepted);
+      }
+      return accepted;
     } catch {
       return [];
+    }
+  }
+
+  /** Drops pending retries for channels that finally accepted the alert. */
+  private _clearDelivered(alertIds: readonly number[], channels: readonly string[]): void {
+    if (alertIds.length === 0 || channels.length === 0) return;
+    for (const alertId of alertIds) {
+      for (const channel of channels) {
+        try {
+          clearDeliveryRetry(this.db, alertId, channel);
+        } catch {
+          // Retry queue is optional on older/minimal schemas.
+        }
+      }
     }
   }
 
@@ -1125,7 +1143,9 @@ export class AlertEngine {
     if (typeof batch === 'function') {
       try {
         const channels = await batch.call(this.notifier, events, this.config, hooks);
-        return Array.isArray(channels) ? [...channels] : [];
+        const accepted = Array.isArray(channels) ? [...channels] : [];
+        this._clearDelivered(alertIds, accepted);
+        return accepted;
       } catch {
         return [];
       }

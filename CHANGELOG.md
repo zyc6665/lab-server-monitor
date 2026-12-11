@@ -1,3 +1,11 @@
+## v0.8.7 告警投递自动重试
+
+- 新增 `alert_delivery_retries` 队列：通知通道失败后自动进入重试，首个重试在 1 分钟后，随后指数退避并封顶 1 小时。
+- 重试按告警和通道独立执行：邮件失败但 Webhook 成功时只重试邮件，不重复发送已成功通道。
+- 连续失败 8 次后标记为 dead 并保留记录；管理员可通过 `GET /api/alerts/delivery-retries?include_dead=1` 查看。
+- 新 `alert-delivery-retry` 后台任务每 60 秒执行一次，不阻塞采集和其他定时任务；schema 升级到 v12。
+- 增加存储退避、重试服务、接口与调度任务测试；版本号 0.8.7。
+
 ## v0.8.6 报表订阅
 
 - 新增 `report_subscriptions` 表与 `/api/reports/subscriptions` CRUD 接口，可按日报/周报/月报/管理层摘要配置额外收件人。

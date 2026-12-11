@@ -271,6 +271,26 @@ describe('alerts routes — delivery failures', () => {
     expect(res.body.failures).toHaveLength(2);
   });
 
+  it('lists automatic retry entries for admins', async () => {
+    const h = setup();
+    const id = seedAlert(h.fresh);
+    recordDeliveryFailure(h.fresh.db, { alertId: id, channel: 'email', error: 'smtp down' });
+
+    const res = await request(h.app)
+      .get('/api/alerts/delivery-retries')
+      .set(authHeaders(h));
+
+    expect(res.status).toBe(200);
+    expect(res.body.retries).toHaveLength(1);
+    expect(res.body.retries[0]).toMatchObject({
+      alertId: id,
+      channel: 'email',
+      attempts: 1,
+      lastError: 'smtp down',
+      dead: false,
+    });
+  });
+
   it('rejects a malformed alert_id', async () => {
     const h = setup();
     const res = await request(h.app)

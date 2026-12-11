@@ -56,6 +56,7 @@ export const ENDPOINTS = {
   api_alerts: '/api/alerts',
   api_alert_detail: '/api/alerts/{alert_id}',
   api_alert_context: '/api/alerts/{alert_id}/context',
+  api_alert_delivery_retries: '/api/alerts/delivery-retries',
   api_ack_alert: '/api/alerts/{alert_id}/ack',
   api_assign_alert: '/api/alerts/{alert_id}/assign',
   api_resolve_alert: '/api/alerts/{alert_id}/resolve',

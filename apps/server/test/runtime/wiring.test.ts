@@ -207,6 +207,7 @@ describe('buildScheduledTasks — task set and cadences', () => {
       'weekly-report',
       'user-scan',
       'account-lifecycle',
+      'alert-delivery-retry',
       'alert-escalate',
       'capacity-alert',
       'inventory',
@@ -225,13 +226,15 @@ describe('buildScheduledTasks — task set and cadences', () => {
     });
 
     expect(taskNamed(tasks, 'prune').intervalSeconds).toBe(3600);
+    expect(taskNamed(tasks, 'alert-delivery-retry').intervalSeconds).toBe(60);
+    expect(taskNamed(tasks, 'alert-delivery-retry').background).toBe(true);
   });
 
   it('honours the daily/weekly enable switches', () => {
     const { db } = freshDb();
     saveAppSettings(db, 'report', { daily_enabled: false, weekly: { enabled: false } });
     const tasks = buildScheduledTasks({ db, config: makeConfig(), deps: inertDeps() });
-    expect(tasks.map((task) => task.name)).toEqual(['collect', 'disk-poll', 'account-lifecycle', 'alert-escalate', 'capacity-alert', 'prune', 'storage-sample']);
+    expect(tasks.map((task) => task.name)).toEqual(['collect', 'disk-poll', 'account-lifecycle', 'alert-delivery-retry', 'alert-escalate', 'capacity-alert', 'prune', 'storage-sample']);
   });
 
   it('honours a custom poll interval, timezone-driven calendar times remain configurable', () => {
@@ -389,6 +392,7 @@ describe('runPending catch-up semantics', () => {
       'weekly-report',
       'user-scan',
       'account-lifecycle',
+      'alert-delivery-retry',
       'alert-escalate',
       'capacity-alert',
       'inventory',

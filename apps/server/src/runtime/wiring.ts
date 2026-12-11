@@ -256,6 +256,12 @@ export interface SchedulerWiringDeps {
   runUserScan?: (options: RunUserScanOptions) => Promise<ScanSummary>;
   /** Replacement for the SLA escalation sweep (tests record invocations). */
   escalateAlerts?: (db: SqliteDatabase, settings: Settings, now: Date) => Promise<number>;
+  /** Replacement for the automatic notification retry sweep. */
+  runDeliveryRetries?: (
+    db: SqliteDatabase,
+    settings: Settings,
+    now: Date,
+  ) => Promise<import('../alerts/delivery-retry').DeliveryRetryResult>;
   /** Replacement for `collect/capacity.ts` `buildCapacityForecasts`. */
   capacityForecasts?: (
     db: SqliteDatabase,
@@ -1201,6 +1207,18 @@ async function defaultEscalateAlerts(
   return runAlertEscalation(db, alerts, notifier, { now });
 }
 
+async function defaultRunDeliveryRetries(
+  db: SqliteDatabase,
+  settings: Settings,
+  now: Date,
+): Promise<import('../alerts/delivery-retry').DeliveryRetryResult> {
+  const { runDeliveryRetries } = await import('../alerts/delivery-retry');
+  const { createNotifierFromTask5 } = await import('../alerts/engine');
+  const alerts = section(settings, 'alerts') as unknown as import('../alerts/engine').AlertsConfig;
+  const notifier = createNotifierFromTask5({ smtp: resolveSmtpConfig(db, settings) });
+  return runDeliveryRetries({ db, config: alerts, notifier, now });
+}
+
 async function defaultCapacityForecasts(
   db: SqliteDatabase,
   config: AppConfig,
@@ -1272,6 +1290,27 @@ function buildAlertEscalateTask(
       }
       const count = await escalate(db, settings, clock());
       return count > 0 ? `escalated ${count} alert(s)` : 'no due escalations';
+    },
+  };
+}
+
+function buildAlertDeliveryRetryTask(
+  db: SqliteDatabase,
+  settings: Settings,
+  deps: SchedulerWiringDeps,
+): ScheduledTask {
+  const clock = deps.now ?? (() => new Date());
+  const retry = deps.runDeliveryRetries ?? defaultRunDeliveryRetries;
+  return {
+    name: 'alert-delivery-retry',
+    intervalSeconds: 60,
+    background: true,
+    run: async () => {
+      const result = await retry(db, settings, clock());
+      if (result.due === 0) {
+        return 'no due deliveries';
+      }
+      return `retried ${result.retried}/${result.due}: ${result.succeeded} ok, ${result.failed} failed, ${result.dead} dead`;
     },
   };
 }
@@ -1545,7 +1584,11 @@ export function buildScheduledTasks(options: BuildScheduledTasksOptions): Schedu
   }
   tasks.push(buildAccountLifecycleTask(db));
 
-  if (readBoolean(section(settings, 'alerts'), 'escalation_enabled', true)) {
+  const alertsSection = section(settings, 'alerts');
+  if (readBoolean(alertsSection, 'enabled', true)) {
+    tasks.push(buildAlertDeliveryRetryTask(db, settings, deps));
+  }
+  if (readBoolean(alertsSection, 'escalation_enabled', true)) {
     tasks.push(buildAlertEscalateTask(db, settings, deps));
   }
   if (readBoolean(section(settings, 'alerts'), 'capacity_alert_enabled', true)) {

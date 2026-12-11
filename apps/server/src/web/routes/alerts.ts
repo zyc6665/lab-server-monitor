@@ -64,6 +64,7 @@ import {
 import { fetchAlertContext } from '../../storage/metrics-read';
 import {
   listDeliveryFailures,
+  listDeliveryRetries,
   recordDeliveryFailure,
 } from '../../storage/alert-delivery';
 import { dpapiAvailable } from '../../storage/dpapi';
@@ -479,6 +480,19 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
       }
       const failures = listDeliveryFailures(db, alertId === undefined ? {} : { alertId });
       res.json({ failures });
+    }),
+  );
+
+  app.get(
+    ENDPOINTS.api_alert_delivery_retries,
+    wrap((req, res) => {
+      if (!requestHostScope(db, req).all) {
+        res.json({ retries: [] });
+        return;
+      }
+      const includeDead = firstQuery(req.query.include_dead) === '1';
+      const retries = listDeliveryRetries(db, { includeDead });
+      res.json({ retries });
     }),
   );
 

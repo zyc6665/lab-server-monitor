@@ -62,6 +62,7 @@ function tableInfo(db: SqliteDb, table: string): ColumnInfo[] {
  */
 const EXPECTED_TABLES = [
   'alert_delivery_failures',
+  'alert_delivery_retries',
   'alert_silences',
   'alerts',
   'app_secrets',
@@ -99,6 +100,7 @@ const EXPECTED_TABLES = [
 const EXPECTED_INDEXES = [
   'idx_alert_delivery_failures_alert',
   'idx_alert_delivery_failures_at',
+  'idx_alert_delivery_retries_due',
   'idx_alert_silences_ends_at',
   'idx_alerts_assignee_status',
   'idx_alerts_created_at',
@@ -137,21 +139,21 @@ const EXPECTED_INDEXES = [
 ];
 
 describe('schema DDL constants', () => {
-  it('contains 32 CREATE TABLE and 29 CREATE INDEX statements (61 total)', () => {
+  it('contains 33 CREATE TABLE and 30 CREATE INDEX statements (63 total)', () => {
     const tables = CREATE_STATEMENTS.filter((sql) =>
       /^CREATE TABLE IF NOT EXISTS/i.test(sql.trim()),
     );
     const indexes = CREATE_STATEMENTS.filter((sql) =>
       /^CREATE INDEX IF NOT EXISTS/i.test(sql.trim()),
     );
-    expect(CREATE_STATEMENTS).toHaveLength(61);
-    expect(tables).toHaveLength(32);
-    expect(indexes).toHaveLength(29);
+    expect(CREATE_STATEMENTS).toHaveLength(63);
+    expect(tables).toHaveLength(33);
+    expect(indexes).toHaveLength(30);
   });
 });
 
 describe('initSchema on a fresh database', () => {
-  it('creates exactly the 32 expected tables', () => {
+  it('creates exactly the 33 expected tables', () => {
     const db = freshDb();
     initSchema(db);
     const rows = db
@@ -176,7 +178,7 @@ describe('initSchema on a fresh database', () => {
   it('sets PRAGMA user_version to SCHEMA_VERSION', () => {
     const db = freshDb();
     initSchema(db);
-    expect(SCHEMA_VERSION).toBe(11);
+    expect(SCHEMA_VERSION).toBe(12);
     expect(db.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION);
   });
 });
