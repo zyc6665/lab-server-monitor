@@ -14,11 +14,11 @@
  * `protect`, but callers may pass an in-memory writer or a stub in tests).
  */
 import { protect } from '../storage/dpapi';
-import { getSecret, setSecret } from '../storage/secrets';
+import { deleteSecret, getSecret, setSecret } from '../storage/secrets';
 
 import { ConfigError } from './errors';
 import { SETTINGS_SCHEMA } from './schema';
-import { SECRET_SMTP_PASSWORD, SECRET_WEBHOOK_URL } from './secrets';
+import { SECRET_SMTP_PASSWORD, SECRET_SSH_SUDO_PASSWORD, SECRET_WEBHOOK_URL } from './secrets';
 
 type SqliteDatabase = import('better-sqlite3').Database;
 
@@ -29,6 +29,7 @@ export type SectionPayload = Record<string, unknown>;
 export interface SecretWriter {
   has(name: string): boolean;
   write(name: string, value: string): void;
+  delete?(name: string): void;
 }
 
 /** Thrown when a payload cannot be assembled (non-writable platform, bad value). */
@@ -91,6 +92,9 @@ export function databaseSecretWriter(
     has: (name) => getSecret(db, name) !== null,
     write: (name, value) => {
       setSecret(db, name, protector(Buffer.from(value, 'utf8')));
+    },
+    delete: (name) => {
+      deleteSecret(db, name);
     },
   };
 }
@@ -207,6 +211,28 @@ function sanitizeDashboard(payload: Record<string, unknown>): Record<string, unk
   return out;
 }
 
+function sanitizeSsh(
+  payload: Record<string, unknown>,
+  secrets: SecretWriter | undefined,
+  writable: boolean,
+): Record<string, unknown> {
+  const out = cloneValue(payload);
+  const sudoPassword = out.sudo_password;
+  const clear = out.clear_sudo_password === true;
+  delete out.sudo_password;
+  delete out.clear_sudo_password;
+  if (clear) {
+    requireWritable(writable);
+    const writer = requireSecrets(secrets);
+    if (!writer.delete) throw new SectionsError('secret storage does not support deletion');
+    writer.delete(SECRET_SSH_SUDO_PASSWORD);
+  } else if (typeof sudoPassword === 'string' && sudoPassword !== '') {
+    requireWritable(writable);
+    requireSecrets(secrets).write(SECRET_SSH_SUDO_PASSWORD, sudoPassword);
+  }
+  return out;
+}
+
 /**
  * Strip credential fields out of a validated section payload, routing them to
  * the secret store. Sections without secrets are returned as a deep clone.
@@ -224,6 +250,8 @@ export function sanitizeSection(
       return sanitizeAlerts(payload, options.secrets, writable);
     case 'dashboard':
       return sanitizeDashboard(payload);
+    case 'ssh':
+      return sanitizeSsh(payload, options.secrets, writable);
     default:
       return cloneValue(payload);
   }

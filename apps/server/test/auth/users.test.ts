@@ -45,6 +45,21 @@ describe('web_users', () => {
     expect(findWebUser(db, 'root')?.iterations).toBe(10);
   });
 
+  it('rejects all-scope viewers so normal members only see assigned hosts', () => {
+    const { db } = freshDb();
+    expect(() =>
+      createWebUser(db, {
+        username: 'broad',
+        password: 'password123',
+        role: 'viewer',
+        scope: 'all',
+      }),
+    ).toThrowError('普通成员只能查看本人关联的服务器');
+    const viewer = createWebUser(db, { username: 'narrow', password: 'password123', role: 'viewer' });
+    expect(viewer.scope).toBe('self');
+    expect(() => updateWebUser(db, viewer.id, { scope: 'all' })).toThrowError('普通成员只能查看本人关联的服务器');
+  });
+
   it('creates and verifies accounts, rejecting bad passwords and disabled users', () => {
     const { db } = freshDb();
     ensureAdminUser(db, { hash: 'aa', salt: 'bb', iterations: 10 });

@@ -32,6 +32,9 @@ function memoryStore(): SecretWriter & { map: Map<string, string> } {
     write: (name, value) => {
       map.set(name, value);
     },
+    delete: (name) => {
+      map.delete(name);
+    },
   };
 }
 
@@ -211,6 +214,31 @@ describe('sanitizeSection — dashboard', () => {
     expect(JSON.stringify(out)).not.toContain('hunter2');
     expect(JSON.stringify(out)).not.toContain('deadbeef');
     expect(out).not.toHaveProperty('rogue');
+  });
+});
+
+describe('sanitizeSection — ssh sudo', () => {
+  it('stores the global sudo password as a secret and strips it', () => {
+    const store = memoryStore();
+    const out = sanitizeSection(
+      'ssh',
+      { command_timeout: 20, sudo_password: 'rootpwd' },
+      { secrets: store, writable: true },
+    );
+    expect(out).toEqual({ command_timeout: 20 });
+    expect(store.map.get('ssh:sudo_password')).toBe('rootpwd');
+  });
+
+  it('clears the global sudo password without persisting the marker', () => {
+    const store = memoryStore();
+    store.map.set('ssh:sudo_password', 'old');
+    const out = sanitizeSection(
+      'ssh',
+      { clear_sudo_password: true },
+      { secrets: store, writable: true },
+    );
+    expect(out).toEqual({});
+    expect(store.map.has('ssh:sudo_password')).toBe(false);
   });
 });
 

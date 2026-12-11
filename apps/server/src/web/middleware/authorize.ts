@@ -223,10 +223,10 @@ export function roleGate(db: SqliteDatabase, options: RoleGateOptions = {}): Req
 export function scopeGate(): RequestHandler {
   return (req, res, next) => {
     const session = req.app.locals['session']?.getSession?.(req) as
-      | { scope?: string; logged_in?: boolean }
+      | { scope?: string; role?: string; logged_in?: boolean }
       | null
       | undefined;
-    if (session?.scope !== 'self') return next();
+    if (session?.scope !== 'self' && session?.role !== 'viewer') return next();
     const path = req.path;
     if (
       path === '/my'

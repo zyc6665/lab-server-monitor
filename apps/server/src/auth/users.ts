@@ -125,6 +125,12 @@ function assertAdminRemains(db: SqliteDatabase, id: number, next: { role?: Role;
   }
 }
 
+function assertScopeForRole(role: Role, scope: Scope): void {
+  if (role === 'viewer' && scope === 'all') {
+    throw new WebUsersError('invalid_scope', '普通成员只能查看本人关联的服务器');
+  }
+}
+
 function validateNewPassword(value: unknown): string {
   if (typeof value !== 'string' || value.length < 8) {
     throw new WebUsersError('invalid_password', '密码长度至少 8 位');
@@ -174,6 +180,7 @@ export function createWebUser(
   const scope: Scope = input.scope === undefined
     ? (input.role === 'viewer' ? 'self' : 'all')
     : input.scope as Scope;
+  assertScopeForRole(input.role, scope);
   const mustChange = input.mustChangePassword === true ? 1 : 0;
   const info = db
     .prepare(
@@ -207,13 +214,20 @@ export function updateWebUser(
     throw new WebUsersError('invalid_scope', '可见范围无效');
   }
   const nextDisabled = input.disabled === undefined ? current.disabled !== 0 : input.disabled === true;
+  let nextScope: Scope = input.scope === undefined ? current.scope : input.scope as Scope;
+  if (nextRole === 'viewer' && nextScope === 'all') {
+    if (input.scope !== undefined) {
+      throw new WebUsersError('invalid_scope', '普通成员只能查看本人关联的服务器');
+    }
+    nextScope = 'self';
+  }
   assertAdminRemains(db, id, { role: nextRole, disabled: nextDisabled });
 
   const assignments = ['role = ?', 'disabled = ?'];
   const values: Array<string | number | null> = [nextRole, nextDisabled ? 1 : 0];
-  if (input.scope !== undefined) {
+  if (input.scope !== undefined || nextScope !== current.scope) {
     assignments.push('scope = ?');
-    values.push(input.scope as Scope);
+    values.push(nextScope);
   }
   if (input.memberId !== undefined) {
     const memberId = input.memberId === null ? null : Number(input.memberId);

@@ -836,10 +836,10 @@ export function registerSystemRoutes(app: Express, deps: SystemRouteDeps): void 
   // GET /api/runtime ---------------------------------------------------------
   app.get(ENDPOINTS.api_runtime, (req: Request, res: Response) => {
     const session = req.app.locals['session']?.getSession?.(req) as
-      | { scope?: string }
+      | { scope?: string; role?: string }
       | null
       | undefined;
-    if (session?.scope === 'self') {
+    if (session?.scope === 'self' || session?.role === 'viewer') {
       // The endpoint is used by every page as a cheap connection probe. A
       // self member only needs the 200; do not expose server PID/port data.
       res.json({ url: null });

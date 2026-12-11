@@ -117,7 +117,7 @@ describe('operations center', () => {
 
     const viewer = setup({ role: 'viewer' });
     expect((await request(viewer.app).get('/api/operations').set('Cookie', viewer.cookie)).status).toBe(403);
-    expect((await request(viewer.app).get('/operations').set('Cookie', viewer.cookie)).headers.location).toBe('/');
+    expect((await request(viewer.app).get('/operations').set('Cookie', viewer.cookie)).headers.location).toBe('/my');
 
     const self = setup({ role: 'viewer', scope: 'self' });
     expect((await request(self.app).get('/operations').set('Cookie', self.cookie)).headers.location).toBe('/my');

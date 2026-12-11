@@ -7,5 +7,6 @@
  */
 export const SECRET_SMTP_PASSWORD = 'smtp:password';
 export const SECRET_WEBHOOK_URL = 'webhook:url';
+export const SECRET_SSH_SUDO_PASSWORD = 'ssh:sudo_password';
 export const SECRET_ADMIN = 'dashboard:admin_password';
 export const SECRET_SESSION = 'dashboard:session_secret';

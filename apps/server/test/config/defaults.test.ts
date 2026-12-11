@@ -52,6 +52,8 @@ describe('DEFAULT_SETTINGS', () => {
       sftp_enabled: false,
       sftp_root: '/',
       sftp_max_mb: 20,
+      sudo_password: '',
+      clear_sudo_password: false,
     });
   });
 

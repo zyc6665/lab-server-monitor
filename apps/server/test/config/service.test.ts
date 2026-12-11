@@ -10,6 +10,7 @@ import {
 } from '../../src/config/service';
 import { DEFAULT_SETTINGS } from '../../src/config/defaults';
 import { SETTINGS_SCHEMA } from '../../src/config/schema';
+import { SECRET_SSH_SUDO_PASSWORD } from '../../src/config/secrets';
 import { loadAppSettings, saveAppSettings } from '../../src/storage/settings';
 import { setSecret } from '../../src/storage/secrets';
 import { dpapiAvailable } from '../../src/storage/dpapi';
@@ -228,6 +229,14 @@ describe('publicSettings', () => {
     expect(pub.writable).toBe(dpapiAvailable());
     // Hosts are owned by Task 4; this layer serves an empty placeholder list.
     expect(pub.hosts).toEqual([]);
+  });
+
+  it('reports whether a global sudo password is configured without exposing it', () => {
+    const { db } = freshDb();
+    expect(publicSettings(db).ssh).not.toHaveProperty('sudo_password');
+    expect((publicSettings(db).ssh as Record<string, unknown>).sudo_password_configured).toBe(false);
+    setSecret(db, SECRET_SSH_SUDO_PASSWORD, Buffer.from('ciphertext'));
+    expect((publicSettings(db).ssh as Record<string, unknown>).sudo_password_configured).toBe(true);
   });
 
   it('redacts the SMTP password and reports whether one is configured', () => {

@@ -915,10 +915,10 @@ function requestScope(
   req: Request,
 ): { scope: 'all' | 'self'; memberId: number | null; allowedByHost?: Map<string, Set<string>> } {
   const session = req.app.locals['session']?.getSession?.(req) as
-    | { scope?: string; member_id?: number | null }
+    | { scope?: string; role?: string; member_id?: number | null }
     | null
     | undefined;
-  if (session?.scope !== 'self') return { scope: 'all', memberId: null };
+  if (session?.scope !== 'self' && session?.role !== 'viewer') return { scope: 'all', memberId: null };
   const memberId = Number(session.member_id);
   if (!Number.isInteger(memberId) || memberId <= 0) {
     return { scope: 'self', memberId: null, allowedByHost: new Map() };

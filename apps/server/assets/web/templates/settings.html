@@ -178,6 +178,11 @@
       <label class="field"><span>单文件上限（MB）</span>
         <input type="number" min="1" max="200" data-field="sftp_max_mb" value="{{ settings.ssh.sftp_max_mb }}">
       </label>
+      <label class="field"><span>全局 sudo 密码（留空表示不改）</span>
+        <input type="password" data-field="sudo_password" autocomplete="new-password">
+        <span class="field-hint muted">用于所有未单独配置 sudo 密码的主机；只保存加密值、不回显。当前：{% if settings.ssh.sudo_password_configured %}已配置{% else %}未配置{% endif %}</span>
+      </label>
+      <label class="check-row"><input type="checkbox" data-field="clear_sudo_password"> 清除全局 sudo 密码</label>
       <button class="secondary-button" data-save="ssh" {% if not settings.writable %}disabled{% endif %}>保存 SSH 设置</button>
     </div>
     <details class="ssh-trust-details" id="ssh-trust-details">

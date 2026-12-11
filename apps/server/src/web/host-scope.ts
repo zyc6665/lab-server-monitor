@@ -25,6 +25,7 @@ export interface RequestHostScope {
 
 interface ScopeSession {
   scope?: string;
+  role?: string;
   member_id?: number | null;
 }
 
@@ -34,7 +35,7 @@ export function requestHostScope(db: SqliteDatabase, req: Request): RequestHostS
     | ScopeSession
     | null
     | undefined;
-  if (session?.scope !== 'self') {
+  if (session?.scope !== 'self' && session?.role !== 'viewer') {
     return { all: true, memberId: null, hosts: new Set(), accountsByHost: new Map() };
   }
   const memberId = Number(session.member_id);

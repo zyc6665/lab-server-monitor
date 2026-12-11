@@ -393,7 +393,7 @@ export function registerAuthRoutes(app: Express, deps: AuthRouteDeps): void {
             role: verified.role,
             user_id: verified.id,
             member_id: verified.member_id,
-            scope: verified.scope,
+            scope: verified.role === 'viewer' ? 'self' : verified.scope,
           };
         }
       } else if (verifyAdminCredential(db, username, password)) {

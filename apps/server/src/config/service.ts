@@ -33,9 +33,9 @@ import {
   SectionsError,
   type SecretWriter,
 } from './sections';
-import { SECRET_ADMIN, SECRET_SMTP_PASSWORD, SECRET_WEBHOOK_URL } from './secrets';
+import { SECRET_ADMIN, SECRET_SMTP_PASSWORD, SECRET_SSH_SUDO_PASSWORD, SECRET_WEBHOOK_URL } from './secrets';
 
-export { SECRET_ADMIN, SECRET_SESSION, SECRET_SMTP_PASSWORD, SECRET_WEBHOOK_URL } from './secrets';
+export { SECRET_ADMIN, SECRET_SESSION, SECRET_SMTP_PASSWORD, SECRET_SSH_SUDO_PASSWORD, SECRET_WEBHOOK_URL } from './secrets';
 
 type SqliteDatabase = import('better-sqlite3').Database;
 
@@ -393,6 +393,7 @@ export function publicSettings(db: SqliteDatabase): PublicSettings {
       sftp_enabled: ssh.sftp_enabled,
       sftp_root: ssh.sftp_root,
       sftp_max_mb: ssh.sftp_max_mb,
+      sudo_password_configured: getSecret(db, SECRET_SSH_SUDO_PASSWORD) !== null,
     },
     smtp: {
       host: smtp.host,

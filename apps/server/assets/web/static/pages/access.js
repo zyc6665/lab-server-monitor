@@ -93,6 +93,22 @@ const accessRoot = document.getElementById('access-rows');
 const accessSummary = document.getElementById('access-summary');
 const accessEmpty = document.getElementById('access-empty');
 const accessCreate = document.getElementById('access-create');
+
+function bindViewerScope(roleId, scopeId) {
+  const role = document.getElementById(roleId);
+  const scope = document.getElementById(scopeId);
+  if (!role || !scope) return;
+  const all = scope.querySelector('option[value="all"]');
+  const sync = () => {
+    const viewer = role.value === 'viewer';
+    if (all) all.disabled = viewer;
+    if (viewer) scope.value = 'self';
+  };
+  role.addEventListener('change', sync);
+  sync();
+}
+bindViewerScope('access-role', 'access-scope');
+bindViewerScope('platform-bulk-role', 'platform-bulk-scope');
 const memberSelect = document.getElementById('access-member');
 
 async function patchUser(id, payload) {
@@ -122,13 +138,23 @@ function renderUser(user) {
   const roleCell = document.createElement('td');
   const role = document.createElement('select');
   for (const value of ROLES) role.append(option(value, value, user.role === value));
-  role.addEventListener('change', () => patchUser(user.id, { role: role.value }));
   roleCell.append(role);
 
   const scopeCell = document.createElement('td');
   const scope = document.createElement('select');
   scope.append(option('self', 'self', user.scope === 'self'));
   scope.append(option('all', 'all', user.scope === 'all'));
+  scope.querySelector('option[value="all"]').disabled = user.role === 'viewer';
+  role.addEventListener('change', () => {
+    if (role.value === 'viewer') {
+      scope.value = 'self';
+      scope.querySelector('option[value="all"]').disabled = true;
+      patchUser(user.id, { role: role.value, scope: 'self' });
+      return;
+    }
+    scope.querySelector('option[value="all"]').disabled = false;
+    patchUser(user.id, { role: role.value });
+  });
   scope.addEventListener('change', () => patchUser(user.id, { scope: scope.value }));
   scopeCell.append(scope);
 
@@ -177,7 +203,10 @@ accessCreate.addEventListener('submit', async (event) => {
     username: document.getElementById('access-username').value.trim(),
     password: document.getElementById('access-password').value,
     role: document.getElementById('access-role').value,
-    scope: document.getElementById('access-scope').value,
+    scope:
+      document.getElementById('access-role').value === 'viewer'
+        ? 'self'
+        : document.getElementById('access-scope').value,
   };
   const memberId = memberSelect.value;
   if (memberId) payload.member_id = Number(memberId);
@@ -445,7 +474,10 @@ platformBulkForm.addEventListener('submit', async (event) => {
     body: JSON.stringify({
       member_ids: memberIds,
       role: document.getElementById('platform-bulk-role').value,
-      scope: document.getElementById('platform-bulk-scope').value,
+      scope:
+        document.getElementById('platform-bulk-role').value === 'viewer'
+          ? 'self'
+          : document.getElementById('platform-bulk-scope').value,
       password: document.getElementById('platform-bulk-password').value,
     }),
   });

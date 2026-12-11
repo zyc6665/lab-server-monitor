@@ -605,6 +605,29 @@ describe('buildServers', () => {
     expect(servers[0].auth).toEqual({ type: 'password', password: 's3cret' });
   });
 
+  it('falls back to the global sudo password when the host has none', () => {
+    const { db } = freshDb();
+    const secrets = memoryStore();
+    secrets.write('ssh:sudo_password', 'global-sudo');
+    const opts = options(secrets);
+    upsertHost(db, { name: 'h1', host: '1.2.3.4', username: 'root', auth_type: 'key', key_path: '/k' }, opts);
+    expect(buildServers(db, opts)[0].sudo_password).toBe('global-sudo');
+    expect(listHosts(db, opts)[0].sudo_configured).toBe(true);
+  });
+
+  it('prefers the per-host sudo password over the global value', () => {
+    const { db } = freshDb();
+    const secrets = memoryStore();
+    secrets.write('ssh:sudo_password', 'global-sudo');
+    const opts = options(secrets);
+    upsertHost(
+      db,
+      { name: 'h1', host: '1.2.3.4', username: 'root', auth_type: 'key', key_path: '/k', sudo_password: 'host-sudo' },
+      opts,
+    );
+    expect(buildServers(db, opts)[0].sudo_password).toBe('host-sudo');
+  });
+
   it('throws for an invalid stored entry', () => {
     const { db } = freshDb();
     // Directly seed an invalid entry into the section.

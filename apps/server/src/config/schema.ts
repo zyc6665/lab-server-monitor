@@ -567,6 +567,8 @@ export const SETTINGS_SCHEMA: Record<string, SectionSpec> = {
       sftp_enabled: monField('boolean', false, { strictBool: true }),
       sftp_root: monField('string', '/'),
       sftp_max_mb: monField('integer', 20, { min: 1, max: 200, strictInt: true }),
+      sudo_password: monField('string', '', { secret: true }),
+      clear_sudo_password: monField('boolean', false, { strictBool: true }),
     },
   },
   smtp: {

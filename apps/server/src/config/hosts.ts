@@ -33,6 +33,7 @@ import { coercePort } from './schema';
 import { loadAppSettings, saveAppSettings } from '../storage/settings';
 import { deleteSecret, getSecret, setSecret } from '../storage/secrets';
 import { dpapiAvailable, protect, unprotect } from '../storage/dpapi';
+import { SECRET_SSH_SUDO_PASSWORD } from './secrets';
 
 type SqliteDatabase = import('better-sqlite3').Database;
 
@@ -731,6 +732,7 @@ function publicHostEntry(entry: StoredHostEntry, context: HostContext, baseHost?
     passphrase_configured: context.secrets.has(secretName(HOST_SECRET_PASSPHRASE, name)),
     sudo_configured:
       context.secrets.has(secretName(HOST_SECRET_SUDO_PASSWORD, name)) ||
+      context.secrets.has(SECRET_SSH_SUDO_PASSWORD) ||
       (!context.writable && Boolean(baseHost?.sudo_password)),
   };
 }
@@ -1918,7 +1920,11 @@ function buildServer(entry: StoredHostEntry, context: HostContext): HostConfig {
   if (alertRules) server.alert_rules = alertRules;
   const userMonitoring = triStateBoolLenient(entry['user_monitoring']);
   if (userMonitoring !== null) server.user_monitoring = userMonitoring;
-  const sudoPassword = context.secrets.read(secretName(HOST_SECRET_SUDO_PASSWORD, name));
+  const hostSudoPassword = context.secrets.read(secretName(HOST_SECRET_SUDO_PASSWORD, name));
+  const globalSudoPassword = context.secrets.read(SECRET_SSH_SUDO_PASSWORD);
+  const literalSudoPassword = asString(entry['sudo_password']).trim();
+  const sudoPassword =
+    hostSudoPassword ?? (literalSudoPassword !== '' ? literalSudoPassword : globalSudoPassword);
   if (sudoPassword !== null) server.sudo_password = sudoPassword;
   return server;
 }
