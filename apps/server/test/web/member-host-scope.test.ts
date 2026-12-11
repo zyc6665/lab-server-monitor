@@ -19,7 +19,6 @@ vi.mock('../../src/storage/dpapi', () => ({
 import { createWebApp } from '../../src/web/app';
 import { registerAlertsRoutes } from '../../src/web/routes/alerts';
 import { registerHostsRoutes } from '../../src/web/routes/hosts';
-import { registerUsersRoutes } from '../../src/web/routes/users';
 import { setAdminPassword } from '../../src/web/routes/auth';
 import { upsertHost } from '../../src/config/hosts';
 import { createMember, linkAccountToMember } from '../../src/storage/members';
@@ -134,7 +133,6 @@ function setup(): Harness {
           Object.fromEntries((names ?? []).map((name) => [name, { status: 'idle' }])),
       });
       registerAlertsRoutes(instance, { db: fresh.db, config: cfg, appVersion: 'test', writable: false });
-      registerUsersRoutes(instance, { db: fresh.db, config: cfg, appVersion: 'test' });
     },
   });
   const cookie = (app.locals.session as SessionManager).createCookie({
@@ -192,18 +190,20 @@ describe('scope=self host visibility', () => {
     ).toBe(404);
   });
 
-  it('does not reveal usage history for an unlinked host', async () => {
+  it('does not expose the server-user APIs to a self viewer', async () => {
     const h = setup();
-    expect(
-      (await request(h.app)
-        .get('/api/users/history?host=alpha-host')
-        .set('Cookie', h.cookie)).status,
-    ).toBe(200);
-    const beta = await request(h.app)
-      .get('/api/users/history?host=beta-host')
-      .set('Cookie', h.cookie);
-    expect(beta.status).toBe(404);
-    expect(beta.body).toEqual({ error: 'not_found' });
+    for (const path of ['/api/users', '/api/users/history?host=alpha-host', '/api/users/top']) {
+      const res = await request(h.app).get(path).set('Cookie', h.cookie);
+      expect(res.status).toBe(403);
+      expect(res.body).toEqual({ error: 'forbidden', scope: 'self' });
+    }
+  });
+
+  it('returns an empty silence list to self members', async () => {
+    const h = setup();
+    const res = await request(h.app).get('/api/settings/silences').set('Cookie', h.cookie);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ silences: [] });
   });
 
   it('denies admin-only user APIs and the fleet delivery ledger', async () => {

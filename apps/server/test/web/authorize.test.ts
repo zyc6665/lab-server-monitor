@@ -28,13 +28,36 @@ function buildApp(role: string | null, mode = 'admin') {
     app.post(path, (_req, res) => res.json({ ok: true }));
   }
   app.get('/api/overview', (_req, res) => res.json({ ok: true }));
-  app.get('/page', (_req, res) => res.send('page'));
+  for (const path of [
+    '/api/settings',
+    '/api/settings/hosts/collection-status',
+    '/api/system/audit',
+    '/api/reports/history',
+    '/api/system/tasks',
+    '/api/users',
+  ]) {
+    app.get(path, (_req, res) => res.json({ ok: true }));
+  }
+  for (const path of ['/settings', '/users', '/page']) {
+    app.get(path, (_req, res) => res.send('page'));
+  }
   return app;
 }
 
 describe('role gate', () => {
   it('classifies mutations by least privilege', () => {
-    expect(requiredRole('GET', '/api/settings')).toBeNull();
+    expect(requiredRole('GET', '/api/settings')).toBe('admin');
+    expect(requiredRole('GET', '/api/access/users')).toBe('admin');
+    expect(requiredRole('GET', '/api/system/audit')).toBe('admin');
+    expect(requiredRole('GET', '/api/users/operations')).toBe('admin');
+    expect(requiredRole('GET', '/api/reports/history')).toBe('operator');
+    expect(requiredRole('GET', '/api/users')).toBe('operator');
+    expect(requiredRole('GET', '/api/system/tasks')).toBe('operator');
+    expect(requiredRole('GET', '/api/system/tasks/collect/runs')).toBe('operator');
+    expect(requiredRole('GET', '/api/settings/hosts/collection-status')).toBeNull();
+    expect(requiredRole('GET', '/api/settings/silences')).toBeNull();
+    expect(requiredRole('GET', '/api/runtime')).toBeNull();
+    expect(requiredRole('GET', '/api/settings/password')).toBeNull();
     expect(requiredRole('POST', '/api/alerts/1/ack')).toBe('operator');
     expect(requiredRole('POST', '/api/reports/send')).toBe('operator');
     expect(requiredRole('POST', '/api/settings/hosts/x/collect')).toBe('operator');
@@ -46,6 +69,13 @@ describe('role gate', () => {
   it('lets viewers read but not mutate', async () => {
     const app = buildApp('viewer');
     expect((await request(app).get('/api/overview')).status).toBe(200);
+    expect((await request(app).get('/api/settings')).status).toBe(403);
+    expect((await request(app).get('/api/system/audit')).status).toBe(403);
+    expect((await request(app).get('/api/reports/history')).status).toBe(403);
+    expect((await request(app).get('/api/users/operations')).status).toBe(403);
+    expect((await request(app).get('/api/settings/hosts/collection-status')).status).toBe(200);
+    expect((await request(app).get('/settings')).headers.location).toBe('/');
+    expect((await request(app).get('/users')).headers.location).toBe('/');
     const denied = await request(app).post('/api/alerts/1/ack');
     expect(denied.status).toBe(403);
     expect(denied.body).toEqual({ error: 'forbidden', required: 'operator' });
@@ -58,6 +88,11 @@ describe('role gate', () => {
     expect((await request(app).post('/api/settings/hosts/x/collect')).status).toBe(200);
     expect((await request(app).post('/api/settings/monitoring')).status).toBe(403);
     expect((await request(app).post('/api/ssh/sessions')).status).toBe(403);
+    expect((await request(app).get('/api/reports/history')).status).toBe(200);
+    expect((await request(app).get('/api/system/tasks')).status).toBe(200);
+    expect((await request(app).get('/api/users')).status).toBe(200);
+    expect((await request(app).get('/settings')).headers.location).toBe('/');
+    expect((await request(app).get('/users')).status).toBe(200);
   });
 
   it('gives admins full access and bypasses the gate in user mode', async () => {
@@ -65,6 +100,10 @@ describe('role gate', () => {
     for (const path of ['/api/settings/monitoring', '/api/ssh/sessions', '/api/unknown']) {
       expect((await request(admin).post(path)).status).toBe(200);
     }
+    expect((await request(admin).get('/api/settings')).status).toBe(200);
+    expect((await request(admin).get('/api/system/audit')).status).toBe(200);
+    expect((await request(admin).get('/settings')).status).toBe(200);
+    expect((await request(admin).get('/users')).status).toBe(200);
     const member = buildApp('viewer', 'user');
     expect((await request(member).post('/api/settings/monitoring')).status).toBe(200);
   });
@@ -123,6 +162,8 @@ describe('scope gate', () => {
     app.get('/api/host/x', (_req, res) => res.json({ ok: true }));
     app.get('/api/alerts', (_req, res) => res.json({ ok: true }));
     app.get('/api/alerts/delivery-failures', (_req, res) => res.json({ failures: [] }));
+    app.get('/api/settings/silences', (_req, res) => res.json({ silences: [] }));
+    app.get('/api/runtime', (_req, res) => res.json({ url: null }));
     app.get('/api/overview', (_req, res) => res.json({ ok: true }));
     app.get('/api/users', (_req, res) => res.json({ ok: true }));
     app.get('/api/users/history', (_req, res) => res.json({ ok: true }));
@@ -141,10 +182,14 @@ describe('scope gate', () => {
     expect((await request(app).get('/api/my/summary')).status).toBe(200);
     expect((await request(app).get('/api/host/x')).status).toBe(200);
     expect((await request(app).get('/api/alerts')).status).toBe(200);
-    expect((await request(app).get('/api/users')).status).toBe(200);
-    expect((await request(app).get('/api/users/history')).status).toBe(200);
-    expect((await request(app).get('/api/users/top')).status).toBe(200);
+    for (const path of ['/api/users', '/api/users/history', '/api/users/top']) {
+      const response = await request(app).get(path);
+      expect(response.status).toBe(403);
+      expect(response.body).toEqual({ error: 'forbidden', scope: 'self' });
+    }
     expect((await request(app).get('/api/alerts/delivery-failures')).status).toBe(200);
+    expect((await request(app).get('/api/settings/silences')).status).toBe(200);
+    expect((await request(app).get('/api/runtime')).status).toBe(200);
     for (const path of [
       '/api/users/operations',
       '/api/users/refresh-status',

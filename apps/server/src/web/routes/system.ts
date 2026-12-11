@@ -834,7 +834,17 @@ export function registerSystemRoutes(app: Express, deps: SystemRouteDeps): void 
   });
 
   // GET /api/runtime ---------------------------------------------------------
-  app.get(ENDPOINTS.api_runtime, (_req: Request, res: Response) => {
+  app.get(ENDPOINTS.api_runtime, (req: Request, res: Response) => {
+    const session = req.app.locals['session']?.getSession?.(req) as
+      | { scope?: string }
+      | null
+      | undefined;
+    if (session?.scope === 'self') {
+      // The endpoint is used by every page as a cheap connection probe. A
+      // self member only needs the 200; do not expose server PID/port data.
+      res.json({ url: null });
+      return;
+    }
     const state = deps.readRuntimeState
       ? deps.readRuntimeState(resolveRuntimeFile())
       : defaultReadRuntimeState(resolveRuntimeFile());

@@ -747,6 +747,12 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
     ENDPOINTS.api_list_silences,
     wrap((req, res) => {
       const activeOnly = truthyArg(firstQuery(req.query.active_only), true);
+      // Silences can name hosts/groups across the whole fleet. A self member
+      // only gets an empty view; the edit endpoints remain operator-only.
+      if (!requestHostScope(db, req).all) {
+        res.json({ silences: [] });
+        return;
+      }
       res.json({ silences: listSilences(db, { activeOnly }) });
     }),
   );

@@ -1,3 +1,12 @@
+## v0.7.6 全量接口权限审计
+
+- 普通用户（`scope=self`）不再能访问任何 `/api/users*` 服务器账号接口；“我的服务器”继续使用按成员过滤的 `/api/my/summary`，服务器账号数据只对 `operator` / `admin` 开放。
+- 只读接口也按敏感度分级：设置、平台账号、系统审计/存储/维护、日志、运行时详情、SSH/SFTP 管理需要 `admin`；报表需要 `operator`；任务中心对 `operator` 开放。
+- 页面同样受角色约束：`/settings`、`/access`、`/audit`、`/terminal` 仅 `admin`；`/users`、`/tasks`、`/reports` 至少 `operator`，普通用户访问会被重定向。
+- `/api/settings/silences` 对普通用户返回空列表；`/api/runtime` 只返回连接探针所需的最小响应，不再暴露服务端 PID/端口；`/api/my/summary` 不再携带全机队扫描进度。
+- 普通用户的主机详情只保留本人账号的在线用户、进程计数、Top CPU/内存进程和 GPU 进程；主机级 CPU/内存/磁盘/GPU 汇总仍可见。
+- 新增角色读取、scope 白名单、静默、runtime 与用户接口越权回归测试；版本号 0.7.6。
+
 ## v0.7.5 普通用户接口越权修复
 
 - 收紧 `scope=self` 的 API 白名单：只保留 `/api/users`、`/api/users/history`、`/api/users/top` 这三个已按成员过滤的接口；`/api/users/operations`、`/api/users/refresh-status`、`/api/users/execute/status` 等管理端接口对普通用户统一返回 403。

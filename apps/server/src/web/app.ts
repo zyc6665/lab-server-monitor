@@ -207,8 +207,10 @@ export function createWebApp(options: CreateWebAppOptions): Express {
   app.use(csrf(session));
   app.use(auth(session, { enabled: resolved.authEnabled }));
   app.use(usermode({ mode: resolved.mode }));
-  app.use(roleGate(db, { mode: resolved.mode }));
+  // Scope first: a self member hitting an admin page is redirected to /my,
+  // while a fleet-wide viewer still hits the role gate below.
   app.use(scopeGate());
+  app.use(roleGate(db, { mode: resolved.mode }));
 
   // Read-only static assets (reused from the Flask app).
   if (options.mountStatic !== false) {

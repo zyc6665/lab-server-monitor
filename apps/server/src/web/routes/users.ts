@@ -719,7 +719,9 @@ function buildUsersPayload(args: {
     hosts: visibleHostBlocks,
     summary,
     usage_hint: usageHintText,
-    usage_scan: usageScanState(args.monitorService),
+    // Scan progress names the host currently being scanned across the whole
+    // fleet; a self-scoped response must not expose other hosts.
+    usage_scan: args.allowedByHost ? { running: false } : usageScanState(args.monitorService),
     write_enabled: settings.user_monitoring.write_enabled,
     filters: {
       host: hostFilter,

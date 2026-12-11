@@ -91,7 +91,12 @@ import { toLocalIso as sharedToLocalIso } from '../local-iso';
 import { buildHostDiagnostics, hostAlertDays, summarizeDiagnostics } from '../host-diagnostics';
 import { buildHostReport as buildHostReportShared } from './overview';
 import { buildUserRows } from './users';
-import { filterVisibleHosts, isHostVisible, requestHostScope } from '../host-scope';
+import {
+  filterMetricsForAccounts,
+  filterVisibleHosts,
+  isHostVisible,
+  requestHostScope,
+} from '../host-scope';
 
 type SqliteDatabase = import('better-sqlite3').Database;
 type Obj = Record<string, unknown>;
@@ -570,6 +575,7 @@ export function registerHostsRoutes(app: Express, deps: HostsRouteDeps): void {
     const users = Array.isArray(detail['users']) ? detail['users'] : [];
     return {
       ...detail,
+      metrics: filterMetricsForAccounts(detail['metrics'], allowed),
       users: users.filter((row) => {
         const username = typeof row === 'object' && row !== null
           ? String((row as Obj)['username'] ?? '')

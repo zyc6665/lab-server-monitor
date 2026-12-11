@@ -63,3 +63,34 @@ export function filterVisibleHosts<T>(
 export function visibleHostNames(scope: RequestHostScope, names: readonly string[]): string[] {
   return scope.all ? [...names] : names.filter((name) => scope.hosts.has(name));
 }
+
+/**
+ * Removes process/login rows that belong to other users from a host metric
+ * payload. Aggregate host metrics (CPU, memory, disk, GPU summary) stay
+ * visible; only rows that name an account are filtered.
+ */
+export function filterMetricsForAccounts(
+  metrics: unknown,
+  allowed: ReadonlySet<string>,
+): unknown {
+  if (metrics === null || typeof metrics !== 'object' || Array.isArray(metrics)) {
+    return metrics;
+  }
+  const source = metrics as Record<string, unknown>;
+  const keep = (value: unknown): unknown => {
+    if (!Array.isArray(value)) return value;
+    return value.filter((row) => {
+      if (row === null || typeof row !== 'object') return false;
+      const username = (row as Record<string, unknown>)['username'];
+      return typeof username === 'string' && allowed.has(username);
+    });
+  };
+  return {
+    ...source,
+    loggedInUsers: keep(source['loggedInUsers']),
+    processCountsByUser: keep(source['processCountsByUser']),
+    topCpuProcesses: keep(source['topCpuProcesses']),
+    topMemoryProcesses: keep(source['topMemoryProcesses']),
+    gpuProcesses: keep(source['gpuProcesses']),
+  };
+}

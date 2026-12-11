@@ -33,6 +33,45 @@ const ADMIN_PREFIXES = [
   '/api/audit',
 ];
 
+/** Sensitive read-only APIs: settings/secrets, accounts, audit, logs, runtime. */
+const ADMIN_READ_PREFIXES = [
+  '/api/settings',
+  '/api/access',
+  '/api/system',
+  '/api/ssh',
+  '/api/sftp',
+  '/api/logs',
+  '/api/runtime',
+];
+
+/** User-management read endpoints that are not covered by an admin prefix. */
+const READ_ANY_PATHS = new Set([
+  '/api/runtime',
+  '/api/settings/silences',
+]);
+
+const ADMIN_READ_PATHS = new Set([
+  '/api/users/operations',
+  '/api/users/refresh-status',
+  '/api/users/execute/status',
+]);
+
+/** Report endpoints are operator-readable; viewers cannot browse them. */
+const OPERATOR_READ_PREFIXES = ['/api/reports'];
+
+/** Server-user data is an operator view; viewers only get /api/my/summary. */
+const OPERATOR_READ_PATHS = new Set([
+  '/api/users',
+  '/api/users/history',
+  '/api/users/top',
+]);
+
+/** Admin-only pages; viewer/operator get redirected before rendering. */
+const ADMIN_PAGES = new Set(['/settings', '/access', '/audit', '/terminal']);
+
+/** Operator-readable pages; viewers cannot browse them. */
+const OPERATOR_PAGES = new Set(['/users', '/tasks', '/reports']);
+
 const OPERATOR_PREFIXES = [
   '/api/alerts',
   '/api/reports/send',
@@ -58,7 +97,27 @@ function isAdminHostWrite(path: string): boolean {
 }
 
 export function requiredRole(method: string, path: string): Role | null {
-  if (READ_METHODS.has(method.toUpperCase()) || EXEMPT_PATHS.has(path)) {
+  if (EXEMPT_PATHS.has(path)) return null;
+  if (READ_METHODS.has(method.toUpperCase())) {
+    // The collection-status endpoint is intentionally available to self-scoped
+    // members (it is filtered by their host allow-list) even though it lives
+    // under `/api/settings`.
+    if (READ_ANY_PATHS.has(path)) return null;
+    if (path === '/api/settings/hosts/collection-status') return null;
+    // The task center is an operator tool; its audit/config siblings stay admin.
+    if (path === '/api/system/tasks' || path.startsWith('/api/system/tasks/')) {
+      return 'operator';
+    }
+    if (ADMIN_READ_PATHS.has(path)) return 'admin';
+    if (OPERATOR_READ_PATHS.has(path)) return 'operator';
+    if (ADMIN_READ_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))) {
+      return 'admin';
+    }
+    if (OPERATOR_READ_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))) {
+      return 'operator';
+    }
+    if (ADMIN_PAGES.has(path)) return 'admin';
+    if (OPERATOR_PAGES.has(path)) return 'operator';
     return null;
   }
   if (isOperatorHostAction(path)) return 'operator';
@@ -175,15 +234,13 @@ export function scopeGate(): RequestHandler {
       || path === '/logout'
       || path === '/api/settings/password'
       || path === '/api/settings/hosts/collection-status'
+      || path === '/api/settings/silences'
+      || path === '/api/runtime'
       || path.startsWith('/api/my/')
       || path.startsWith('/api/auth/')
       || path.startsWith('/api/host/')
       || path === '/api/alerts'
       || path.startsWith('/api/alerts/')
-      || path === '/api/users'
-      || path === '/api/users/'
-      || path === '/api/users/history'
-      || path === '/api/users/top'
       || path === '/favicon.ico'
     ) {
       return next();
