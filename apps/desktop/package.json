@@ -1,6 +1,6 @@
 {
   "name": "server-monitor-desktop",
-  "version": "0.8.4",
+  "version": "0.8.5",
   "private": true,
   "main": "dist/main.cjs",
   "scripts": {

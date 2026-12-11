@@ -273,6 +273,8 @@ export function createMember(db: SqliteDatabase, input: CreateMemberInput): Memb
 }
 
 export interface UpdateMemberInput {
+  /** Admin performing the change, recorded on automatically disabled links. */
+  actor?: string;
   displayName?: unknown;
   email?: unknown;
   studentId?: unknown;
@@ -298,23 +300,43 @@ export function updateMember(db: SqliteDatabase, id: number, input: UpdateMember
     ? current.cohort
     : optionalClassification(input.cohort, '年级');
   const identity = input.identity === undefined ? current.identity : memberIdentity(input.identity);
-  db.prepare(
-    `UPDATE members
-        SET display_name = ?, status = ?, email = ?, student_id = ?, note = ?,
-            research_group = ?, cohort = ?, identity = ?, updated_at = ?
-      WHERE id = ?`,
-  ).run(
-    displayName,
-    status,
-    input.email === undefined ? current.email : optionalText(input.email),
-    input.studentId === undefined ? current.student_id : optionalText(input.studentId),
-    input.note === undefined ? current.note : optionalText(input.note),
-    researchGroup,
-    cohort,
-    identity,
-    nowIsoUtc(),
-    id,
-  );
+  const at = nowIsoUtc();
+  const tx = db.transaction(() => {
+    db.prepare(
+      `UPDATE members
+          SET display_name = ?, status = ?, email = ?, student_id = ?, note = ?,
+              research_group = ?, cohort = ?, identity = ?, updated_at = ?
+        WHERE id = ?`,
+    ).run(
+      displayName,
+      status,
+      input.email === undefined ? current.email : optionalText(input.email),
+      input.studentId === undefined ? current.student_id : optionalText(input.studentId),
+      input.note === undefined ? current.note : optionalText(input.note),
+      researchGroup,
+      cohort,
+      identity,
+      at,
+      id,
+    );
+    if (status === 'disabled' && current.status !== 'disabled') {
+      // Disabling the person locks the platform login and removes every
+      // server account from their visible scope. Re-enabling the member does
+      // not silently restore access; an admin must re-enable each account.
+      db.prepare(
+        `UPDATE web_users
+            SET disabled = 1, session_version = session_version + 1
+          WHERE member_id = ?`,
+      ).run(id);
+      db.prepare(
+        `UPDATE server_account_links
+            SET status = 'ignored', manual = 1, disabled_at = ?,
+                disabled_reason = 'member_disabled', disabled_by = ?, updated_at = ?
+          WHERE member_id = ? AND status != 'ignored'`,
+      ).run(at, input.actor ?? 'system', at, id);
+    }
+  });
+  tx();
   return getMember(db, id) as MemberRow;
 }
 

@@ -63,7 +63,7 @@ Electron 只支持远程模式：首次启动弹出连接窗口，地址保存�
 - 角色：`admin` / `operator` / `viewer`；
 - 身份三层：`web_users`（平台登录）1:1 `members`（实验室成员）1:N `server_account_links`（服务器账号）；服务器账号按登录名、别名、邮箱、学号精确匹配，冲突/未匹配由管理员处理；
 - 可见范围 `scope`：`all` 查看全部主机，`self` 只能查看自己关联的服务器账号；普通 `viewer` 默认 `self`，登录后进入“我的服务器”，服务端同时限制其页面与 API 访问范围；
-- 会话撤销：`web_users.session_version` 在停用、改密、角色/范围/成员变更时递增，签名 cookie 携带版本，认证中间件逐请求校验，旧会话立即失效；
+- 会话撤销：`web_users.session_version` 在停用、改密、角色/范围/成员变更时递增，签名 cookie 携带版本，认证中间件逐请求校验，旧会话立即失效；停用成员还会联动禁用平台账号并忽略其服务器账号，重新启用需管理员逐项恢复；
 - 权限在 `apps/server/src/web/middleware/authorize.ts` 收口；远程终端 / SFTP 仅已登录的 `admin`；
 - 所有写操作进入审计日志；
 - 首次部署通过一次性 setup 流程创建管理员；默认仅 loopback，远程初始化需 `SERVERMONITOR_SETUP_TOKEN`。反向代理场景可设置 `SERVERMONITOR_TRUST_PROXY`，默认不信任转发头。

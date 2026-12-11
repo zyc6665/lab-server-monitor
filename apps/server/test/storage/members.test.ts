@@ -1,6 +1,6 @@
 import { describe, expect, it, afterEach } from 'vitest';
 
-import { createWebUser } from '../../src/auth/users';
+import { createWebUser, getWebUser } from '../../src/auth/users';
 import {
   addMemberAlias,
   createMember,
@@ -11,6 +11,7 @@ import {
   MembersError,
   reconcileMemberLinks,
   setAccountLinkManualState,
+  updateMember,
 } from '../../src/storage/members';
 import { saveHostUserSnapshot } from '../../src/storage/users';
 import { buildMyAccountsPayload } from '../../src/web/routes/users';
@@ -125,4 +126,33 @@ describe('laboratory members', () => {
     reconcileMemberLinks(db);
     expect(getMemberAccountMap(db, member.id).size).toBe(0);
   });
+
+  it('disabling a member locks the login and hides linked server accounts', () => {
+    const { db } = freshDb();
+    const member = createMember(db, { displayName: '张三' });
+    const user = createWebUser(db, {
+      username: 'zhangsan',
+      password: 'password123',
+      role: 'viewer',
+      memberId: member.id,
+    });
+    linkAccountToMember(db, 'gpu01', 'zhangsan', member.id, 'admin');
+    const before = getWebUser(db, user.id);
+    expect(before?.disabled).toBe(0);
+
+    updateMember(db, member.id, { status: 'disabled', actor: 'admin' });
+    const after = getWebUser(db, user.id);
+    expect(after?.disabled).toBe(1);
+    expect(after?.session_version).toBe((before?.session_version ?? 0) + 1);
+    const link = db.prepare(
+      "SELECT status, disabled_reason, disabled_by FROM server_account_links WHERE host_name='gpu01' AND username='zhangsan'",
+    ).get() as { status: string; disabled_reason: string; disabled_by: string };
+    expect(link).toEqual({ status: 'ignored', disabled_reason: 'member_disabled', disabled_by: 'admin' });
+    expect(getMemberAccountMap(db, member.id).size).toBe(0);
+
+    updateMember(db, member.id, { status: 'active' });
+    expect(getWebUser(db, user.id)?.disabled).toBe(1);
+    expect(getMemberAccountMap(db, member.id).size).toBe(0);
+  });
+
 });

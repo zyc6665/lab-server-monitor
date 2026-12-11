@@ -267,10 +267,15 @@ function renderMember(member) {
       if (!result) fail(errorOf(result, '添加别名失败'));
       await loadAll();
     }),
-    button(member.status === 'disabled' ? '启用' : '停用', async () => {
+    button(member.status === 'disabled' ? '启用成员' : '停用成员', async () => {
+      const disabling = member.status !== 'disabled';
+      const hint = disabling
+        ? '停用成员会同时禁用其平台账号、撤销现有登录并隐藏所有服务器账号；不会删除数据。继续？'
+        : '重新启用成员不会自动恢复平台账号和服务器账号，需要分别启用。继续？';
+      if (!window.confirm(hint)) return;
       const result = await fetchJson(`/api/access/members/${member.id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ status: member.status === 'disabled' ? 'active' : 'disabled' }),
+        body: JSON.stringify({ status: disabling ? 'disabled' : 'active' }),
       });
       if (!result) fail(errorOf(result, '保存失败'));
       await loadAll();

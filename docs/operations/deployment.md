@@ -122,6 +122,7 @@ node apps/server/dist/main.cjs --serve
 - 普通成员固定 `scope=self`，只能查看与其服务器账号关联的主机；服务器清单与账号匹配仅管理员可编辑；
 - 账号到期后由每小时任务自动停用平台账号、忽略服务器账号；到期处理只改变状态，不删除家目录或 `/data`；
 - 停用、改密、角色/可见范围/成员变更会立即撤销该账号已签发的登录会话，无需等待 cookie 到期；
+- 停用实验室成员会联动禁用平台账号并忽略其服务器账号；重新启用成员不会自动恢复访问，需管理员逐项确认；
 - 限制 `/metrics` 和 SFTP 等高风险功能，默认关闭；远程终端 / SFTP 仅已登录的 `admin` 可用；
 - Docker 镜像使用非 root、只读根文件系统与 `no-new-privileges`；systemd unit 开启 `ProtectSystem=strict`、`ProtectHome`、`NoNewPrivileges`。
 

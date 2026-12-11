@@ -1,6 +1,6 @@
 {
   "name": "servermonitor",
-  "version": "0.8.4",
+  "version": "0.8.5",
   "private": true,
   "packageManager": "pnpm@12.14.0",
   "scripts": {

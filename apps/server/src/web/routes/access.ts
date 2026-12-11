@@ -270,7 +270,12 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
     }
     const body = (req.body ?? {}) as Record<string, unknown>;
     try {
+      const session = req.app.locals['session']?.getSession?.(req) as
+        | { username?: string }
+        | null
+        | undefined;
       const member = updateMember(db, id, {
+        actor: session?.username ?? 'admin',
         displayName: body.display_name,
         email: body.email,
         studentId: body.student_id,
@@ -280,6 +285,14 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
         cohort: body.cohort,
         identity: body.identity,
       });
+      if (body.status === 'disabled') {
+        recordAudit(db, {
+          actor: session?.username ?? null,
+          action: 'POST /api/access/members/disable',
+          target: String(id),
+          result: 'ok',
+        });
+      }
       res.json({ member });
     } catch (error) {
       if (!sendError(res, error)) throw error;
