@@ -847,21 +847,24 @@ export function appendUserUsageHistory(
     retainDays > 0 ? shiftInstant(anchor, -retainDays * 86_400_000) : null;
   const floor = shiftInstant(anchor, -Math.max(0, minIntervalHours) * 3_600_000);
 
-  const candidates = accounts.filter(
-    (account) =>
-      Boolean(account.username)
-      && (account.home_size_bytes !== null && account.home_size_bytes !== undefined
-        || account.data_size_bytes !== null && account.data_size_bytes !== undefined),
-  );
-  if (!candidates.length) {
+  const candidates = new Map<string, UserAccountInput>();
+  for (const account of accounts) {
+    if (
+      !Boolean(account.username)
+      || !(account.home_size_bytes !== null && account.home_size_bytes !== undefined
+        || account.data_size_bytes !== null && account.data_size_bytes !== undefined)
+    ) {
+      continue;
+    }
+    // Last occurrence wins. This keeps duplicate input rows from hitting the
+    // same UPSERT conflict target twice inside one statement, which SQLite
+    // rejects.
+    candidates.set(String(account.username), account);
+  }
+  if (!candidates.size) {
     return 0;
   }
 
-  const insert = db.prepare(
-    'INSERT OR REPLACE INTO host_user_usage_history'
-      + ' (host_name, username, collected_at, home_size_bytes, data_size_bytes)'
-      + ' VALUES (?, ?, ?, ?, ?)',
-  );
   const lastStmt = db.prepare(
     'SELECT collected_at, home_size_bytes, data_size_bytes'
       + ' FROM host_user_usage_history'
@@ -876,11 +879,13 @@ export function appendUserUsageHistory(
   const rows: UsageRow[] = [];
 
   db.transaction(() => {
-    for (const account of candidates) {
-      const username = String(account.username);
+    for (const [username, account] of candidates) {
       const home = account.home_size_bytes ?? null;
       const data = account.data_size_bytes ?? null;
       if (minIntervalHours > 0) {
+        // `LIMIT 1` on the primary-key prefix reads only the newest sample;
+        // a window function would rank every retained sample per account even
+        // when the write is about to be throttled away.
         const last = lastStmt.get(hostName, username) as
           | { collected_at: string; home_size_bytes: number | null; data_size_bytes: number | null }
           | undefined;
@@ -898,8 +903,22 @@ export function appendUserUsageHistory(
     if (!rows.length) {
       return;
     }
-    for (const row of rows) {
-      insert.run(...row);
+
+    // Multi-row UPSERT, capped at 100 rows (500 bound parameters) per
+    // statement to stay well below SQLite's variable limit. `ON CONFLICT`
+    // updates the existing sample rather than deleting and re-inserting it.
+    const rowChunk = 100;
+    for (let offset = 0; offset < rows.length; offset += rowChunk) {
+      const chunk = rows.slice(offset, offset + rowChunk);
+      const values = chunk.map(() => '(?, ?, ?, ?, ?)').join(', ');
+      db.prepare(
+        `INSERT INTO host_user_usage_history
+           (host_name, username, collected_at, home_size_bytes, data_size_bytes)
+         VALUES ${values}
+         ON CONFLICT(host_name, username, collected_at) DO UPDATE SET
+           home_size_bytes = excluded.home_size_bytes,
+           data_size_bytes = excluded.data_size_bytes`,
+      ).run(...chunk.flat());
     }
     if (cutoff !== null) {
       deleteStmt.run(hostName, cutoff);

@@ -267,6 +267,46 @@ describe('user usage history', () => {
     expect(count(db, 'host_user_usage_history')).toBe(2);
   });
 
+  it('deduplicates repeated usernames in one batch', () => {
+    const { db } = freshDb();
+    const written = appendUserUsageHistory(
+      db,
+      'host-a',
+      [
+        sampleAccount({ username: 'alice', home_size_bytes: 100 }),
+        sampleAccount({ username: 'alice', home_size_bytes: 200 }),
+      ],
+      { now: utc(2026, 1, 2), minIntervalHours: 0 },
+    );
+    expect(written).toBe(1);
+    expect(count(db, 'host_user_usage_history')).toBe(1);
+    const row = db
+      .prepare('SELECT home_size_bytes FROM host_user_usage_history WHERE username = ?')
+      .get('alice') as { home_size_bytes: number };
+    expect(row.home_size_bytes).toBe(200);
+  });
+
+  it('writes large account batches and still throttles unchanged sizes', () => {
+    const { db } = freshDb();
+    const accounts = Array.from({ length: 450 }, (_, index) =>
+      sampleAccount({ username: `user${index}`, home_size_bytes: index + 1 }),
+    );
+    expect(
+      appendUserUsageHistory(db, 'host-a', accounts, {
+        now: utc(2026, 1, 2),
+        minIntervalHours: 0,
+      }),
+    ).toBe(450);
+    expect(count(db, 'host_user_usage_history')).toBe(450);
+
+    expect(
+      appendUserUsageHistory(db, 'host-a', accounts, {
+        now: utc(2026, 1, 2, 1),
+      }),
+    ).toBe(0);
+    expect(count(db, 'host_user_usage_history')).toBe(450);
+  });
+
   it('throttles unchanged sizes to one per interval but records changes', () => {
     const { db } = freshDb();
     const base = { now: utc(2026, 1, 2) };

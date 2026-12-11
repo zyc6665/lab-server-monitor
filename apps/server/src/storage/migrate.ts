@@ -88,6 +88,8 @@ const HOST_DAILY_SUMMARY_INDEX_DDL = createStatement('idx_host_daily_summary_day
  * 2. Adds the missing `host_metrics_history` columns.
  * 3. Adds the missing `host_user_snapshot.usage_readable` column.
  * 3b. Adds the missing `host_user_scan_state.usage_cursor` column.
+ * 3c. Schema v6 adds the usage-series covering index via step 1; existing v5
+ *     databases are backed up before this index is built.
  * 4. Rebuilds `host_daily_summary` when it predates the `tz` column.
  * 5. Sets `PRAGMA user_version = SCHEMA_VERSION`.
  *

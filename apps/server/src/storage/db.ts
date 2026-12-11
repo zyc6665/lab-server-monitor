@@ -20,6 +20,9 @@ export interface OpenDatabaseOptions {
  *
  * - `busy_timeout=10000` and `synchronous=NORMAL` are applied on every
  *   connection (per-connection settings, not persisted in the file).
+ * - `cache_size` (64 MiB), `temp_store=MEMORY` and a 256 MiB `mmap_size` keep
+ *   the fleet-wide history aggregations from repeatedly hitting the page cache
+ *   and disk; they are per-connection too.
  * - When the file does not exist yet (or is empty) and the handle is writable,
  *   `journal_mode=WAL` and `auto_vacuum=INCREMENTAL` are set. Both must be set
  *   before any table exists for `auto_vacuum` to take effect.
@@ -39,6 +42,10 @@ export function openDatabase(
 
   db.pragma('busy_timeout = 10000');
   db.pragma('synchronous = NORMAL');
+  // Negative cache_size means KiB rather than pages: 64 MiB per connection.
+  db.pragma('cache_size = -65536');
+  db.pragma('temp_store = MEMORY');
+  db.pragma('mmap_size = 268435456');
 
   if (isNew && !readonly) {
     // auto_vacuum must be set on the still-empty file *before* WAL mode is

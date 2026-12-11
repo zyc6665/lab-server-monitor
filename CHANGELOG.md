@@ -1,5 +1,14 @@
 # 更新日志
 
+## v0.6.4 用户历史查询与写入优化
+
+- SQLite 连接增加 `cache_size = 64 MiB`、`temp_store = MEMORY`、`mmap_size = 256 MiB`，减少用户历史窗口聚合时的磁盘临时表与页缓存抖动。
+- `host_user_usage_history` 新增覆盖索引 `idx_user_usage_history_series(host_name, username, collected_at, home_size_bytes, data_size_bytes)`：单主机 30/180 天曲线与增量查询可只读索引，不再逐行回表。1.2M 行合成数据上，单主机 180 天曲线由约 132ms 降到 82ms，180 天增量由约 104ms 降到 54ms；全机队 7 天增量约 943ms 降到 869ms。
+- `appendUserUsageHistory` 改为批量写入：逐账号仍用 `LIMIT 1` 的主键前缀查询读取最新样本，每 100 行一条多值 UPSERT，替代逐账号 INSERT；同一批重复用户名按最后一次出现去重，避免 UPSERT 冲突目标重复。
+- schema 版本升到 v6：已有 v5 数据库在创建覆盖索引前会先走 `migrateWithBackup()` 生成回滚快照，避免首次启动时静默改库。
+- 测试：新增大批量账号写入、重复用户名去重、v5→v6 备份/建索引与 SQLite pragma 断言；后端全量 2304 passed / 3 skipped。
+- 版本号 0.6.4。
+
 ## v0.6.3 超大目录 du 扫描不再超时终止
 
 - 单个账号的 `du` 不再套 `timeout -k`，SSH 执行层也传入 0 禁用命令超时：后台扫描一旦开始统计某个账号，就会让 `du` 完整跑完，几十 T 的家目录或 `/data` 目录不会在 30 分钟/2 小时被强制杀掉。

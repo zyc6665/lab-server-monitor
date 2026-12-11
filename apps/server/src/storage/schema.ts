@@ -26,12 +26,14 @@ type SqliteDatabase = import('better-sqlite3').Database;
  * Node-side initial version (the full 20-table DDL below). Task 3's migration
  * runner bumps it when a legacy database is upgraded.
  */
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 /**
  * Every `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS` statement
  * from `base.py`, flattened one statement per array entry and kept in
- * dependency order. 20 tables + 16 indexes = 36 statements.
+ * dependency order. 28 tables + 28 indexes = 56 statements; the alert-v2
+ * indexes that depend on migrated columns live in
+ * {@link ALERT_V2_INDEX_STATEMENTS} and are created separately.
  */
 /**
  * Indexes that depend on `alerts` v2 columns. They are created after the
@@ -401,6 +403,12 @@ export const CREATE_STATEMENTS: string[] = [
     ON host_user_usage_history (host_name, collected_at);`,
   `CREATE INDEX IF NOT EXISTS idx_user_usage_history_collected_at
     ON host_user_usage_history (collected_at, host_name);`,
+  // Covering index for the per-host delta/series queries: equality on
+  // host_name, ordered by username/collected_at, with both size columns read
+  // straight from the index instead of chasing every row in the table.
+  `CREATE INDEX IF NOT EXISTS idx_user_usage_history_series
+    ON host_user_usage_history
+       (host_name, username, collected_at, home_size_bytes, data_size_bytes);`,
   `CREATE TABLE IF NOT EXISTS inventory_snapshot (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     host_name TEXT NOT NULL,

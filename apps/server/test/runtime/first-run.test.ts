@@ -387,7 +387,30 @@ describe('migrateWithBackup', () => {
     initSchema(db);
     const result = await migrateWithBackup(dbPath, db);
     expect(result.backedUp).toBe(false);
-    expect(result.userVersion).toBe(5);
+    expect(result.userVersion).toBe(6);
+  });
+
+  it('backs up a v5 database before building the usage-series index', async () => {
+    const dir = tempDir();
+    const dbPath = path.join(dir, 'servermonitor.db');
+    const db = track(openDatabase(dbPath));
+    initSchema(db);
+    db.exec('DROP INDEX idx_user_usage_history_series');
+    db.pragma('user_version = 5');
+    expect(
+      db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?")
+        .get('idx_user_usage_history_series'),
+    ).toBeUndefined();
+
+    const result = await migrateWithBackup(dbPath, db, { now: new Date('2026-01-02T03:04:05.678Z') });
+
+    expect(result.backedUp).toBe(true);
+    expect(result.userVersion).toBe(6);
+    expect(result.backupPath).toBeDefined();
+    expect(
+      db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?")
+        .get('idx_user_usage_history_series'),
+    ).toBeDefined();
   });
 
   it('backs up a legacy database before migrating it', async () => {
@@ -401,11 +424,11 @@ describe('migrateWithBackup', () => {
     const result = await migrateWithBackup(dbPath, db, { now });
 
     expect(result.backedUp).toBe(true);
-    expect(result.userVersion).toBe(5);
+    expect(result.userVersion).toBe(6);
     expect(result.backupPath).toBeDefined();
     expect(path.basename(result.backupPath as string)).toBe('pre-migrate-0-20260102T030405678Z.db');
     expect(existsSync(result.backupPath as string)).toBe(true);
-    expect(db.pragma('user_version', { simple: true })).toBe(5);
+    expect(db.pragma('user_version', { simple: true })).toBe(6);
   });
 
   it('aborts (does not migrate) when the pre-migration backup fails', async () => {

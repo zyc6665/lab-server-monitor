@@ -121,20 +121,21 @@ const EXPECTED_INDEXES = [
   'idx_task_runs_task_started',
   'idx_user_usage_history',
   'idx_user_usage_history_collected_at',
+  'idx_user_usage_history_series',
   'idx_web_users_username',
 ];
 
 describe('schema DDL constants', () => {
-  it('contains 28 CREATE TABLE and 27 CREATE INDEX statements (55 total)', () => {
+  it('contains 28 CREATE TABLE and 28 CREATE INDEX statements (56 total)', () => {
     const tables = CREATE_STATEMENTS.filter((sql) =>
       /^CREATE TABLE IF NOT EXISTS/i.test(sql.trim()),
     );
     const indexes = CREATE_STATEMENTS.filter((sql) =>
       /^CREATE INDEX IF NOT EXISTS/i.test(sql.trim()),
     );
-    expect(CREATE_STATEMENTS).toHaveLength(55);
+    expect(CREATE_STATEMENTS).toHaveLength(56);
     expect(tables).toHaveLength(28);
-    expect(indexes).toHaveLength(27);
+    expect(indexes).toHaveLength(28);
   });
 });
 
@@ -164,7 +165,7 @@ describe('initSchema on a fresh database', () => {
   it('sets PRAGMA user_version to SCHEMA_VERSION', () => {
     const db = freshDb();
     initSchema(db);
-    expect(SCHEMA_VERSION).toBe(5);
+    expect(SCHEMA_VERSION).toBe(6);
     expect(db.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION);
   });
 });

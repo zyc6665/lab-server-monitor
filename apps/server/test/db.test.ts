@@ -27,6 +27,8 @@ describe('openDatabase', () => {
     try {
       expect(db.pragma('busy_timeout', { simple: true })).toBe(10000);
       expect(db.pragma('synchronous', { simple: true })).toBe(1); // 1 = NORMAL
+      expect(db.pragma('cache_size', { simple: true })).toBe(-65536); // 64 MiB
+      expect(db.pragma('temp_store', { simple: true })).toBe(2); // 2 = MEMORY
     } finally {
       db.close();
     }
