@@ -27,7 +27,17 @@ import {
 import { renderReport as defaultRenderReport } from '../../report/render';
 import { collectAllHosts } from '../../collect/collectors';
 import { recordReportRun, listReportRuns } from '../../storage/report-runs';
+import {
+  createReportSubscription,
+  deleteReportSubscription,
+  listReportSubscriptions,
+  ReportSubscriptionError,
+  reportKind,
+  resolveReportRecipients,
+  setReportSubscriptionEnabled,
+} from '../../storage/report-subscriptions';
 import { createTemplating, type Templating } from '../templating';
+import { ENDPOINTS } from './registry';
 
 type SqliteDatabase = import('better-sqlite3').Database;
 
@@ -157,23 +167,24 @@ export function registerReportsRoutes(app: Express, deps: ReportsRouteDeps): voi
       res.status(400).json({ error: 'smtp_not_configured', message: '尚未配置 SMTP 邮件服务器' });
       return;
     }
-    const kind = variant === 'weekly' ? 'weekly' : 'daily';
+    const kind = variant === 'weekly' ? 'weekly' : variant === 'executive' ? 'executive' : 'daily';
     let built: BuiltReports;
     try {
       built = await build(deps.db, deps.config);
       const source = variant === 'weekly' ? built.weekly : built.daily;
       const rendered = render(source as never, variant);
+      const recipients = resolveReportRecipients(deps.db, kind, smtp.toAddrs);
       await send(
         smtp,
         buildMessage({
           subject: rendered.subject,
           fromAddr: smtp.fromAddr,
-          toAddrs: smtp.toAddrs,
+          toAddrs: recipients,
           textBody: rendered.textBody,
           htmlBody: rendered.htmlBody,
         }),
       );
-      recordReportRun(deps.db, { kind, variant, status: 'sent', recipients: smtp.toAddrs });
+      recordReportRun(deps.db, { kind, variant, status: 'sent', recipients });
       res.json({ ok: true, variant, subject: rendered.subject });
     } catch (err) {
       const message = (err as Error).message;
@@ -189,6 +200,71 @@ export function registerReportsRoutes(app: Express, deps: ReportsRouteDeps): voi
   const page = (_req: Request, res: Response): void => {
     templating.renderPage(res, 'reports.html', { active_page: 'reports' });
   };
+
+  const subscriptionError = (res: Response, error: unknown): boolean => {
+    if (!(error instanceof ReportSubscriptionError)) return false;
+    const status = error.code === 'not_found' || error.code === 'member_not_found' ? 404 : error.code === 'duplicate_subscription' ? 409 : 400;
+    res.status(status).json({ error: error.code, message: error.message });
+    return true;
+  };
+
+  app.get(ENDPOINTS.api_report_subscriptions, (req, res) => {
+    const rawKind = req.query.kind;
+    let kind: ReturnType<typeof reportKind> | null = null;
+    if (rawKind !== undefined && rawKind !== '') {
+      try {
+        kind = reportKind(rawKind);
+      } catch (error) {
+        if (subscriptionError(res, error)) return;
+        throw error;
+      }
+    }
+    res.json({ subscriptions: listReportSubscriptions(deps.db, { kind }) });
+  });
+
+  app.post(ENDPOINTS.api_report_subscriptions, (req, res) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const subscription = createReportSubscription(deps.db, {
+        reportKind: body.report_kind,
+        memberId: body.member_id,
+        email: body.email,
+        enabled: body.enabled,
+      });
+      res.status(201).json({ subscription });
+    } catch (error) {
+      if (subscriptionError(res, error)) return;
+      throw error;
+    }
+  });
+
+  app.patch(ENDPOINTS.api_report_subscription, (req, res) => {
+    try {
+      const id = Number(req.params['id']);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(404).json({ error: 'not_found' });
+        return;
+      }
+      const enabled = (req.body as Record<string, unknown> | undefined)?.enabled;
+      if (typeof enabled !== 'boolean') {
+        res.status(400).json({ error: 'invalid_enabled' });
+        return;
+      }
+      res.json({ subscription: setReportSubscriptionEnabled(deps.db, id, enabled) });
+    } catch (error) {
+      if (subscriptionError(res, error)) return;
+      throw error;
+    }
+  });
+
+  app.delete(ENDPOINTS.api_report_subscription, (req, res) => {
+    const id = Number(req.params['id']);
+    if (!Number.isInteger(id) || id <= 0 || !deleteReportSubscription(deps.db, id)) {
+      res.status(404).json({ error: 'not_found' });
+      return;
+    }
+    res.status(204).end();
+  });
 
   app.get('/api/reports/preview', preview);
   app.get('/api/reports/history', history);

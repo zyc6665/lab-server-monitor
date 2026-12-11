@@ -15,6 +15,11 @@ import { buildDailyReport, generateWeeklyReport } from '../../src/report/assembl
 import { openDatabase } from '../../src/storage/db';
 import { initSchema } from '../../src/storage/schema';
 import { listReportRuns } from '../../src/storage/report-runs';
+import {
+  createReportSubscription,
+  listReportSubscriptions,
+  resolveReportRecipients,
+} from '../../src/storage/report-subscriptions';
 import { createWebApp } from '../../src/web/app';
 import { setAdminPassword } from '../../src/web/routes/auth';
 import { registerReportsRoutes, type ReportsRouteDeps } from '../../src/web/routes/reports';
@@ -84,7 +89,7 @@ function setup(options: {
       if (options.sendImpl) {
         await options.sendImpl();
       }
-      sent.push({ subject: message.subject, to: message.toAddrs });
+      sent.push({ subject: message.subject, to: message.to.split(',').map((v) => v.trim()) });
     },
   };
   const app = createWebApp({
@@ -205,5 +210,75 @@ describe('reports routes — send', () => {
     const res = await request(h.app).get('/api/reports/history').set('Cookie', h.cookie);
     expect(res.status).toBe(200);
     expect(res.body.runs.length).toBe(1);
+  });
+});
+
+
+describe('reports routes — subscriptions', () => {
+  it('creates, lists, disables and deletes a subscription', async () => {
+    const h = setup();
+    const created = await request(h.app)
+      .post('/api/reports/subscriptions')
+      .set('Cookie', h.cookie)
+      .set('X-CSRF-Token', CSRF_TOKEN)
+      .send({ report_kind: 'weekly', email: 'PI@Example.test' });
+    expect(created.status).toBe(201);
+    expect(created.body.subscription).toMatchObject({ report_kind: 'weekly', email: 'pi@example.test', enabled: true });
+
+    const listed = await request(h.app)
+      .get('/api/reports/subscriptions?kind=weekly')
+      .set('Cookie', h.cookie);
+    expect(listed.status).toBe(200);
+    expect(listed.body.subscriptions).toHaveLength(1);
+
+    const id = created.body.subscription.id as number;
+    const updated = await request(h.app)
+      .patch(`/api/reports/subscriptions/${id}`)
+      .set('Cookie', h.cookie)
+      .set('X-CSRF-Token', CSRF_TOKEN)
+      .send({ enabled: false });
+    expect(updated.status).toBe(200);
+    expect(updated.body.subscription.enabled).toBe(false);
+
+    const removed = await request(h.app)
+      .delete(`/api/reports/subscriptions/${id}`)
+      .set('Cookie', h.cookie)
+      .set('X-CSRF-Token', CSRF_TOKEN);
+    expect(removed.status).toBe(204);
+    expect(listReportSubscriptions(h.db)).toHaveLength(0);
+  });
+
+  it('rejects duplicate subscriptions and unknown kinds', async () => {
+    const h = setup();
+    createReportSubscription(h.db, { reportKind: 'daily', email: 'ops@example.test' });
+    const duplicate = await request(h.app)
+      .post('/api/reports/subscriptions')
+      .set('Cookie', h.cookie)
+      .set('X-CSRF-Token', CSRF_TOKEN)
+      .send({ report_kind: 'daily', email: 'OPS@example.test' });
+    expect(duplicate.status).toBe(409);
+    const invalid = await request(h.app)
+      .post('/api/reports/subscriptions')
+      .set('Cookie', h.cookie)
+      .set('X-CSRF-Token', CSRF_TOKEN)
+      .send({ report_kind: 'yearly', email: 'ops@example.test' });
+    expect(invalid.status).toBe(400);
+  });
+
+  it('adds enabled subscriptions to the send recipients', async () => {
+    const h = setup();
+    createReportSubscription(h.db, { reportKind: 'daily', email: 'pi@example.test' });
+    createReportSubscription(h.db, { reportKind: 'weekly', email: 'weekly@example.test' });
+    const res = await request(h.app)
+      .post('/api/reports/send')
+      .set('Cookie', h.cookie)
+      .set('X-CSRF-Token', CSRF_TOKEN)
+      .send({ variant: 'technical' });
+    expect(res.status).toBe(200);
+    expect(h.sent[0]?.to).toEqual(['ops@example.com', 'pi@example.test']);
+    expect(resolveReportRecipients(h.db, 'weekly', ['ops@example.com'])).toEqual([
+      'ops@example.com',
+      'weekly@example.test',
+    ]);
   });
 });

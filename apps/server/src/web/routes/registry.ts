@@ -141,6 +141,8 @@ export const ENDPOINTS = {
   api_reports_preview: '/api/reports/preview',
   api_reports_history: '/api/reports/history',
   api_reports_send: '/api/reports/send',
+  api_report_subscriptions: '/api/reports/subscriptions',
+  api_report_subscription: '/api/reports/subscriptions/:id',
   api_logs: '/api/logs',
   api_logs_download: '/api/logs/download',
   api_runtime: '/api/runtime',

@@ -85,6 +85,7 @@ const EXPECTED_TABLES = [
   'member_aliases',
   'members',
   'report_runs',
+  'report_subscriptions',
   'server_account_links',
   'ssh_audit_sessions',
   'storage_samples',
@@ -120,6 +121,7 @@ const EXPECTED_INDEXES = [
   'idx_inventory_host_time',
   'idx_member_aliases_member',
   'idx_report_runs_created',
+  'idx_report_subscriptions_kind',
   'idx_server_account_links_expiry',
   'idx_server_account_links_member',
   'idx_server_account_links_status',
@@ -135,21 +137,21 @@ const EXPECTED_INDEXES = [
 ];
 
 describe('schema DDL constants', () => {
-  it('contains 31 CREATE TABLE and 28 CREATE INDEX statements (59 total)', () => {
+  it('contains 32 CREATE TABLE and 29 CREATE INDEX statements (61 total)', () => {
     const tables = CREATE_STATEMENTS.filter((sql) =>
       /^CREATE TABLE IF NOT EXISTS/i.test(sql.trim()),
     );
     const indexes = CREATE_STATEMENTS.filter((sql) =>
       /^CREATE INDEX IF NOT EXISTS/i.test(sql.trim()),
     );
-    expect(CREATE_STATEMENTS).toHaveLength(59);
-    expect(tables).toHaveLength(31);
-    expect(indexes).toHaveLength(28);
+    expect(CREATE_STATEMENTS).toHaveLength(61);
+    expect(tables).toHaveLength(32);
+    expect(indexes).toHaveLength(29);
   });
 });
 
 describe('initSchema on a fresh database', () => {
-  it('creates exactly the 31 expected tables', () => {
+  it('creates exactly the 32 expected tables', () => {
     const db = freshDb();
     initSchema(db);
     const rows = db
@@ -174,7 +176,7 @@ describe('initSchema on a fresh database', () => {
   it('sets PRAGMA user_version to SCHEMA_VERSION', () => {
     const db = freshDb();
     initSchema(db);
-    expect(SCHEMA_VERSION).toBe(10);
+    expect(SCHEMA_VERSION).toBe(11);
     expect(db.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION);
   });
 });

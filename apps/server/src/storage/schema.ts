@@ -26,7 +26,7 @@ type SqliteDatabase = import('better-sqlite3').Database;
  * Node-side initial version (the full 20-table DDL below). Task 3's migration
  * runner bumps it when a legacy database is upgraded.
  */
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;
 
 /**
  * Every `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS` statement
@@ -271,6 +271,20 @@ export const CREATE_STATEMENTS: string[] = [
 );`,
   `CREATE INDEX IF NOT EXISTS idx_report_runs_created
     ON report_runs(created_at);`,
+
+  // Admin-managed report subscriptions (email recipients per report kind).
+  `CREATE TABLE IF NOT EXISTS report_subscriptions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    report_kind TEXT NOT NULL,
+    member_id INTEGER,
+    email TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(report_kind, email)
+  );`,
+  `CREATE INDEX IF NOT EXISTS idx_report_subscriptions_kind
+    ON report_subscriptions(report_kind, enabled);`,
   // Node-only (module optimization P2 / M8): settings change history (keys only).
   `CREATE TABLE IF NOT EXISTS config_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

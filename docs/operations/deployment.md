@@ -192,3 +192,5 @@ node apps/server/scripts/restore.mjs \
 - [x] `/readyz` 健康检查
 - [x] schema 升级前自动备份
 - [ ] 外部对象存储 / 异地备份（按需）
+
+- 报表订阅：通过 `/api/reports/subscriptions` 按 `daily/weekly/monthly/executive` 配置额外邮箱，发送时与 SMTP 默认收件人合并。

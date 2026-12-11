@@ -94,6 +94,7 @@ import {
   type SendReportOptions,
   type SmtpConfig,
 } from '../alerts/mailer';
+import { resolveReportRecipients } from '../storage/report-subscriptions';
 import { readSecretText } from '../config/admin';
 import { SECRET_SMTP_PASSWORD } from '../config/secrets';
 import {
@@ -1079,12 +1080,13 @@ function buildDailyReportTask(
       }
 
       const rendered = render(daily, 'technical');
+      const dailyRecipients = resolveReportRecipients(db, 'daily', smtp.toAddrs);
       await send(
         smtp,
         buildMessage({
           subject: rendered.subject,
           fromAddr: smtp.fromAddr,
-          toAddrs: smtp.toAddrs,
+          toAddrs: dailyRecipients,
           textBody: rendered.textBody,
           htmlBody: rendered.htmlBody,
         }),
@@ -1099,13 +1101,17 @@ function buildDailyReportTask(
         });
         const executiveRendered = render(executiveReport, 'executive');
         const executiveTo = readStringArray(executive, 'to_addrs');
+        const executiveRecipients = resolveReportRecipients(
+          db,
+          'executive',
+          executiveTo.length > 0 ? executiveTo : smtp.toAddrs,
+        );
         await send(
           smtp,
           buildMessage({
             subject: executiveRendered.subject,
             fromAddr: smtp.fromAddr,
-            // Python `to_addrs or smtp.to_addrs`: an empty list falls back.
-            toAddrs: executiveTo.length > 0 ? executiveTo : smtp.toAddrs,
+            toAddrs: executiveRecipients,
             textBody: executiveRendered.textBody,
             htmlBody: executiveRendered.htmlBody,
           }),
@@ -1163,7 +1169,7 @@ function buildWeeklyReportTask(
         buildMessage({
           subject: rendered.subject,
           fromAddr: smtp.fromAddr,
-          toAddrs: smtp.toAddrs,
+          toAddrs: resolveReportRecipients(db, 'weekly', smtp.toAddrs),
           textBody: rendered.textBody,
           htmlBody: rendered.htmlBody,
         }),
@@ -1451,18 +1457,19 @@ function buildMonthlyReportTask(
         tz,
         subjectPrefix: readString(monthlySettings, 'subject_prefix', '[Server Monthly Report]'),
       });
+      const monthlyRecipients = resolveReportRecipients(db, 'monthly', smtp.toAddrs);
       try {
         await send(
           smtp,
           buildMessage({
             subject: digest.subject,
             fromAddr: smtp.fromAddr,
-            toAddrs: smtp.toAddrs,
+            toAddrs: monthlyRecipients,
             textBody: digest.textBody,
             htmlBody: digest.htmlBody,
           }),
         );
-        recordReportRun(db, { kind: 'monthly', variant: 'monthly', status: 'sent', recipients: smtp.toAddrs });
+        recordReportRun(db, { kind: 'monthly', variant: 'monthly', status: 'sent', recipients: monthlyRecipients });
         return `sent monthly report: ${digest.subject}`;
       } catch (error) {
         recordReportRun(db, {
@@ -1470,7 +1477,7 @@ function buildMonthlyReportTask(
           variant: 'monthly',
           status: 'error',
           error: error instanceof Error ? error.message : String(error),
-          recipients: smtp.toAddrs,
+          recipients: monthlyRecipients,
         });
         throw error;
       }
