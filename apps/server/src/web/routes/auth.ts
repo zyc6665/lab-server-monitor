@@ -30,6 +30,7 @@ import type { SessionManager } from '../session';
 import { SECRET_ADMIN } from '../../config/secrets';
 import { publicSettings } from '../../config/service';
 import { getSecret, setSecret } from '../../storage/secrets';
+import { nowIsoUtc } from '../../storage/time';
 import { dpapiAvailable, protect, unprotect } from '../../storage/dpapi';
 import {
   PBKDF2_ITERATIONS,
@@ -379,7 +380,7 @@ export function registerAuthRoutes(app: Express, deps: AuthRouteDeps): void {
     const username = field(body, 'username');
     const password = field(body, 'password');
 
-    let authenticated: { username: string; role: 'admin' | 'operator' | 'viewer'; user_id?: number } | null = null;
+    let authenticated: { username: string; role: 'admin' | 'operator' | 'viewer'; user_id?: number; member_id?: number | null; scope?: 'all' | 'self' } | null = null;
     if (authEnabled(req)) {
       const webUser = findWebUser(db, username);
       if (webUser) {
@@ -387,7 +388,13 @@ export function registerAuthRoutes(app: Express, deps: AuthRouteDeps): void {
         // must actually lock it out.
         const verified = verifyWebUser(db, username, password);
         if (verified) {
-          authenticated = { username: verified.username, role: verified.role, user_id: verified.id };
+          authenticated = {
+            username: verified.username,
+            role: verified.role,
+            user_id: verified.id,
+            member_id: verified.member_id,
+            scope: verified.scope,
+          };
         }
       } else if (verifyAdminCredential(db, username, password)) {
         authenticated = { username, role: 'admin' };
@@ -395,6 +402,10 @@ export function registerAuthRoutes(app: Express, deps: AuthRouteDeps): void {
     }
     if (authenticated) {
       rateLimiter.clear(ip);
+      if (authenticated.user_id !== undefined) {
+        db.prepare('UPDATE web_users SET last_login_at = ? WHERE id = ?')
+          .run(nowIsoUtc(), authenticated.user_id);
+      }
       session.setSession(res, { logged_in: true, ...authenticated });
       res.redirect('/');
       return;

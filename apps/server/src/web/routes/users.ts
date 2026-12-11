@@ -64,6 +64,7 @@ import {
   type HostSnapshot,
 } from '../../storage/hosts';
 import { listAlerts, updateAlert } from '../../storage/alerts';
+import { getMember, getMemberAccountMap } from '../../storage/members';
 import { nowIsoUtc } from '../../storage/time';
 import { createTemplating, type Templating } from '../templating';
 import type { SessionManager } from '../session';
@@ -559,6 +560,7 @@ function buildUsersPayload(args: {
   query?: string;
   status?: string;
   monitorService?: UsersMonitorService | null;
+  allowedByHost?: Map<string, Set<string>>;
 }): Obj {
   const { servers, db, settings, tz } = args;
   const hostFilter = (args.host ?? '').trim();
@@ -639,8 +641,24 @@ function buildUsersPayload(args: {
     });
   }
 
+  const scopedRows = args.allowedByHost
+    ? allRows.filter((row) => {
+        const host = String(row['host_name'] ?? '');
+        const username = String(row['username'] ?? '');
+        return args.allowedByHost?.get(host)?.has(username) === true;
+      })
+    : allRows;
+  const visibleHostBlocks: Obj[] = args.allowedByHost
+    ? hostBlocks
+        .filter((block) => scopedRows.some((row) => row['host_name'] === block['name']))
+        .map((block): Obj => {
+          const rows = scopedRows.filter((row) => row['host_name'] === block['name']);
+          return { ...block, accounts: rows.length, ...hostUserCounts(rows) };
+        })
+    : hostBlocks;
+
   const filtered: Obj[] = [];
-  for (const row of allRows) {
+  for (const row of scopedRows) {
     if (hostFilter && row['host_name'] !== hostFilter) continue;
     if (statusFilter === 'warning' && !(asArray(row['issues']).length || row['state'] === 'missing')) continue;
     if (statusFilter === 'error' && statuses[String(row['host_name'])] !== 'error') continue;
@@ -660,20 +678,20 @@ function buildUsersPayload(args: {
   }
 
   const sumBytes = (key: string): number =>
-    allRows.reduce((total, row) => total + (row[key] !== null && row[key] !== undefined ? Number(row[key]) || 0 : 0), 0);
+    scopedRows.reduce((total, row) => total + (row[key] !== null && row[key] !== undefined ? Number(row[key]) || 0 : 0), 0);
   const summary = {
-    total: allRows.length,
-    present: allRows.filter((row) => row['state'] === 'present').length,
-    missing: allRows.filter((row) => row['state'] === 'missing').length,
-    docker_issues: allRows.filter((row) => asArray(row['issues']).includes('docker')).length,
-    directory_issues: allRows.filter((row) =>
+    total: scopedRows.length,
+    present: scopedRows.filter((row) => row['state'] === 'present').length,
+    missing: scopedRows.filter((row) => row['state'] === 'missing').length,
+    docker_issues: scopedRows.filter((row) => asArray(row['issues']).includes('docker')).length,
+    directory_issues: scopedRows.filter((row) =>
       asArray(row['issues']).some((issue) => USER_DIRECTORY_ISSUES.has(String(issue))),
     ).length,
     home_bytes: sumBytes('home_size_bytes'),
     data_bytes: sumBytes('data_size_bytes'),
   };
 
-  const blocked = hostBlocks
+  const blocked = visibleHostBlocks
     .filter((block) => block['monitored'] && !block['sudo_ok'] && block['accounts'])
     .map((block) => String(block['name']));
   let usageHintText = '';
@@ -685,7 +703,7 @@ function buildUsersPayload(args: {
   }
 
   const totals: Record<string, Obj[]> = {};
-  for (const block of hostBlocks) {
+  for (const block of visibleHostBlocks) {
     let series: Record<string, UserUsagePoint[]> = {};
     try {
       series = getUserUsageSeries(db, String(block['name'] ?? ''), { days: 30 });
@@ -698,7 +716,7 @@ function buildUsersPayload(args: {
   return {
     accounts: filtered,
     usage_totals: totals,
-    hosts: hostBlocks,
+    hosts: visibleHostBlocks,
     summary,
     usage_hint: usageHintText,
     usage_scan: usageScanState(args.monitorService),
@@ -718,23 +736,50 @@ function buildUsersPayload(args: {
  * returned, so a member never sees unrelated servers. Mirrors the Python oracle
  * at `servermanage/web/routes/_core.py:1669`.
  */
-export function buildMyAccountsPayload(args: { db: SqliteDatabase; config: AppConfig }): Obj {
+export interface MyAccountContext {
+  memberId?: number | null;
+  memberName?: string | null;
+}
+
+export function buildMyAccountsPayload(args: {
+  db: SqliteDatabase;
+  config: AppConfig;
+  memberId?: number | null;
+  memberName?: string | null;
+}): Obj {
   const settings = readUserSettings(args.db);
+  const memberId = args.memberId ?? null;
+  let allowedByHost: Map<string, Set<string>> | undefined;
+  let member = (args.memberName ?? '').trim();
+  if (memberId !== null) {
+    const row = getMember(args.db, memberId);
+    member = row?.display_name ?? member;
+    allowedByHost = row?.status === 'disabled' ? new Map() : getMemberAccountMap(args.db, memberId);
+  }
   const payload = buildUsersPayload({
     servers: args.config.servers,
     db: args.db,
     settings,
     tz: settings.timezone,
+    allowedByHost,
   });
   const monitoring = asObj(loadEffectiveSettings(args.db).monitoring);
   const rawMember = monitoring['member_account'];
-  const member = typeof rawMember === 'string' ? rawMember.trim() : '';
+  if (memberId === null) {
+    member = typeof rawMember === 'string' ? rawMember.trim() : '';
+  }
 
   const accountsByHost: Record<string, Obj> = {};
   for (const raw of asArray(payload['accounts'])) {
     const account = asObj(raw);
-    if (member && String(account['username'] ?? '') === member) {
-      accountsByHost[String(account['host_name'] ?? '')] = account;
+    const host = String(account['host_name'] ?? '');
+    const username = String(account['username'] ?? '');
+    if (memberId !== null && allowedByHost?.get(host)?.has(username)) {
+      if (!accountsByHost[host]) accountsByHost[host] = account;
+      continue;
+    }
+    if (memberId === null && member && username === member) {
+      accountsByHost[host] = account;
     }
   }
 
@@ -757,6 +802,7 @@ export function buildMyAccountsPayload(args: { db: SqliteDatabase; config: AppCo
   return {
     mode: monitoring['mode'] === 'user' ? 'user' : 'admin',
     member,
+    member_id: memberId,
     hosts,
     summary: {
       hosts: hosts.length,
@@ -841,6 +887,22 @@ const EXECUTE_JOB_TTL_SECONDS = 3600;
 // ---------------------------------------------------------------------------
 
 /** Registers the 11 users endpoints on `app` (mirrors `register_users`). */
+function requestScope(
+  db: SqliteDatabase,
+  req: Request,
+): { scope: 'all' | 'self'; memberId: number | null; allowedByHost?: Map<string, Set<string>> } {
+  const session = req.app.locals['session']?.getSession?.(req) as
+    | { scope?: string; member_id?: number | null }
+    | null
+    | undefined;
+  if (session?.scope !== 'self') return { scope: 'all', memberId: null };
+  const memberId = Number(session.member_id);
+  if (!Number.isInteger(memberId) || memberId <= 0) {
+    return { scope: 'self', memberId: null, allowedByHost: new Map() };
+  }
+  return { scope: 'self', memberId, allowedByHost: getMemberAccountMap(db, memberId) };
+}
+
 export function registerUsersRoutes(app: Express, deps: UsersRouteDeps): void {
   const templating = deps.templating ?? createTemplating({ appVersion: deps.appVersion });
   const db = deps.db;
@@ -915,6 +977,7 @@ export function registerUsersRoutes(app: Express, deps: UsersRouteDeps): void {
     ENDPOINTS.api_users,
     wrap((req: Request, res: Response) => {
       const settings = readUserSettings(db);
+      const scoped = requestScope(db, req);
       res.json(
         buildUsersPayload({
           servers: servers(),
@@ -925,6 +988,7 @@ export function registerUsersRoutes(app: Express, deps: UsersRouteDeps): void {
           query: asString(req.query['q']),
           status: (asString(req.query['status']) || 'all').trim().toLowerCase(),
           monitorService: deps.monitorService,
+          allowedByHost: scoped.allowedByHost,
         }),
       );
     }),
@@ -974,6 +1038,13 @@ export function registerUsersRoutes(app: Express, deps: UsersRouteDeps): void {
       }
       const clamped = Math.max(1, Math.min(90, days));
       const series = getUserUsageSeries(db, hostName, { days: clamped });
+      const scoped = requestScope(db, req);
+      if (scoped.allowedByHost) {
+        const allowed = scoped.allowedByHost.get(hostName) ?? new Set<string>();
+        for (const username of Object.keys(series)) {
+          if (!allowed.has(username)) delete series[username];
+        }
+      }
       res.json({ host: hostName, days: clamped, accounts: series });
     }),
   );
@@ -993,7 +1064,13 @@ export function registerUsersRoutes(app: Express, deps: UsersRouteDeps): void {
       }
       const clampedDays = Math.max(1, Math.min(90, days));
       const clampedLimit = Math.max(1, Math.min(20, limit));
-      const items = topUserGrowth(db, { days: clampedDays, limit: clampedLimit });
+      let items = topUserGrowth(db, { days: clampedDays, limit: clampedLimit });
+      const scoped = requestScope(db, req);
+      if (scoped.allowedByHost) {
+        items = items.filter((item) =>
+          scoped.allowedByHost?.get(String(item.host))?.has(String(item.account)) === true,
+        );
+      }
       res.json({ days: clampedDays, items });
     }),
   );

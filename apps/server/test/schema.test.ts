@@ -82,7 +82,10 @@ const EXPECTED_TABLES = [
   'host_user_snapshot',
   'host_user_usage_history',
   'inventory_snapshot',
+  'member_aliases',
+  'members',
   'report_runs',
+  'server_account_links',
   'ssh_audit_sessions',
   'storage_samples',
   'task_runs',
@@ -115,32 +118,36 @@ const EXPECTED_INDEXES = [
   'idx_host_metrics_history_host_collected',
   'idx_host_user_snapshot_host',
   'idx_inventory_host_time',
+  'idx_member_aliases_member',
   'idx_report_runs_created',
+  'idx_server_account_links_member',
+  'idx_server_account_links_status',
   'idx_ssh_audit_started_at',
   'idx_task_runs_started',
   'idx_task_runs_task_started',
   'idx_user_usage_history',
   'idx_user_usage_history_collected_at',
   'idx_user_usage_history_series',
+  'idx_web_users_member',
   'idx_web_users_username',
 ];
 
 describe('schema DDL constants', () => {
-  it('contains 28 CREATE TABLE and 28 CREATE INDEX statements (56 total)', () => {
+  it('contains 31 CREATE TABLE and 28 CREATE INDEX statements (59 total)', () => {
     const tables = CREATE_STATEMENTS.filter((sql) =>
       /^CREATE TABLE IF NOT EXISTS/i.test(sql.trim()),
     );
     const indexes = CREATE_STATEMENTS.filter((sql) =>
       /^CREATE INDEX IF NOT EXISTS/i.test(sql.trim()),
     );
-    expect(CREATE_STATEMENTS).toHaveLength(56);
-    expect(tables).toHaveLength(28);
+    expect(CREATE_STATEMENTS).toHaveLength(59);
+    expect(tables).toHaveLength(31);
     expect(indexes).toHaveLength(28);
   });
 });
 
 describe('initSchema on a fresh database', () => {
-  it('creates exactly the 28 expected tables', () => {
+  it('creates exactly the 31 expected tables', () => {
     const db = freshDb();
     initSchema(db);
     const rows = db
@@ -165,7 +172,7 @@ describe('initSchema on a fresh database', () => {
   it('sets PRAGMA user_version to SCHEMA_VERSION', () => {
     const db = freshDb();
     initSchema(db);
-    expect(SCHEMA_VERSION).toBe(6);
+    expect(SCHEMA_VERSION).toBe(7);
     expect(db.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION);
   });
 });

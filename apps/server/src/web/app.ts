@@ -24,7 +24,7 @@ import { csrf } from './middleware/csrf';
 import { auth } from './middleware/auth';
 import { registerOpsMiddleware } from './ops-middleware';
 import { usermode, type ViewMode } from './middleware/usermode';
-import { roleGate } from './middleware/authorize';
+import { roleGate, scopeGate } from './middleware/authorize';
 import { errorHandler, notFoundHandler, type ErrorLogger } from './middleware/errors';
 
 type SqliteDatabase = import('better-sqlite3').Database;
@@ -158,6 +158,7 @@ export function createWebApp(options: CreateWebAppOptions): Express {
   app.use(auth(session, { enabled: resolved.authEnabled }));
   app.use(usermode({ mode: resolved.mode }));
   app.use(roleGate(db, { mode: resolved.mode }));
+  app.use(scopeGate());
 
   // Read-only static assets (reused from the Flask app).
   if (options.mountStatic !== false) {

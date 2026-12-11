@@ -26,8 +26,9 @@ import { buildComputeSummary } from '../../collect/compute';
 import type { AppConfig } from '../../config/config';
 import { loadEffectiveSettings } from '../../config/service';
 import { getAllHostSnapshots } from '../../storage/hosts';
+import { getMember } from '../../storage/members';
 import { createTemplating, type Templating } from '../templating';
-import { buildMyAccountsPayload } from './users';
+import { buildMyAccountsPayload, type MyAccountContext } from './users';
 import { ENDPOINTS } from './registry';
 import { canUseTerminal } from '../middleware/authorize';
 
@@ -47,6 +48,28 @@ function readMemberAccount(db: SqliteDatabase): string {
   const monitoring = asObj(settings.monitoring);
   const member = monitoring.member_account;
   return typeof member === 'string' ? member : '';
+}
+
+/** Resolve the signed-in platform user to a laboratory member. */
+function readRequestMember(
+  db: SqliteDatabase,
+  req: import('express').Request,
+): MyAccountContext & { member: string } {
+  const session = req.app.locals['session']?.getSession?.(req) as
+    | { member_id?: number | null }
+    | null
+    | undefined;
+  const memberId = Number(session?.member_id);
+  if (Number.isInteger(memberId) && memberId > 0) {
+    const row = getMember(db, memberId);
+    return {
+      memberId,
+      memberName: row?.display_name ?? '',
+      member: row?.display_name ?? '',
+    };
+  }
+  const fallback = readMemberAccount(db);
+  return { memberId: null, memberName: fallback, member: fallback };
 }
 
 /** True when the process is the local desktop client (`SERVERMONITOR_DESKTOP`). */
@@ -89,8 +112,12 @@ export function defaultBuildComputeSummary(
  * `_build_my_summary` (`servermanage/web/routes/_core.py:1669`): it filters the
  * user-monitoring payload down to the signed-in member's accounts.
  */
-export function defaultBuildMySummary(db: SqliteDatabase, config: AppConfig): Obj {
-  return buildMyAccountsPayload({ db, config });
+export function defaultBuildMySummary(
+  db: SqliteDatabase,
+  config: AppConfig,
+  context: MyAccountContext = {},
+): Obj {
+  return buildMyAccountsPayload({ db, config, ...context });
 }
 
 /** Injected dependencies. Only `db` + `config` are required. */
@@ -112,7 +139,7 @@ export interface PagesRouteDeps {
    * My-account summary builder. Defaults to {@link defaultBuildMySummary}.
    * The Python `_core._build_my_summary` is not ported yet.
    */
-  buildMySummary?: (db: SqliteDatabase, config: AppConfig) => unknown;
+  buildMySummary?: (db: SqliteDatabase, config: AppConfig, context?: MyAccountContext) => unknown;
 }
 
 /**
@@ -145,16 +172,18 @@ export function registerPagesRoutes(app: Express, deps: PagesRouteDeps): void {
     templating.renderPage(res, 'audit.html', { active_page: 'audit' });
   });
 
-  app.get(ENDPOINTS.my_page, (_req, res) => {
+  app.get(ENDPOINTS.my_page, (req, res) => {
+    const context = readRequestMember(db, req);
     templating.renderPage(res, 'my.html', {
       active_page: 'my',
-      member: readMemberAccount(db),
+      member: context.member,
       mode: readViewMode(db),
     });
   });
 
-  app.get(ENDPOINTS.api_my_summary, (_req, res) => {
-    res.json(buildMy(db, config));
+  app.get(ENDPOINTS.api_my_summary, (req, res) => {
+    const context = readRequestMember(db, req);
+    res.json(buildMy(db, config, context));
   });
 
   app.get(ENDPOINTS.terminal_page, (req, res) => {

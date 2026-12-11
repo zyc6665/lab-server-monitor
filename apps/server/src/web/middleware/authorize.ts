@@ -151,6 +151,39 @@ export function roleGate(db: SqliteDatabase, options: RoleGateOptions = {}): Req
   };
 }
 
+/**
+ * Restrict `scope=self` members to their personal dashboard. The users APIs
+ * stay reachable because they are filtered by member links; everything else is
+ * redirected (pages) or denied (APIs) so a student cannot browse the fleet.
+ */
+export function scopeGate(): RequestHandler {
+  return (req, res, next) => {
+    const session = req.app.locals['session']?.getSession?.(req) as
+      | { scope?: string; logged_in?: boolean }
+      | null
+      | undefined;
+    if (session?.scope !== 'self') return next();
+    const path = req.path;
+    if (
+      path === '/my'
+      || path === '/login'
+      || path === '/logout'
+      || path === '/api/settings/password'
+      || path.startsWith('/api/my/')
+      || path.startsWith('/api/auth/')
+      || path === '/api/users'
+      || path.startsWith('/api/users/')
+      || path === '/favicon.ico'
+    ) {
+      return next();
+    }
+    if (path.startsWith('/api/')) {
+      return res.status(403).json({ error: 'forbidden', scope: 'self' });
+    }
+    return res.redirect('/my');
+  };
+}
+
 /** Route-level helper for handlers that are not covered by the path table. */
 export function authorize(db: SqliteDatabase, minimum: Role): RequestHandler {
   return (req, res, next) => {

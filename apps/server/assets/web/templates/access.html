@@ -5,18 +5,29 @@
 <div class="page-head">
   <div class="page-head-main">
     <h1 class="page-title">用户与权限</h1>
-    <p class="page-subtitle muted">管理控制台账号。viewer 只读、operator 可处理告警与采集、admin 拥有全部权限。</p>
+    <p class="page-subtitle muted">平台账号、实验室成员和服务器账号分开管理。普通成员默认只能看到自己关联的服务器账号。</p>
   </div>
 </div>
 
-<section class="card">
+<div class="range-tabs" id="access-tabs" role="tablist" aria-label="用户与权限分区">
+  <button type="button" class="range-tab active" data-tab="accounts" role="tab" aria-selected="true">平台账号</button>
+  <button type="button" class="range-tab" data-tab="members" role="tab" aria-selected="false">实验室成员</button>
+  <button type="button" class="range-tab" data-tab="links" role="tab" aria-selected="false">账号匹配</button>
+</div>
+
+<section class="card access-panel" data-panel="accounts">
   <div class="section-head">
-    <h2>新建账号</h2>
+    <h2>新建平台账号</h2>
+    <span class="muted small">管理员创建后，学生用此账号登录客户端</span>
   </div>
   <form class="settings-grid" id="access-create">
     <label class="field">
-      <span>用户名</span>
-      <input type="text" id="access-username" maxlength="64" autocomplete="off" required>
+      <span>显示名</span>
+      <input type="text" id="access-display-name" maxlength="128" autocomplete="off" placeholder="例如 张三">
+    </label>
+    <label class="field">
+      <span>登录名</span>
+      <input type="text" id="access-username" maxlength="64" autocomplete="off" required placeholder="例如 zhangsan">
     </label>
     <label class="field">
       <span>初始密码（至少 8 位）</span>
@@ -30,6 +41,19 @@
         <option value="admin">admin（全部权限）</option>
       </select>
     </label>
+    <label class="field">
+      <span>数据范围</span>
+      <select id="access-scope">
+        <option value="self">self（仅自己的账号）</option>
+        <option value="all">all（全部账号）</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>关联成员</span>
+      <select id="access-member">
+        <option value="">自动新建成员</option>
+      </select>
+    </label>
     <div class="field">
       <span>&nbsp;</span>
       <div><button type="submit" class="primary-button">创建账号</button></div>
@@ -37,19 +61,21 @@
   </form>
 </section>
 
-<section class="card">
+<section class="card access-panel" data-panel="accounts">
   <div class="section-head">
-    <h2>账号列表</h2>
+    <h2>平台账号</h2>
     <span class="muted small" id="access-summary">正在加载…</span>
   </div>
   <div class="table-wrap">
     <table class="data-table" id="access-table">
       <thead>
         <tr>
-          <th>用户名</th>
+          <th>登录名</th>
+          <th>成员</th>
           <th>角色</th>
+          <th>范围</th>
           <th>状态</th>
-          <th>创建时间</th>
+          <th>最近登录</th>
           <th>操作</th>
         </tr>
       </thead>
@@ -57,6 +83,87 @@
     </table>
   </div>
   <p class="empty" id="access-empty" hidden>还没有可管理的账号。</p>
+</section>
+
+<section class="card access-panel" data-panel="members" hidden>
+  <div class="section-head">
+    <h2>新建实验室成员</h2>
+    <span class="muted small">同一成员可以关联多台服务器上的账号</span>
+  </div>
+  <form class="settings-grid" id="member-create">
+    <label class="field">
+      <span>姓名</span>
+      <input type="text" id="member-name" maxlength="128" required placeholder="例如 张三">
+    </label>
+    <label class="field">
+      <span>邮箱（可选）</span>
+      <input type="email" id="member-email" maxlength="200" autocomplete="off">
+    </label>
+    <label class="field">
+      <span>学号（可选）</span>
+      <input type="text" id="member-student-id" maxlength="64" autocomplete="off">
+    </label>
+    <div class="field">
+      <span>&nbsp;</span>
+      <div><button type="submit" class="primary-button">新建成员</button></div>
+    </div>
+  </form>
+
+  <div class="section-head">
+    <h2>成员列表</h2>
+    <span class="muted small" id="member-summary">正在加载…</span>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>姓名</th>
+          <th>平台登录</th>
+          <th>已关联账号</th>
+          <th>状态</th>
+          <th>别名</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody id="member-rows"></tbody>
+    </table>
+  </div>
+  <p class="empty" id="member-empty" hidden>还没有实验室成员。</p>
+</section>
+
+<section class="card access-panel" data-panel="links" hidden>
+  <div class="section-head">
+    <h2>服务器账号匹配</h2>
+    <div class="access-toolbar">
+      <select id="link-status-filter" aria-label="匹配状态">
+        <option value="all">全部状态</option>
+        <option value="unmatched">未匹配</option>
+        <option value="auto">自动匹配</option>
+        <option value="confirmed">已确认</option>
+        <option value="conflict">冲突</option>
+        <option value="ignored">已忽略</option>
+      </select>
+      <button type="button" class="secondary-button" id="link-reconcile">重新匹配</button>
+    </div>
+  </div>
+  <p class="muted small">自动匹配只接受唯一精确命中；冲突或不确定的账号需要管理员手工确认。系统账号会自动忽略。</p>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>主机</th>
+          <th>服务器账号</th>
+          <th>成员</th>
+          <th>状态</th>
+          <th>来源</th>
+          <th>最近发现</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody id="link-rows"></tbody>
+    </table>
+  </div>
+  <p class="empty" id="link-empty" hidden>还没有服务器账号记录。</p>
 </section>
 {% endblock %}
 

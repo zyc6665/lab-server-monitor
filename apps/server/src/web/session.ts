@@ -41,6 +41,10 @@ export interface SessionData {
   role?: 'admin' | 'operator' | 'viewer';
   /** `web_users.id` for the signed-in account. */
   user_id?: number;
+  /** `members.id` linked to the signed-in web account. */
+  member_id?: number | null;
+  /** Data scope (`all` fleet or `self` linked accounts). */
+  scope?: 'all' | 'self';
   [key: string]: unknown;
 }
 

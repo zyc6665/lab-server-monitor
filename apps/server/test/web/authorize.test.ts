@@ -2,7 +2,7 @@ import express from 'express';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { canUseTerminal, requiredRole, roleGate } from '../../src/web/middleware/authorize';
+import { canUseTerminal, requiredRole, roleGate, scopeGate } from '../../src/web/middleware/authorize';
 import { cleanupStorageTests, freshDb } from '../storage-helpers';
 
 afterEach(() => {
@@ -106,5 +106,37 @@ describe('terminal gate', () => {
     process.env.SERVERMONITOR_DESKTOP = '1';
     expect(canUseTerminal(db, terminalRequest('viewer', '127.0.0.1'))).toBe(true);
     expect(canUseTerminal(db, terminalRequest('viewer', '10.0.0.5'))).toBe(false);
+  });
+});
+
+
+describe('scope gate', () => {
+  function scopeApp(scope: string) {
+    const app = express();
+    app.locals.session = { getSession: () => ({ logged_in: true, username: 'u', scope }) };
+    app.use(scopeGate());
+    app.get('/my', (_req, res) => res.send('my'));
+    app.get('/hosts', (_req, res) => res.send('hosts'));
+    app.get('/api/my/summary', (_req, res) => res.json({ ok: true }));
+    app.get('/api/overview', (_req, res) => res.json({ ok: true }));
+    return app;
+  }
+
+  it('redirects self-scoped members to /my and denies other APIs', async () => {
+    const app = scopeApp('self');
+    const page = await request(app).get('/hosts');
+    expect(page.status).toBe(302);
+    expect(page.headers.location).toBe('/my');
+    expect((await request(app).get('/my')).status).toBe(200);
+    expect((await request(app).get('/api/my/summary')).status).toBe(200);
+    const denied = await request(app).get('/api/overview');
+    expect(denied.status).toBe(403);
+    expect(denied.body).toEqual({ error: 'forbidden', scope: 'self' });
+  });
+
+  it('leaves all-scoped members untouched', async () => {
+    const app = scopeApp('all');
+    expect((await request(app).get('/hosts')).status).toBe(200);
+    expect((await request(app).get('/api/overview')).status).toBe(200);
   });
 });

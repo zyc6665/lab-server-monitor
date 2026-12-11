@@ -24,7 +24,7 @@ import Database from 'better-sqlite3';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 
-import { ALERT_V2_INDEX_STATEMENTS, CREATE_STATEMENTS, SCHEMA_VERSION } from './schema';
+import { ALERT_V2_INDEX_STATEMENTS, CREATE_STATEMENTS, MEMBER_INDEX_STATEMENTS, SCHEMA_VERSION } from './schema';
 
 type SqliteDatabase = import('better-sqlite3').Database;
 
@@ -90,6 +90,8 @@ const HOST_DAILY_SUMMARY_INDEX_DDL = createStatement('idx_host_daily_summary_day
  * 3b. Adds the missing `host_user_scan_state.usage_cursor` column.
  * 3c. Schema v6 adds the usage-series covering index via step 1; existing v5
  *     databases are backed up before this index is built.
+ * 3d. Schema v7 adds member identity columns, member links and backfills one
+ *     member for every existing web account.
  * 4. Rebuilds `host_daily_summary` when it predates the `tz` column.
  * 5. Sets `PRAGMA user_version = SCHEMA_VERSION`.
  *
@@ -163,6 +165,41 @@ export function migrateLegacy(
     if (scanStateColumns.size > 0 && !scanStateColumns.has('usage_cursor')) {
       db.exec('ALTER TABLE host_user_scan_state ADD COLUMN usage_cursor TEXT');
       addedColumns.push('host_user_scan_state.usage_cursor');
+    }
+
+    // Step 3d: schema v7 member identity columns and backfill.
+    const webUserColumns = tableColumns(db, 'web_users');
+    for (const [column, ddl] of [
+      ['member_id', 'INTEGER'],
+      ['scope', "TEXT NOT NULL DEFAULT 'all'"],
+      ['must_change_password', 'INTEGER NOT NULL DEFAULT 0'],
+      ['last_login_at', 'TEXT'],
+    ] as const) {
+      if (!webUserColumns.has(column)) {
+        db.exec(`ALTER TABLE web_users ADD COLUMN ${column} ${ddl}`);
+        addedColumns.push(`web_users.${column}`);
+      }
+    }
+    for (const statement of MEMBER_INDEX_STATEMENTS) {
+      db.exec(statement);
+    }
+    const unlinked = db
+      .prepare('SELECT id, username, created_at FROM web_users WHERE member_id IS NULL')
+      .all() as Array<{ id: number; username: string; created_at: string }>;
+    const insertMember = db.prepare(
+      `INSERT INTO members (display_name, status, email, student_id, note, created_at, updated_at)
+       VALUES (?, 'active', NULL, NULL, NULL, ?, ?)`,
+    );
+    const bindMember = db.prepare('UPDATE web_users SET member_id = ? WHERE id = ?');
+    const insertAlias = db.prepare(
+      `INSERT OR IGNORE INTO member_aliases (member_id, kind, value, normalized, created_at)
+       VALUES (?, 'username', ?, ?, ?)`,
+    );
+    for (const row of unlinked) {
+      const info = insertMember.run(row.username, row.created_at, row.created_at);
+      const memberId = Number(info.lastInsertRowid);
+      bindMember.run(memberId, row.id);
+      insertAlias.run(memberId, row.username, row.username.trim().normalize('NFKC').toLowerCase(), row.created_at);
     }
 
     // Step 4: rebuild host_daily_summary when it lacks `tz` (base.py:568).

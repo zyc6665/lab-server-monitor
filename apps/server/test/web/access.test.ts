@@ -111,3 +111,52 @@ describe('access management', () => {
     expect(res.body.required).toBe('admin');
   });
 });
+
+describe('member management', () => {
+  it('creates a platform account and its member in one request', async () => {
+    const { db, app, cookie } = build();
+    const res = await request(app)
+      .post('/api/access/users')
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({
+        username: 'zhangsan',
+        password: 'correcthorse',
+        role: 'viewer',
+        display_name: '张三',
+      });
+    expect(res.status).toBe(201);
+    expect(res.body.user).toMatchObject({ member_id: expect.any(Number), scope: 'self' });
+    const members = await request(app).get('/api/access/members').set('Cookie', cookie);
+    expect(members.status).toBe(200);
+    expect(members.body.members).toEqual([
+      expect.objectContaining({ display_name: '张三', login_username: 'zhangsan', account_count: 0 }),
+    ]);
+  });
+
+  it('links a server account to a member and unlinks it', async () => {
+    const { db, app, cookie } = build();
+    const member = await request(app)
+      .post('/api/access/members')
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({ display_name: '李四' });
+    expect(member.status).toBe(201);
+    const linked = await request(app)
+      .post('/api/access/links')
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({ host_name: 'gpu01', username: 'lisi', member_id: member.body.member.id });
+    expect(linked.status).toBe(200);
+    expect(linked.body.link).toMatchObject({ status: 'confirmed', source: 'manual', member_id: member.body.member.id });
+
+    const unlinked = await request(app)
+      .post('/api/access/links/unlink')
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({ host_name: 'gpu01', username: 'lisi' });
+    expect(unlinked.status).toBe(200);
+    const links = await request(app).get('/api/access/links').set('Cookie', cookie);
+    expect(links.body.links[0]).toMatchObject({ status: 'unmatched', member_id: null });
+  });
+});

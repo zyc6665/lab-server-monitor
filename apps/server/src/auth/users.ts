@@ -12,6 +12,7 @@ import { hashPassword, verifyPassword } from '../web/security/password';
 type SqliteDatabase = import('better-sqlite3').Database;
 
 export type Role = 'admin' | 'operator' | 'viewer';
+export type Scope = 'all' | 'self';
 export const ROLES: readonly Role[] = ['viewer', 'operator', 'admin'];
 export const ROLE_RANK: Record<Role, number> = { viewer: 1, operator: 2, admin: 3 };
 
@@ -20,6 +21,10 @@ export interface WebUserRow {
   username: string;
   role: Role;
   disabled: number;
+  member_id: number | null;
+  scope: Scope;
+  must_change_password: number;
+  last_login_at: string | null;
   created_at: string;
 }
 
@@ -27,6 +32,9 @@ export type WebUsersErrorCode =
   | 'invalid_username'
   | 'invalid_password'
   | 'invalid_role'
+  | 'invalid_scope'
+  | 'invalid_member'
+  | 'member_already_bound'
   | 'duplicate_username'
   | 'not_found'
   | 'last_admin';
@@ -44,6 +52,10 @@ export function isRole(value: unknown): value is Role {
   return value === 'admin' || value === 'operator' || value === 'viewer';
 }
 
+export function isScope(value: unknown): value is Scope {
+  return value === 'all' || value === 'self';
+}
+
 export function atLeast(role: Role, minimum: Role): boolean {
   return ROLE_RANK[role] >= ROLE_RANK[minimum];
 }
@@ -54,13 +66,17 @@ function decode(row: Record<string, unknown>): WebUserRow {
     username: String(row.username),
     role: isRole(row.role) ? row.role : 'viewer',
     disabled: Number(row.disabled ?? 0),
+    member_id: row.member_id == null ? null : Number(row.member_id),
+    scope: row.scope === 'self' ? 'self' : 'all',
+    must_change_password: Number(row.must_change_password ?? 0),
+    last_login_at: row.last_login_at == null ? null : String(row.last_login_at),
     created_at: String(row.created_at ?? ''),
   };
 }
 
 export function listWebUsers(db: SqliteDatabase): WebUserRow[] {
   const rows = db
-    .prepare('SELECT id, username, role, disabled, created_at FROM web_users ORDER BY username')
+    .prepare('SELECT id, username, role, disabled, member_id, scope, must_change_password, last_login_at, created_at FROM web_users ORDER BY username')
     .all() as Array<Record<string, unknown>>;
   return rows.map(decode);
 }
@@ -74,7 +90,7 @@ export interface WebUserCredentialRow extends WebUserRow {
 export function findWebUser(db: SqliteDatabase, username: string): WebUserCredentialRow | null {
   const row = db
     .prepare(
-      'SELECT id, username, password_hash, salt, iterations, role, disabled, created_at FROM web_users WHERE username = ?',
+      'SELECT id, username, password_hash, salt, iterations, role, disabled, member_id, scope, must_change_password, last_login_at, created_at FROM web_users WHERE username = ?',
     )
     .get(username) as Record<string, unknown> | undefined;
   if (!row) return null;
@@ -88,7 +104,7 @@ export function findWebUser(db: SqliteDatabase, username: string): WebUserCreden
 
 export function getWebUser(db: SqliteDatabase, id: number): WebUserRow | null {
   const row = db
-    .prepare('SELECT id, username, role, disabled, created_at FROM web_users WHERE id = ?')
+    .prepare('SELECT id, username, role, disabled, member_id, scope, must_change_password, last_login_at, created_at FROM web_users WHERE id = ?')
     .get(id) as Record<string, unknown> | undefined;
   return row ? decode(row) : null;
 }
@@ -118,7 +134,14 @@ function validateNewPassword(value: unknown): string {
 
 export function createWebUser(
   db: SqliteDatabase,
-  input: { username: unknown; password: unknown; role: unknown },
+  input: {
+    username: unknown;
+    password: unknown;
+    role: unknown;
+    memberId?: unknown;
+    scope?: unknown;
+    mustChangePassword?: unknown;
+  },
 ): WebUserRow {
   const username = typeof input.username === 'string' ? input.username.trim() : '';
   if (!username || username.length > 64) {
@@ -127,30 +150,50 @@ export function createWebUser(
   if (!isRole(input.role)) {
     throw new WebUsersError('invalid_role', '角色无效');
   }
+  if (input.scope !== undefined && !isScope(input.scope)) {
+    throw new WebUsersError('invalid_scope', '可见范围无效');
+  }
   const password = validateNewPassword(input.password);
   if (findWebUser(db, username)) {
     throw new WebUsersError('duplicate_username', '用户名已存在');
   }
   const hashed = hashPassword(password);
   const at = nowIsoUtc();
+  const memberId = input.memberId === undefined || input.memberId === null
+    ? null
+    : Number(input.memberId);
+  if (memberId !== null && (!Number.isInteger(memberId) || memberId <= 0)) {
+    throw new WebUsersError('invalid_member', '关联成员无效');
+  }
+  if (memberId !== null) {
+    const exists = db.prepare('SELECT 1 FROM members WHERE id = ?').get(memberId);
+    if (!exists) throw new WebUsersError('invalid_member', '关联成员不存在');
+    const bound = db.prepare('SELECT 1 FROM web_users WHERE member_id = ?').get(memberId);
+    if (bound) throw new WebUsersError('member_already_bound', '该成员已有平台账号');
+  }
+  const scope: Scope = input.scope === undefined
+    ? (input.role === 'viewer' ? 'self' : 'all')
+    : input.scope as Scope;
+  const mustChange = input.mustChangePassword === true ? 1 : 0;
   const info = db
     .prepare(
-      'INSERT INTO web_users (username, password_hash, salt, iterations, role, disabled, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)',
+      'INSERT INTO web_users (username, password_hash, salt, iterations, role, disabled, member_id, scope, must_change_password, created_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)',
     )
-    .run(username, hashed.hash, hashed.salt, hashed.iterations, input.role, at);
-  return {
-    id: Number(info.lastInsertRowid),
-    username,
-    role: input.role,
-    disabled: 0,
-    created_at: at,
-  };
+    .run(username, hashed.hash, hashed.salt, hashed.iterations, input.role, memberId, scope, mustChange, at);
+  return getWebUser(db, Number(info.lastInsertRowid)) as WebUserRow;
 }
 
 export function updateWebUser(
   db: SqliteDatabase,
   id: number,
-  input: { role?: unknown; disabled?: unknown; password?: unknown },
+  input: {
+    role?: unknown;
+    disabled?: unknown;
+    password?: unknown;
+    memberId?: unknown;
+    scope?: unknown;
+    mustChangePassword?: unknown;
+  },
 ): WebUserRow {
   const current = getWebUser(db, id);
   if (!current) {
@@ -160,15 +203,41 @@ export function updateWebUser(
   if (!isRole(nextRole)) {
     throw new WebUsersError('invalid_role', '角色无效');
   }
+  if (input.scope !== undefined && !isScope(input.scope)) {
+    throw new WebUsersError('invalid_scope', '可见范围无效');
+  }
   const nextDisabled = input.disabled === undefined ? current.disabled !== 0 : input.disabled === true;
   assertAdminRemains(db, id, { role: nextRole, disabled: nextDisabled });
 
   const assignments = ['role = ?', 'disabled = ?'];
-  const values: Array<string | number> = [nextRole, nextDisabled ? 1 : 0];
+  const values: Array<string | number | null> = [nextRole, nextDisabled ? 1 : 0];
+  if (input.scope !== undefined) {
+    assignments.push('scope = ?');
+    values.push(input.scope as Scope);
+  }
+  if (input.memberId !== undefined) {
+    const memberId = input.memberId === null ? null : Number(input.memberId);
+    if (memberId !== null) {
+      if (!Number.isInteger(memberId) || memberId <= 0) {
+        throw new WebUsersError('invalid_member', '关联成员无效');
+      }
+      if (!db.prepare('SELECT 1 FROM members WHERE id = ?').get(memberId)) {
+        throw new WebUsersError('invalid_member', '关联成员不存在');
+      }
+      const bound = db.prepare('SELECT id FROM web_users WHERE member_id = ? AND id != ?').get(memberId, id);
+      if (bound) throw new WebUsersError('member_already_bound', '该成员已有平台账号');
+    }
+    assignments.push('member_id = ?');
+    values.push(memberId);
+  }
+  if (input.mustChangePassword !== undefined && input.password === undefined) {
+    assignments.push('must_change_password = ?');
+    values.push(input.mustChangePassword === true ? 1 : 0);
+  }
   if (input.password !== undefined) {
     const password = validateNewPassword(input.password);
     const hashed = hashPassword(password);
-    assignments.push('password_hash = ?', 'salt = ?', 'iterations = ?');
+    assignments.push('password_hash = ?', 'salt = ?', 'iterations = ?', 'must_change_password = 0');
     values.push(hashed.hash, hashed.salt, hashed.iterations);
   }
   values.push(id);
@@ -204,6 +273,10 @@ export function verifyWebUser(
     username: row.username,
     role: row.role,
     disabled: row.disabled,
+    member_id: row.member_id,
+    scope: row.scope,
+    must_change_password: row.must_change_password,
+    last_login_at: row.last_login_at,
     created_at: row.created_at,
   };
 }

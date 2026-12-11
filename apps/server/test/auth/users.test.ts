@@ -30,7 +30,17 @@ describe('web_users', () => {
     ensureAdminUser(db, { username: 'root', hash: 'aa', salt: 'bb', iterations: 10 });
     ensureAdminUser(db, { username: 'root', hash: 'aa', salt: 'bb', iterations: 10 });
     expect(listWebUsers(db)).toEqual([
-      { id: 1, username: 'root', role: 'admin', disabled: 0, created_at: expect.any(String) },
+      {
+        id: 1,
+        username: 'root',
+        role: 'admin',
+        disabled: 0,
+        created_at: expect.any(String),
+        member_id: null,
+        scope: 'all',
+        must_change_password: 0,
+        last_login_at: null,
+      },
     ]);
     expect(findWebUser(db, 'root')?.iterations).toBe(10);
   });

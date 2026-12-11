@@ -490,7 +490,7 @@ export function createTemplating(opts: TemplatingOptions = {}): Templating {
       url: req?.originalUrl ?? '',
       method: req?.method ?? 'GET',
     };
-    const viewMode = locals?.webSettings?.mode === 'user' ? 'user' : 'admin';
+    const viewMode = sessionData?.scope === 'self' || locals?.webSettings?.mode === 'user' ? 'user' : 'admin';
 
     const context: Record<string, unknown> = {
       request,

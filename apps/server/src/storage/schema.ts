@@ -26,7 +26,7 @@ type SqliteDatabase = import('better-sqlite3').Database;
  * Node-side initial version (the full 20-table DDL below). Task 3's migration
  * runner bumps it when a legacy database is upgraded.
  */
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 /**
  * Every `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS` statement
@@ -45,6 +45,22 @@ export const ALERT_V2_INDEX_STATEMENTS: string[] = [
     ON alerts(assignee, status);`,
   `CREATE INDEX IF NOT EXISTS idx_alerts_sla
     ON alerts(status, sla_due_at);`,
+];
+
+/**
+ * Indexes that depend on schema-v7 member columns. Kept out of the base DDL so
+ * a legacy `web_users` table is altered first.
+ */
+export const MEMBER_INDEX_STATEMENTS: string[] = [
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_web_users_member
+    ON web_users(member_id)
+    WHERE member_id IS NOT NULL;`,
+  `CREATE INDEX IF NOT EXISTS idx_member_aliases_member
+    ON member_aliases(member_id);`,
+  `CREATE INDEX IF NOT EXISTS idx_server_account_links_member
+    ON server_account_links(member_id);`,
+  `CREATE INDEX IF NOT EXISTS idx_server_account_links_status
+    ON server_account_links(status);`,
 ];
 
 export const CREATE_STATEMENTS: string[] = [
@@ -421,6 +437,42 @@ export const CREATE_STATEMENTS: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_inventory_host_time
     ON inventory_snapshot(host_name, collected_at);`,
 
+  `CREATE TABLE IF NOT EXISTS members (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    display_name TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    email TEXT,
+    student_id TEXT,
+    note TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);`,
+  `CREATE TABLE IF NOT EXISTS member_aliases (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    value TEXT NOT NULL,
+    normalized TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(kind, normalized)
+);`,
+  `CREATE TABLE IF NOT EXISTS server_account_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    host_name TEXT NOT NULL,
+    username TEXT NOT NULL,
+    member_id INTEGER,
+    status TEXT NOT NULL,
+    source TEXT,
+    confidence REAL NOT NULL DEFAULT 0,
+    candidate_member_ids_json TEXT,
+    manual INTEGER NOT NULL DEFAULT 0,
+    last_seen_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    confirmed_by TEXT,
+    confirmed_at TEXT,
+    UNIQUE(host_name, username)
+);`,
   `CREATE TABLE IF NOT EXISTS web_users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT NOT NULL UNIQUE,
@@ -429,6 +481,10 @@ export const CREATE_STATEMENTS: string[] = [
     iterations INTEGER NOT NULL,
     role TEXT NOT NULL DEFAULT 'viewer',
     disabled INTEGER NOT NULL DEFAULT 0,
+    member_id INTEGER,
+    scope TEXT NOT NULL DEFAULT 'all',
+    must_change_password INTEGER NOT NULL DEFAULT 0,
+    last_login_at TEXT,
     created_at TEXT NOT NULL
 );`,
   `CREATE INDEX IF NOT EXISTS idx_web_users_username
@@ -479,6 +535,9 @@ export function initSchema(db: SqliteDatabase, opts: InitSchemaOptions = {}): vo
       db.exec(statement);
     }
     for (const statement of ALERT_V2_INDEX_STATEMENTS) {
+      db.exec(statement);
+    }
+    for (const statement of MEMBER_INDEX_STATEMENTS) {
       db.exec(statement);
     }
     db.pragma(`user_version = ${SCHEMA_VERSION}`);

@@ -4799,3 +4799,12 @@ html[data-theme="dark"] .group-summary-cpu.is-critical { color: var(--danger-tex
 .sftp-upload-label { cursor: pointer; }
 .sftp-path { margin: 0 0 10px; font-size: 13px; color: var(--muted-text, #64748b); word-break: break-all; }
 .link-button { background: none; border: 0; padding: 0; color: var(--accent, #2563eb); cursor: pointer; font: inherit; }
+
+/* -- access / member management ------------------------------------------ */
+.access-panel[hidden] { display: none; }
+.access-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.access-toolbar select { min-width: 140px; }
+.access-actions { display: flex; gap: 4px; flex-wrap: wrap; }
+.access-actions .secondary-button { padding: 3px 8px; font-size: 12px; }
+.access-alias-list { display: flex; flex-wrap: wrap; gap: 4px; }
+.access-alias-list .badge { font-weight: 500; }

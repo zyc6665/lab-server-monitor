@@ -88,7 +88,14 @@ node dist/main.cjs --serve
 - 显式设置 `SERVERMONITOR_SECRET_KEY_FILE` 时文件必须已存在，服务端不会在错误路径上自动创建新密钥；
 - 迁移到另一台机器时，数据库和 `secrets.key` 必须成对迁移；Windows DPAPI 凭据不能直接在 Linux 解密，必须先在 Windows 上配置 `SERVERMONITOR_SECRET_KEY(_FILE)` 并重新保存凭据，或在 Windows 上完成迁移后再复制数据目录。
 
-## 9. 待办
+## 9. 成员与平台账号
+
+- 管理员在“用户与权限”创建平台账号，可同时创建实验室成员；学生账号默认 `viewer` + `scope=self`，登录后只看到“我的服务器”。
+- “账号匹配”从用户扫描结果自动关联服务器账号：登录名、成员别名、邮箱、学号唯一精确命中自动生效；冲突或未匹配需要管理员确认。系统账号默认忽略。
+- 如需查看全部主机，把账号 `scope` 改为 `all`；远程终端/SFTP 仍只对 `admin` 开放。
+- 本版本不接 LDAP/统一认证；成员与账号均在平台内维护。
+
+## 10. 待办
 
 - [ ] 增加 Dockerfile 与 Compose
 - [ ] 增加 systemd unit

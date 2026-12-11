@@ -1,0 +1,128 @@
+import { describe, expect, it, afterEach } from 'vitest';
+
+import { createWebUser } from '../../src/auth/users';
+import {
+  addMemberAlias,
+  createMember,
+  getMemberAccountMap,
+  linkAccountToMember,
+  listMembers,
+  listServerAccountLinks,
+  MembersError,
+  reconcileMemberLinks,
+  setAccountLinkManualState,
+} from '../../src/storage/members';
+import { saveHostUserSnapshot } from '../../src/storage/users';
+import { buildMyAccountsPayload } from '../../src/web/routes/users';
+import type { AppConfig } from '../../src/config/config';
+import { cleanupStorageTests, freshDb } from '../storage-helpers';
+
+afterEach(cleanupStorageTests);
+
+describe('laboratory members', () => {
+  it('creates a member and keeps the platform login separate', () => {
+    const { db } = freshDb();
+    const member = createMember(db, { displayName: '张三', email: 'zhangsan@example.test' });
+    const user = createWebUser(db, {
+      username: 'zhangsan',
+      password: 'password123',
+      role: 'viewer',
+      memberId: member.id,
+    });
+    expect(user.member_id).toBe(member.id);
+    expect(user.scope).toBe('self');
+    expect(listMembers(db)).toEqual([
+      expect.objectContaining({ id: member.id, display_name: '张三', login_username: 'zhangsan' }),
+    ]);
+    expect(() => addMemberAlias(db, member.id, 'email', 'ZHANGSAN@example.test')).toThrow(MembersError);
+  });
+
+  it('auto-links a unique exact login and groups accounts across hosts', () => {
+    const { db } = freshDb();
+    const member = createMember(db, { displayName: '张三' });
+    createWebUser(db, {
+      username: 'zhangsan',
+      password: 'password123',
+      role: 'viewer',
+      memberId: member.id,
+    });
+    saveHostUserSnapshot(db, 'gpu01', [{ username: 'zhangsan', uid: 1001, gid: 1001, shell: '/bin/bash' }]);
+    saveHostUserSnapshot(db, 'gpu02', [{ username: 'zhangsan', uid: 1001, gid: 1001, shell: '/bin/bash' }]);
+    const result = reconcileMemberLinks(db);
+    expect(result.auto).toBe(2);
+    expect(getMemberAccountMap(db, member.id)).toEqual(
+      new Map([
+        ['gpu01', new Set(['zhangsan'])],
+        ['gpu02', new Set(['zhangsan'])],
+      ]),
+    );
+  });
+
+  it('marks conflicting aliases and ignores system accounts', () => {
+    const { db } = freshDb();
+    const a = createMember(db, { displayName: '张三' });
+    const b = createMember(db, { displayName: '李四' });
+    createWebUser(db, {
+      username: 'zhangsan',
+      password: 'password123',
+      role: 'viewer',
+      memberId: a.id,
+    });
+    addMemberAlias(db, b.id, 'username', 'zhangsan');
+    saveHostUserSnapshot(db, 'gpu01', [
+      { username: 'zhangsan', uid: 1001, gid: 1001, shell: '/bin/bash' },
+      { username: 'root', uid: 0, gid: 0, shell: '/bin/bash' },
+    ]);
+    const result = reconcileMemberLinks(db);
+    expect(result.conflict).toBe(1);
+    expect(result.ignored).toBe(1);
+  });
+
+  it('builds the signed-in member my-accounts payload from links', () => {
+    const { db } = freshDb();
+    const member = createMember(db, { displayName: '张三' });
+    createWebUser(db, {
+      username: 'zhangsan',
+      password: 'password123',
+      role: 'viewer',
+      memberId: member.id,
+    });
+    saveHostUserSnapshot(db, 'gpu01', [{ username: 'zhangsan', uid: 1001, gid: 1001, shell: '/bin/bash' }]);
+    saveHostUserSnapshot(db, 'gpu02', [{ username: 'lisi', uid: 1002, gid: 1002, shell: '/bin/bash' }]);
+    reconcileMemberLinks(db);
+    const payload = buildMyAccountsPayload({
+      db,
+      config: { servers: [{ name: 'gpu01', host: '10.0.0.1' }, { name: 'gpu02', host: '10.0.0.2' }] } as AppConfig,
+      memberId: member.id,
+      memberName: '张三',
+    });
+    expect(payload.member).toBe('张三');
+    expect(payload.member_id).toBe(member.id);
+    expect((payload.hosts as Array<Record<string, unknown>>).map((host) => host.name)).toEqual(['gpu01']);
+  });
+
+  it('re-evaluates a manual unmatched link when aliases arrive', () => {
+    const { db } = freshDb();
+    saveHostUserSnapshot(db, 'gpu01', [{ username: 'zhangsan', uid: 1001, gid: 1001, shell: '/bin/bash' }]);
+    reconcileMemberLinks(db);
+    setAccountLinkManualState(db, 'gpu01', 'zhangsan', 'unmatched');
+    const member = createMember(db, { displayName: '张三' });
+    addMemberAlias(db, member.id, 'username', 'zhangsan');
+    reconcileMemberLinks(db);
+    const link = listServerAccountLinks(db, { host: 'gpu01' })[0];
+    expect(link).toMatchObject({ status: 'auto', member_id: member.id });
+  });
+
+  it('never overwrites a manual confirmation or ignore', () => {
+    const { db } = freshDb();
+    const member = createMember(db, { displayName: '张三' });
+    saveHostUserSnapshot(db, 'gpu01', [{ username: 'zhangsan', uid: 1001, gid: 1001, shell: '/bin/bash' }]);
+    linkAccountToMember(db, 'gpu01', 'zhangsan', member.id, 'admin');
+    reconcileMemberLinks(db);
+    expect(getMemberAccountMap(db, member.id).get('gpu01')?.has('zhangsan')).toBe(true);
+
+    setAccountLinkManualState(db, 'gpu01', 'zhangsan', 'ignored');
+    reconcileMemberLinks(db);
+    expect(getMemberAccountMap(db, member.id).size).toBe(0);
+  });
+});
