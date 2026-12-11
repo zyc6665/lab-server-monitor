@@ -1,5 +1,12 @@
 # 更新日志
 
+## v0.6.6 扫描结果批量写入与全机队增量缓存
+
+- `saveHostUserScanResult` 把用户快照与基线改为每 100 行一条的多行 INSERT/UPSERT：1,000 个账号的快照写入由 1,000 条语句降为 10 条，基线写入同样按批处理，并继续保留 `first_seen_at` 与新增用户判定语义。
+- `getAllUserUsageDeltas` 增加 10 秒的进程内缓存，用户页连续请求 `/api/users` 与 `/api/users/top` 时复用同一份全机队 7 天增量；`appendUserUsageHistory` 写入后立即失效，避免读到旧数据。显式传入 `now` 的调用不缓存，保持测试与报表的确定性。
+- 新增 250 账号跨批次保存、`first_seen_at` 保留、缓存命中与写后失效测试；后端全量 2307 passed / 3 skipped，typecheck、lint 与构建通过。
+- 版本号 0.6.6。
+
 ## v0.6.5 UI 明确区分 df 与 du
 
 - 用户页把“总占用”改为“目录占用”，并在标题、主机卡片、账号目录、复制汇总和 CSV 表头统一标注 `du`；页面顶部新增说明：`du` 是 SSH 实际遍历 `/home`、`/data` 的统计，可能滞后或部分不可读。

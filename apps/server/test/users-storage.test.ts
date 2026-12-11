@@ -700,6 +700,30 @@ describe('saveHostUserScanResult', () => {
     expect(getUserScanState(db, 'host-a')!.last_usage_at).toBe(moment);
   });
 
+  it('writes large scans in batches and preserves baseline first_seen_at', () => {
+    const { db } = freshDb();
+    const first = '2026-01-02T00:00:00.000000+00:00';
+    const second = '2026-01-03T00:00:00.000000+00:00';
+    const accounts = Array.from({ length: 250 }, (_, index) =>
+      sampleAccount({ username: `user-${String(index).padStart(3, '0')}`, uid: 2000 + index }),
+    );
+
+    expect(saveHostUserScanResult(db, 'host-a', accounts, { now: first })).toHaveLength(250);
+    expect(getHostUserSnapshot(db, 'host-a')).toHaveLength(250);
+    expect(getUserBaseline(db, 'host-a')).toHaveLength(250);
+
+    const changed = accounts.map((account, index) =>
+      index === 0 ? sampleAccount({ username: account.username, uid: 9999 }) : account,
+    );
+    expect(saveHostUserScanResult(db, 'host-a', changed, { now: second })).toEqual([]);
+
+    const baseline = getUserBaseline(db, 'host-a');
+    const firstUser = baseline.find((row) => row.username === 'user-000');
+    expect(firstUser?.uid).toBe(9999);
+    expect(firstUser?.first_seen_at).toBe(first);
+    expect(firstUser?.last_seen_at).toBe(second);
+  });
+
   it('seeds the baseline silently when seedOnly is set', () => {
     const { db } = freshDb();
 
@@ -711,6 +735,25 @@ describe('saveHostUserScanResult', () => {
     );
     expect(inserted).toEqual([]);
     expect(getUserBaseline(db, 'host-a')).toHaveLength(2);
+  });
+});
+
+describe('getAllUserUsageDeltas cache', () => {
+  it('reuses the fleet window until a history write invalidates it', () => {
+    const { db } = freshDb();
+    const first = getAllUserUsageDeltas(db);
+    const second = getAllUserUsageDeltas(db);
+    expect(second).toBe(first);
+
+    appendUserUsageHistory(
+      db,
+      'host-a',
+      [sampleAccount({ username: 'alice', home_size_bytes: 1024 })],
+      { now: new Date(), minIntervalHours: 0 },
+    );
+    const third = getAllUserUsageDeltas(db);
+    expect(third).not.toBe(first);
+    expect(third['host-a']?.alice?.current).toBe(1024);
   });
 });
 

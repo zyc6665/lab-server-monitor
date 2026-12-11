@@ -496,6 +496,12 @@ function snapshotRow(
   ];
 }
 
+/** Number of columns in a snapshot row; keep in sync with {@link SNAPSHOT_INSERT_SQL}. */
+const SNAPSHOT_COLUMN_COUNT = 26;
+const SNAPSHOT_INSERT_PREFIX = SNAPSHOT_INSERT_SQL.slice(0, SNAPSHOT_INSERT_SQL.indexOf('VALUES'));
+const SNAPSHOT_ROW_PLACEHOLDERS = `(${Array.from({ length: SNAPSHOT_COLUMN_COUNT }, () => '?').join(', ')})`;
+const SNAPSHOT_BATCH_SIZE = 100;
+
 /** `_replace_snapshot_rows` (`hosts.py:42`): delete a host's rows, then insert. */
 function replaceSnapshotRows(
   db: SqliteDatabase,
@@ -506,9 +512,16 @@ function replaceSnapshotRows(
   if (!rows.length) {
     return;
   }
-  const insert = db.prepare(SNAPSHOT_INSERT_SQL);
-  for (const row of rows) {
-    insert.run(...row);
+  // One multi-row INSERT per chunk instead of one statement per account. At
+  // 1,000 accounts this cuts the snapshot write from 1,000 statements to 10.
+  for (let index = 0; index < rows.length; index += SNAPSHOT_BATCH_SIZE) {
+    const chunk = rows.slice(index, index + SNAPSHOT_BATCH_SIZE);
+    const sql = SNAPSHOT_INSERT_PREFIX
+      + 'VALUES '
+      + chunk.map(() => SNAPSHOT_ROW_PLACEHOLDERS).join(', ');
+    const values: unknown[] = [];
+    for (const row of chunk) values.push(...row);
+    db.prepare(sql).run(...values);
   }
 }
 
@@ -518,14 +531,38 @@ function replaceSnapshotRows(
  * `_write_baseline` (`users.py:77`): insert or refresh one baseline row.
  * Returns `true` only when the row was inserted (the `user-added` edge).
  */
-function writeBaseline(
-  db: SqliteDatabase,
+const BASELINE_COLUMN_COUNT = 12;
+const BASELINE_BATCH_SIZE = 100;
+const BASELINE_UPSERT_PREFIX = `
+INSERT INTO host_user_baseline (
+    host_name, username, uid, gid, primary_group, shell, home,
+    groups_json, in_docker, in_sudo, first_seen_at, last_seen_at
+) VALUES `;
+const BASELINE_UPSERT_SUFFIX = `
+ON CONFLICT(host_name, username) DO UPDATE SET
+    uid = excluded.uid,
+    gid = excluded.gid,
+    primary_group = excluded.primary_group,
+    shell = excluded.shell,
+    home = excluded.home,
+    groups_json = excluded.groups_json,
+    in_docker = excluded.in_docker,
+    in_sudo = excluded.in_sudo,
+    last_seen_at = excluded.last_seen_at`;
+const BASELINE_ROW_PLACEHOLDERS = `(${Array.from({ length: BASELINE_COLUMN_COUNT }, () => '?').join(', ')})`;
+const BASELINE_UPSERT_SQL = BASELINE_UPSERT_PREFIX
+  + BASELINE_ROW_PLACEHOLDERS
+  + BASELINE_UPSERT_SUFFIX;
+
+/** Values bound by {@link BASELINE_UPSERT_SQL}, in column order. */
+function baselineValues(
   hostName: string,
   account: UserAccountInput,
   seenAt: string,
-): boolean {
-  const username = String(account.username);
-  const values = [
+): readonly unknown[] {
+  return [
+    hostName,
+    String(account.username),
     account.uid ?? null,
     account.gid ?? null,
     account.primary_group ?? null,
@@ -534,18 +571,55 @@ function writeBaseline(
     dumpJson(accountGroups(account)),
     flag(account.in_docker),
     flag(account.in_sudo),
-  ] as const;
+    seenAt,
+    seenAt,
+  ];
+}
 
+/** Existing baseline usernames for one host, used to detect the `user-added` edge. */
+function baselineUsernames(db: SqliteDatabase, hostName: string): Set<string> {
+  const rows = db
+    .prepare('SELECT username FROM host_user_baseline WHERE host_name = ?')
+    .all(hostName) as Array<{ username: string }>;
+  return new Set(rows.map((row) => String(row.username)));
+}
+
+/**
+ * Batch baseline upsert. `first_seen_at` is preserved on conflict; only
+ * `last_seen_at` and the descriptive fields are refreshed, matching the
+ * single-row `_write_baseline` behavior.
+ */
+function upsertBaselinesBatch(
+  db: SqliteDatabase,
+  hostName: string,
+  accounts: readonly UserAccountInput[],
+  seenAt: string,
+): void {
+  if (!accounts.length) return;
+  for (let index = 0; index < accounts.length; index += BASELINE_BATCH_SIZE) {
+    const chunk = accounts.slice(index, index + BASELINE_BATCH_SIZE);
+    const sql = BASELINE_UPSERT_PREFIX
+      + chunk.map(() => BASELINE_ROW_PLACEHOLDERS).join(', ')
+      + BASELINE_UPSERT_SUFFIX;
+    const values: unknown[] = [];
+    for (const account of chunk) values.push(...baselineValues(hostName, account, seenAt));
+    db.prepare(sql).run(...values);
+  }
+}
+
+function writeBaseline(
+  db: SqliteDatabase,
+  hostName: string,
+  account: UserAccountInput,
+  seenAt: string,
+): boolean {
+  const username = String(account.username);
   const existing = db
     .prepare('SELECT 1 FROM host_user_baseline WHERE host_name = ? AND username = ?')
     .get(hostName, username);
+  const values = baselineValues(hostName, account, seenAt);
   if (!existing) {
-    db.prepare(
-      `INSERT INTO host_user_baseline (
-         host_name, username, uid, gid, primary_group, shell, home,
-         groups_json, in_docker, in_sudo, first_seen_at, last_seen_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(hostName, username, ...values, seenAt, seenAt);
+    db.prepare(BASELINE_UPSERT_SQL).run(...values);
     return true;
   }
 
@@ -555,7 +629,7 @@ function writeBaseline(
        groups_json = ?, in_docker = ?, in_sudo = ?,
        last_seen_at = ?
      WHERE host_name = ? AND username = ?`,
-  ).run(...values, seenAt, hostName, username);
+  ).run(...values.slice(2, 10), seenAt, hostName, username);
   return false;
 }
 
@@ -674,18 +748,18 @@ export function saveHostUserScanResult(
   const moment = momentString(options.now);
   const rows = accounts.map((account) => snapshotRow(hostName, account, moment));
   const inserted: string[] = [];
+  const insertedSeen = new Set<string>();
 
   db.transaction(() => {
     replaceSnapshotRows(db, hostName, rows);
-    if (options.seedOnly) {
+    const existing = baselineUsernames(db, hostName);
+    upsertBaselinesBatch(db, hostName, accounts, moment);
+    if (!options.seedOnly) {
       for (const account of accounts) {
-        writeBaseline(db, hostName, account, moment);
-      }
-    } else {
-      for (const account of accounts) {
-        if (writeBaseline(db, hostName, account, moment)) {
-          inserted.push(String(account.username));
-        }
+        const username = String(account.username);
+        if (existing.has(username) || insertedSeen.has(username)) continue;
+        insertedSeen.add(username);
+        inserted.push(username);
       }
     }
     writeScanState(db, hostName, {
@@ -925,6 +999,9 @@ export function appendUserUsageHistory(
     }
   })();
 
+  if (rows.length) {
+    invalidateUserUsageDeltasCache(db);
+  }
   return rows.length;
 }
 
@@ -984,6 +1061,19 @@ export function getUserUsageDeltas(
  * `DISTINCT host_name` lookup is a cheap index scan; the win on real fleets is
  * several-fold and stays flat as old history accumulates.
  */
+const USAGE_DELTAS_CACHE_TTL_MS = 10_000;
+interface UsageDeltasCacheEntry {
+  at: number;
+  days: number;
+  value: Record<string, Record<string, UserUsageDelta>>;
+}
+const usageDeltasCache = new WeakMap<SqliteDatabase, UsageDeltasCacheEntry>();
+
+/** Drops the short-lived fleet deltas cache after a history write. */
+export function invalidateUserUsageDeltasCache(db: SqliteDatabase): void {
+  usageDeltasCache.delete(db);
+}
+
 export function getAllUserUsageDeltas(
   db: SqliteDatabase,
   options: UsageDeltasOptions = {},
@@ -992,6 +1082,15 @@ export function getAllUserUsageDeltas(
   // let each host see a slightly different window boundary.
   const reference = options.now ?? nowIsoUtc();
   const days = Math.max(1, Math.trunc(options.days ?? 7));
+  // The page requests /api/users and /api/users/top back to back. Reuse the
+  // same window for a few seconds; explicit `now` callers stay deterministic.
+  const cacheable = options.now === undefined;
+  if (cacheable) {
+    const cached = usageDeltasCache.get(db);
+    if (cached && cached.days === days && Date.now() - cached.at < USAGE_DELTAS_CACHE_TTL_MS) {
+      return cached.value;
+    }
+  }
   const since = shiftInstant(parseInstant(momentString(reference)), -days * 86_400_000);
   // Bound host discovery to the same window. The covering
   // (collected_at, host_name) index avoids walking all retained history; the
@@ -1012,7 +1111,11 @@ export function getAllUserUsageDeltas(
       result.push([host, deltas]);
     }
   }
-  return Object.fromEntries(result);
+  const value = Object.fromEntries(result);
+  if (cacheable) {
+    usageDeltasCache.set(db, { at: Date.now(), days, value });
+  }
+  return value;
 }
 
 /** Returns down-sampled usage history per account for the last `days` days. */
