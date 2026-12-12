@@ -24,6 +24,7 @@ import type { AppConfig } from '../config/config';
 import { loadEffectiveSettings, publicSettings } from '../config/service';
 import { DEFAULT_SESSION_LIFETIME_HOURS, SessionManager, resolveSessionSecret } from './session';
 import { setupGuard } from './middleware/setup-guard';
+import { apiTokenAuth } from './middleware/api-token';
 import { csrf } from './middleware/csrf';
 import { auth } from './middleware/auth';
 import { validateSessionUser } from '../auth/session';
@@ -205,6 +206,9 @@ export function createWebApp(options: CreateWebAppOptions): Express {
   // Re-read the setup state per request so a freshly created admin credential
   // unblocks the same app instance (the Python oracle reads it dynamically too).
   app.use(setupGuard({ required: () => publicSettings(db).setup_required === true }));
+  // API tokens are stateless and read-only; resolve them before CSRF so a
+  // bearer token never needs a session cookie or CSRF header.
+  app.use(apiTokenAuth(db));
   app.use(csrf(session));
   app.use(auth(session, {
     enabled: resolved.authEnabled,

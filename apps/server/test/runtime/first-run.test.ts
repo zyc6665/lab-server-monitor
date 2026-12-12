@@ -387,7 +387,7 @@ describe('migrateWithBackup', () => {
     initSchema(db);
     const result = await migrateWithBackup(dbPath, db);
     expect(result.backedUp).toBe(false);
-    expect(result.userVersion).toBe(12);
+    expect(result.userVersion).toBe(13);
   });
 
   it('backs up a v5 database before building the usage-series index', async () => {
@@ -405,7 +405,7 @@ describe('migrateWithBackup', () => {
     const result = await migrateWithBackup(dbPath, db, { now: new Date('2026-01-02T03:04:05.678Z') });
 
     expect(result.backedUp).toBe(true);
-    expect(result.userVersion).toBe(12);
+    expect(result.userVersion).toBe(13);
     expect(result.backupPath).toBeDefined();
     expect(
       db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?")
@@ -424,11 +424,11 @@ describe('migrateWithBackup', () => {
     const result = await migrateWithBackup(dbPath, db, { now });
 
     expect(result.backedUp).toBe(true);
-    expect(result.userVersion).toBe(12);
+    expect(result.userVersion).toBe(13);
     expect(result.backupPath).toBeDefined();
     expect(path.basename(result.backupPath as string)).toBe('pre-migrate-0-20260102T030405678Z.db');
     expect(existsSync(result.backupPath as string)).toBe(true);
-    expect(db.pragma('user_version', { simple: true })).toBe(12);
+    expect(db.pragma('user_version', { simple: true })).toBe(13);
   });
 
   it('aborts (does not migrate) when the pre-migration backup fails', async () => {

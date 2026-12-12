@@ -23,6 +23,7 @@ import { timingSafeEqual } from 'node:crypto';
 import type { RequestHandler } from 'express';
 
 import type { SessionManager } from '../session';
+import { presentedApiToken } from './api-token';
 import { isApiRequest } from './paths';
 
 /** Methods that mutate state and therefore require a CSRF token. */
@@ -53,6 +54,12 @@ export function csrf(session: SessionManager, options: CsrfOptions = {}): Reques
   const exempt = new Set(options.exempt ?? CSRF_EXEMPT_PATHS);
   return (req, res, next) => {
     if (!UNSAFE_METHODS.has(req.method.toUpperCase())) {
+      return next();
+    }
+    // API-token requests are stateless and read-only. `apiTokenAuth` has
+    // already rejected unsafe methods and invalid tokens; never fall back to
+    // cookie CSRF for them.
+    if (presentedApiToken(req)) {
       return next();
     }
     if (exempt.has(req.path)) {

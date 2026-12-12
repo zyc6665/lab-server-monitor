@@ -335,6 +335,7 @@ async function loadMembers() {
   platformBulk.replaceChildren(...active.map((member) => option(String(member.id), member.display_name)));
   const bulkMembers = document.getElementById('bulk-members');
   bulkMembers.replaceChildren(...active.map((member) => option(String(member.id), member.display_name)));
+  fillTokenMembers();
 }
 
 memberCreate.addEventListener('submit', async (event) => {
@@ -749,12 +750,108 @@ lifecycleExpire.addEventListener('click', async () => {
   }
 });
 
+// --- read-only API tokens ------------------------------------------------
+const tokenRows = document.getElementById('token-rows');
+const tokenEmpty = document.getElementById('token-empty');
+const tokenCreated = document.getElementById('token-created');
+const tokenCreate = document.getElementById('token-create');
+const tokenMember = document.getElementById('token-member');
+const tokenScope = document.getElementById('token-scope');
+
+function syncTokenMember() {
+  if (!tokenMember || !tokenScope) return;
+  tokenMember.disabled = tokenScope.value !== 'self';
+  if (tokenScope.value === 'self' && !tokenMember.value && tokenMember.options.length > 0) {
+    tokenMember.value = tokenMember.options[0].value;
+  }
+}
+tokenScope?.addEventListener('change', syncTokenMember);
+
+function renderTokenRows(tokens) {
+  if (!tokenRows) return;
+  tokenRows.replaceChildren();
+  tokenEmpty.hidden = tokens.length > 0;
+  for (const token of tokens) {
+    const tr = document.createElement('tr');
+    tr.append(cell(token.name));
+    tr.append(cell(token.role));
+    tr.append(cell(token.scope));
+    tr.append(cell(token.member_name || '—'));
+    tr.append(cell(formatTime(token.expires_at)));
+    tr.append(cell(formatTime(token.last_used_at)));
+    const ops = document.createElement('td');
+    ops.append(button('撤销', async () => {
+      if (!window.confirm(`撤销 API 令牌「${token.name}」？`)) return;
+      const result = await fetchJson(`/api/access/tokens/${token.id}`, { method: 'DELETE' });
+      if (!result) {
+        fail(errorOf(result, '撤销失败'));
+        return;
+      }
+      await loadTokens();
+    }, 'danger-button'));
+    tr.append(ops);
+    tokenRows.append(tr);
+  }
+}
+
+async function loadTokens() {
+  if (!tokenRows) return;
+  const result = await fetchJson('/api/access/tokens');
+  if (!result) {
+    fail(errorOf(result, '读取 API 令牌失败'));
+    return;
+  }
+  renderTokenRows(result.tokens || []);
+}
+
+function fillTokenMembers() {
+  if (!tokenMember) return;
+  tokenMember.replaceChildren(option('', '请选择成员'));
+  for (const member of state.members) {
+    tokenMember.append(option(String(member.id), member.display_name));
+  }
+  syncTokenMember();
+}
+
+tokenCreate?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const name = document.getElementById('token-name').value.trim();
+  if (!name) return;
+  const payload = {
+    name,
+    role: document.getElementById('token-role').value,
+    scope: tokenScope.value,
+    expires_at: document.getElementById('token-expires').value || null,
+  };
+  if (tokenScope.value === 'self') {
+    const memberId = Number(tokenMember.value);
+    if (!memberId) {
+      fail('self 范围的令牌必须选择成员');
+      return;
+    }
+    payload.member_id = memberId;
+  }
+  const result = await fetchJson('/api/access/tokens', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  if (!result) {
+    fail(errorOf(result, '创建令牌失败'));
+    return;
+  }
+  tokenCreated.hidden = false;
+  tokenCreated.textContent = `新令牌（只显示一次）：${result.token}`;
+  document.getElementById('token-name').value = '';
+  await loadTokens();
+});
+
 async function loadAll() {
   await loadMembers();
   await loadUsers();
   await loadLinks();
   await loadOptions();
   await loadLifecycle();
+  await loadTokens();
 }
 
 loadAll();

@@ -65,6 +65,7 @@ const EXPECTED_TABLES = [
   'alert_delivery_retries',
   'alert_silences',
   'alerts',
+  'api_tokens',
   'app_secrets',
   'app_settings',
   'audit_log',
@@ -139,21 +140,21 @@ const EXPECTED_INDEXES = [
 ];
 
 describe('schema DDL constants', () => {
-  it('contains 33 CREATE TABLE and 30 CREATE INDEX statements (63 total)', () => {
+  it('contains 34 CREATE TABLE and 30 CREATE INDEX statements (64 total)', () => {
     const tables = CREATE_STATEMENTS.filter((sql) =>
       /^CREATE TABLE IF NOT EXISTS/i.test(sql.trim()),
     );
     const indexes = CREATE_STATEMENTS.filter((sql) =>
       /^CREATE INDEX IF NOT EXISTS/i.test(sql.trim()),
     );
-    expect(CREATE_STATEMENTS).toHaveLength(63);
-    expect(tables).toHaveLength(33);
+    expect(CREATE_STATEMENTS).toHaveLength(64);
+    expect(tables).toHaveLength(34);
     expect(indexes).toHaveLength(30);
   });
 });
 
 describe('initSchema on a fresh database', () => {
-  it('creates exactly the 33 expected tables', () => {
+  it('creates exactly the 34 expected tables', () => {
     const db = freshDb();
     initSchema(db);
     const rows = db
@@ -178,7 +179,7 @@ describe('initSchema on a fresh database', () => {
   it('sets PRAGMA user_version to SCHEMA_VERSION', () => {
     const db = freshDb();
     initSchema(db);
-    expect(SCHEMA_VERSION).toBe(12);
+    expect(SCHEMA_VERSION).toBe(13);
     expect(db.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION);
   });
 });

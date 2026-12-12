@@ -129,6 +129,8 @@ export const ENDPOINTS = {
   api_access_lifecycle: '/api/access/lifecycle',
   api_access_lifecycle_expire: '/api/access/lifecycle/expire',
   api_access_options: '/api/access/options',
+  api_access_tokens: '/api/access/tokens',
+  api_access_token: '/api/access/tokens/{token_id}',
   api_system_audit: '/api/system/audit',
   api_system_storage: '/api/system/storage',
   api_system_maintenance: '/api/system/maintenance',

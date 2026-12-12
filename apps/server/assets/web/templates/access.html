@@ -15,6 +15,7 @@
   <button type="button" class="range-tab" data-tab="links" role="tab" aria-selected="false">账号匹配</button>
   <button type="button" class="range-tab" data-tab="bulk" role="tab" aria-selected="false">批量账号</button>
   <button type="button" class="range-tab" data-tab="lifecycle" role="tab" aria-selected="false">生命周期</button>
+  <button type="button" class="range-tab" data-tab="tokens" role="tab" aria-selected="false">API 令牌</button>
 </div>
 
 <section class="card access-panel" data-panel="accounts">
@@ -346,6 +347,56 @@
     </table>
   </div>
   <p class="empty" id="lifecycle-empty" hidden>没有符合条件的账号。</p>
+</section>
+
+<section class="card access-panel" data-panel="tokens" hidden>
+  <div class="section-head">
+    <h2>只读 API 令牌</h2>
+    <span class="muted small">供看板或脚本读取监控数据；令牌只能 GET/HEAD，创建后仅显示一次</span>
+  </div>
+  <form class="settings-grid" id="token-create">
+    <label class="field">
+      <span>名称</span>
+      <input type="text" id="token-name" maxlength="64" required placeholder="例如 grafana">
+    </label>
+    <label class="field">
+      <span>角色</span>
+      <select id="token-role">
+        <option value="viewer">viewer</option>
+        <option value="operator">operator</option>
+        <option value="admin">admin</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>可见范围</span>
+      <select id="token-scope">
+        <option value="all">all</option>
+        <option value="self">self（需选择成员）</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>成员（self 时必填）</span>
+      <select id="token-member"></select>
+    </label>
+    <label class="field">
+      <span>到期日（可选）</span>
+      <input type="date" id="token-expires">
+    </label>
+    <div class="field">
+      <span>&nbsp;</span>
+      <div><button type="submit" class="primary-button">创建令牌</button></div>
+    </div>
+  </form>
+  <p class="muted small" id="token-created" hidden></p>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr><th>名称</th><th>角色</th><th>范围</th><th>成员</th><th>到期</th><th>最近使用</th><th>操作</th></tr>
+      </thead>
+      <tbody id="token-rows"></tbody>
+    </table>
+  </div>
+  <p class="empty" id="token-empty" hidden>还没有 API 令牌。</p>
 </section>
 {% endblock %}
 

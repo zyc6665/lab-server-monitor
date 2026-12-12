@@ -38,6 +38,7 @@ import type { Express, NextFunction, Request, RequestHandler, Response } from 'e
 
 import type { AppConfig, HostConfig } from '../../config/config';
 import { loadEffectiveSettings } from '../../config/service';
+import { apiTokenPrincipal } from '../middleware/api-token';
 import {
   deleteUserBaseline,
   getAllHostUserSnapshots,
@@ -914,12 +915,16 @@ function requestScope(
   db: SqliteDatabase,
   req: Request,
 ): { scope: 'all' | 'self'; memberId: number | null; allowedByHost?: Map<string, Set<string>> } {
+  const token = apiTokenPrincipal(req);
   const session = req.app.locals['session']?.getSession?.(req) as
     | { scope?: string; role?: string; member_id?: number | null }
     | null
     | undefined;
-  if (session?.scope !== 'self' && session?.role !== 'viewer') return { scope: 'all', memberId: null };
-  const memberId = Number(session.member_id);
+  const selfScoped = token
+    ? token.scope === 'self'
+    : session?.scope === 'self' || session?.role === 'viewer';
+  if (!selfScoped) return { scope: 'all', memberId: null };
+  const memberId = Number(token ? token.member_id : session?.member_id);
   if (!Number.isInteger(memberId) || memberId <= 0) {
     return { scope: 'self', memberId: null, allowedByHost: new Map() };
   }

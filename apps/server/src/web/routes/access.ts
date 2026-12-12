@@ -33,6 +33,12 @@ import {
   markAccountEnabled,
   type LifecycleStatus,
 } from '../../storage/lifecycle';
+import {
+  ApiTokenError,
+  createApiToken,
+  listApiTokens,
+  revokeApiToken,
+} from '../../storage/api-tokens';
 import { recordAudit } from '../../storage/audit';
 import { ENDPOINTS } from './registry';
 import { createTemplating, type Templating } from '../templating';
@@ -487,6 +493,56 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
       actor: session?.username ?? null,
       action: 'POST /api/access/links/enable',
       target: `${target.hostName}/${target.username}`,
+      result: 'ok',
+    });
+    res.json({ ok: true });
+  });
+
+  const tokenActor = (req: import('express').Request): string | null =>
+    (req.app.locals['session']?.getSession?.(req) as { username?: string } | null | undefined)
+      ?.username ?? null;
+
+  app.get(ENDPOINTS.api_access_tokens, (_req, res) => {
+    res.json({ tokens: listApiTokens(db) });
+  });
+
+  app.post(ENDPOINTS.api_access_tokens, (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    try {
+      const created = createApiToken(db, {
+        name: String(body.name ?? ''),
+        role: body.role as never,
+        scope: body.scope as never,
+        memberId: parseId(body.member_id),
+        expiresAt: typeof body.expires_at === 'string' ? body.expires_at : null,
+        actor: tokenActor(req),
+      });
+      recordAudit(db, {
+        actor: tokenActor(req),
+        action: 'POST /api/access/tokens',
+        target: `token:${created.record.id}`,
+        result: 'ok',
+      });
+      res.status(201).json(created);
+    } catch (error) {
+      if (error instanceof ApiTokenError) {
+        res.status(400).json({ error: error.code, message: error.message });
+        return;
+      }
+      throw error;
+    }
+  });
+
+  app.delete(routePath(ENDPOINTS.api_access_token), (req, res) => {
+    const id = parseId(req.params['token_id']);
+    if (id === null || !revokeApiToken(db, id)) {
+      res.status(404).json({ error: 'not_found' });
+      return;
+    }
+    recordAudit(db, {
+      actor: tokenActor(req),
+      action: 'DELETE /api/access/tokens',
+      target: `token:${id}`,
       result: 'ok',
     });
     res.json({ ok: true });

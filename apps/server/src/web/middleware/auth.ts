@@ -12,6 +12,7 @@
 import type { RequestHandler } from 'express';
 
 import type { SessionData, SessionManager } from '../session';
+import { apiTokenPrincipal } from './api-token';
 import { isApiRequest, isStaticRequest } from './paths';
 
 export interface AuthOptions {
@@ -33,6 +34,9 @@ export function auth(session: SessionManager, options: AuthOptions): RequestHand
     }
     const path = req.path;
     if (exempt.has(path) || isStaticRequest(path)) {
+      return next();
+    }
+    if (apiTokenPrincipal(req)) {
       return next();
     }
     const data = session.getSession(req);

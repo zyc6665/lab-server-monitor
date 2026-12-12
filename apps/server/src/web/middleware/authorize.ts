@@ -10,6 +10,7 @@
 import type { Request, RequestHandler } from 'express';
 
 import { atLeast, isRole, type Role } from '../../auth/users';
+import { apiTokenPrincipal } from './api-token';
 
 type SqliteDatabase = import('better-sqlite3').Database;
 
@@ -140,6 +141,8 @@ export function requiredRole(method: string, path: string): Role | null {
 
 /** Resolves the effective role from the signed session or `web_users`. */
 export function roleOf(db: SqliteDatabase, req: { app: { locals: Record<string, unknown> } }): Role {
+  const token = apiTokenPrincipal(req as { apiToken?: never });
+  if (token) return token.role;
   const locals = req.app.locals;
   const session = locals.session as
     | { getSession(req: unknown): { username?: string; role?: string; logged_in?: boolean } | null }
@@ -222,11 +225,15 @@ export function roleGate(db: SqliteDatabase, options: RoleGateOptions = {}): Req
  */
 export function scopeGate(): RequestHandler {
   return (req, res, next) => {
+    const token = apiTokenPrincipal(req);
     const session = req.app.locals['session']?.getSession?.(req) as
       | { scope?: string; role?: string; logged_in?: boolean }
       | null
       | undefined;
-    if (session?.scope !== 'self' && session?.role !== 'viewer') return next();
+    const selfScoped = token
+      ? token.scope === 'self'
+      : session?.scope === 'self' || session?.role === 'viewer';
+    if (!selfScoped) return next();
     const path = req.path;
     if (
       path === '/my'

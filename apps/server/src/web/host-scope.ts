@@ -10,6 +10,7 @@
 import type { Request } from 'express';
 
 import { getMemberAccountMap } from '../storage/members';
+import { apiTokenPrincipal } from './middleware/api-token';
 
 type SqliteDatabase = import('better-sqlite3').Database;
 
@@ -31,14 +32,18 @@ interface ScopeSession {
 
 /** Resolves the signed-in session to a host allow-list. */
 export function requestHostScope(db: SqliteDatabase, req: Request): RequestHostScope {
+  const token = apiTokenPrincipal(req);
   const session = req.app.locals['session']?.getSession?.(req) as
     | ScopeSession
     | null
     | undefined;
-  if (session?.scope !== 'self' && session?.role !== 'viewer') {
+  const selfScoped = token
+    ? token.scope === 'self'
+    : session?.scope === 'self' || session?.role === 'viewer';
+  if (!selfScoped) {
     return { all: true, memberId: null, hosts: new Set(), accountsByHost: new Map() };
   }
-  const memberId = Number(session.member_id);
+  const memberId = Number(token ? token.member_id : session?.member_id);
   if (!Number.isInteger(memberId) || memberId <= 0) {
     return { all: false, memberId: null, hosts: new Set(), accountsByHost: new Map() };
   }

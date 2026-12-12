@@ -26,7 +26,7 @@ type SqliteDatabase = import('better-sqlite3').Database;
  * Node-side initial version (the full 20-table DDL below). Task 3's migration
  * runner bumps it when a legacy database is upgraded.
  */
-export const SCHEMA_VERSION = 12;
+export const SCHEMA_VERSION = 13;
 
 /**
  * Every `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS` statement
@@ -538,6 +538,19 @@ export const CREATE_STATEMENTS: string[] = [
 );`,
   `CREATE INDEX IF NOT EXISTS idx_web_users_username
     ON web_users(username);`,
+
+  `CREATE TABLE IF NOT EXISTS api_tokens (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    role TEXT NOT NULL,
+    scope TEXT NOT NULL DEFAULT 'all',
+    member_id INTEGER,
+    expires_at TEXT,
+    last_used_at TEXT,
+    created_at TEXT NOT NULL,
+    created_by TEXT
+);`,
 
   `CREATE TABLE IF NOT EXISTS user_operations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
