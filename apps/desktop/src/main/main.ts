@@ -18,9 +18,8 @@ import {
   ipcMain,
   dialog,
   Notification,
+  session as electronSession,
 } from 'electron';
-import { get as httpGet } from 'node:http';
-import { get as httpsGet } from 'node:https';
 import { mkdirSync, readlinkSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -44,6 +43,21 @@ import { createUpdater, type AutoUpdaterLike, type UpdaterControl } from './upda
 import { loadAppIcon } from './icon';
 import { latestCrashLog, pruneCrashLogs, writeCrashLog, type CrashEntry } from './crash-log';
 import { ServerSession } from './server-session';
+import {
+  CookieJar,
+  formatFingerprint,
+  httpRequest,
+  normaliseFingerprint,
+  type PeerCertificateInfo,
+  type TlsTrust,
+} from './api-client';
+import {
+  fingerprintFromPem,
+  loadTrustStore,
+  rememberCertificate,
+  saveTrustStore,
+  trustedFingerprint,
+} from './cert-trust';
 import type { Identity, LoginResult } from '../shared/types';
 
 let win: BrowserWindow | null = null;
@@ -568,44 +582,158 @@ function registerRendererApi(): void {
  * Requiring a 2xx avoids treating a proxy's 502/503 error page as healthy; the
  * overall deadline also covers DNS/TCP stalls that a socket timeout does not.
  */
-function probeBackend(url: string): Promise<boolean> {
-  const healthUrl = `${url.replace(/\/+$/, '')}/healthz`;
-  const get = healthUrl.startsWith('https:') ? httpsGet : httpGet;
-  return new Promise<boolean>((resolve) => {
-    let settled = false;
-    let timer: NodeJS.Timeout | undefined;
-    const finish = (healthy: boolean): void => {
-      if (settled) {
+async function probeBackend(url: string): Promise<boolean> {
+  try {
+    const response = await httpRequest(url.replace(/\/+$/, ''), '/healthz', new CookieJar(), {
+      timeoutMs: 3_000,
+      maxRedirects: 2,
+      trust: certificateTrust(),
+    });
+    return response.status >= 200 && response.status < 300;
+  } catch {
+    return false;
+  }
+}
+
+/** In-flight trust prompts, so a probe and a page load share one dialog. */
+const pendingCertificatePrompts = new Map<string, Promise<boolean>>();
+
+/**
+ * Trust-on-first-use policy handed to the transport.
+ *
+ * The fingerprint is persisted per origin, so accepting a self-signed
+ * certificate once is enough; a changed certificate always asks again.
+ */
+function certificateTrust(): TlsTrust {
+  return {
+    fingerprintFor: (origin) => trustedFingerprint(loadTrustStore(userDataDir), origin),
+    confirm: async (origin, info, previous) => {
+      const accepted = await promptForCertificate(origin, info, previous);
+      if (accepted) {
+        const store = rememberCertificate(loadTrustStore(userDataDir), origin, info);
+        saveTrustStore(userDataDir, store);
+      }
+      return accepted ? 'accept' : 'reject';
+    },
+  };
+}
+
+/** Shows the trust dialog once per (origin, fingerprint) pair. */
+function promptForCertificate(
+  origin: string,
+  info: PeerCertificateInfo,
+  previous: string | null,
+): Promise<boolean> {
+  const key = `${origin}#${normaliseFingerprint(info.fingerprint256)}`;
+  const pending = pendingCertificatePrompts.get(key);
+  if (pending) {
+    return pending;
+  }
+  const task = showCertificateDialog(origin, info, previous).finally(() => {
+    pendingCertificatePrompts.delete(key);
+  });
+  pendingCertificatePrompts.set(key, task);
+  return task;
+}
+
+async function showCertificateDialog(
+  origin: string,
+  info: PeerCertificateInfo,
+  previous: string | null,
+): Promise<boolean> {
+  const changed = previous !== null && previous !== info.fingerprint256;
+  const details: string[] = [];
+  if (changed) {
+    details.push('该服务器此前使用过另一张证书，请确认服务器确实更换过证书。');
+    details.push('');
+  }
+  details.push(
+    `服务器：${origin}`,
+    `证书主体：${info.subject || '（未提供）'}`,
+    `签发者：${info.issuer || '（未提供）'}`,
+    `SHA-256 指纹：${formatFingerprint(info.fingerprint256)}`,
+    `有效期至：${info.validTo || '（未知）'}`,
+    '',
+    '仅当你能确认这是实验室自建服务端时才继续；确认后会记住该证书。',
+  );
+  try {
+    const { response } = await dialog.showMessageBox({
+      type: changed ? 'warning' : 'question',
+      buttons: ['信任并继续', '取消'],
+      defaultId: changed ? 1 : 0,
+      cancelId: 1,
+      noLink: true,
+      title: changed ? '服务器证书已更换' : '首次连接到该服务器',
+      message: changed ? '服务器出示的证书与之前不同' : '无法用系统证书库验证服务器身份',
+      detail: details.join('\n'),
+    });
+    return response === 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Applies the same trust policy to the embedded web version, which Chromium
+ * validates on its own before any request reaches our code.
+ */
+function installCertificateVerifyProc(): void {
+  try {
+    electronSession.defaultSession.setCertificateVerifyProc((request, callback) => {
+      let origin = '';
+      try {
+        origin = new URL(currentUrl).origin;
+      } catch {
+        origin = '';
+      }
+      if (origin === '') {
+        callback(-3);
         return;
       }
-      settled = true;
-      if (timer) {
-        clearTimeout(timer);
+      if (request.hostname !== new URL(origin).hostname) {
+        callback(-3);
+        return;
       }
-      resolve(healthy);
-    };
-    try {
-      const request = get(healthUrl, (response) => {
-        response.resume();
-        finish(
-          response.statusCode !== undefined &&
-            response.statusCode >= 200 &&
-            response.statusCode < 300,
-        );
-      });
-      request.on('error', () => finish(false));
-      request.setTimeout(2000, () => {
-        request.destroy();
-        finish(false);
-      });
-      timer = setTimeout(() => {
-        request.destroy();
-        finish(false);
-      }, 3000);
-    } catch {
-      finish(false);
-    }
-  });
+      let fingerprint = '';
+      try {
+        fingerprint = fingerprintFromPem(request.certificate.data);
+      } catch {
+        fingerprint = '';
+      }
+      if (fingerprint === '') {
+        callback(-3);
+        return;
+      }
+      const pinned = trustedFingerprint(loadTrustStore(userDataDir), origin);
+      if (pinned !== null && pinned === fingerprint) {
+        callback(0);
+        return;
+      }
+      const certificate = request.certificate;
+      const info: PeerCertificateInfo = {
+        fingerprint256: fingerprint,
+        subject: certificate.subjectName ?? '',
+        issuer: certificate.issuerName ?? '',
+        validFrom: certificate.validStart ? new Date(certificate.validStart * 1000).toISOString() : '',
+        validTo: certificate.validExpiry ? new Date(certificate.validExpiry * 1000).toISOString() : '',
+        subjectAltName: '',
+      };
+      void promptForCertificate(origin, info, pinned)
+        .then((accepted) => {
+          if (!accepted) {
+            callback(-2);
+            return;
+          }
+          const store = rememberCertificate(loadTrustStore(userDataDir), origin, info);
+          saveTrustStore(userDataDir, store);
+          callback(0);
+        })
+        .catch(() => callback(-2));
+    });
+  } catch (error) {
+    // eslint-disable-next-line no-console
+    console.warn(`[certificate] 无法安装证书校验钩子（忽略）：${String(error)}`);
+  }
 }
 
 function promptForServer(initialUrl: string, error: string): Promise<string | null> {
@@ -747,10 +875,11 @@ async function main(): Promise<void> {
     }
   }
 
+  installCertificateVerifyProc();
   win = createWindow();
   createTray();
   initUpdater();
-  session = new ServerSession(serverUrl);
+  session = new ServerSession(serverUrl, certificateTrust());
   registerRendererApi();
   await loadRenderer();
 }

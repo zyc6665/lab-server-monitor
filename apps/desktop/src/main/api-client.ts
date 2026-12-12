@@ -8,7 +8,8 @@
  * `ipcMain`, which also keeps the cookie out of renderer JavaScript.
  */
 import { request as nodeHttpRequest, type ClientRequest, type IncomingMessage } from 'node:http';
-import { request as nodeHttpsRequest } from 'node:https';
+import { Agent as HttpsAgent, request as nodeHttpsRequest } from 'node:https';
+import { connect as tlsConnect, type PeerCertificate, type TLSSocket } from 'node:tls';
 
 /** One cookie stored for the connected server. */
 export interface StoredCookie {
@@ -36,14 +37,108 @@ export interface HttpRequestOptions {
   maxRedirects?: number;
   /** Hard cap on the response body; oversized bodies raise {@link ApiError}. */
   maxBodyBytes?: number;
+  /** Trust-on-first-use policy for self-signed HTTPS servers. */
+  trust?: TlsTrust;
 }
 
 /** Raised when the transport fails or the response is unusable. */
 export class ApiError extends Error {
-  constructor(message: string, readonly status?: number) {
+  constructor(message: string, readonly status?: number, readonly code?: string) {
     super(message);
     this.name = 'ApiError';
   }
+}
+
+/** Certificate fields shown in the first-connection trust prompt. */
+export interface PeerCertificateInfo {
+  /** SHA-256 fingerprint: lowercase hex, no separators. */
+  fingerprint256: string;
+  subject: string;
+  issuer: string;
+  validFrom: string;
+  validTo: string;
+  subjectAltName: string;
+}
+
+/** Answer to the trust prompt. */
+export type CertificateDecision = 'accept' | 'reject';
+
+/**
+ * Trust-on-first-use policy for a server whose certificate is not signed by a
+ * public CA — the lab deployment ships a self-signed certificate.
+ *
+ * Implementations persist the accepted fingerprint per origin; every later
+ * request must present that same fingerprint, so a swapped certificate (MITM
+ * or a legitimate renewal) always goes back to the user.
+ */
+export interface TlsTrust {
+  /** Fingerprint already trusted for `origin` (scheme://host:port), if any. */
+  fingerprintFor(origin: string): string | null;
+  /**
+   * Asks the user about an unknown certificate. `previous` is the fingerprint
+   * that was trusted before, when the server now presents a different one.
+   */
+  confirm(
+    origin: string,
+    info: PeerCertificateInfo,
+    previous: string | null,
+  ): Promise<CertificateDecision> | CertificateDecision;
+}
+
+/** TLS error codes that mean "the chain cannot be verified", not "failure". */
+const CERTIFICATE_ERROR_CODES = new Set([
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'UNABLE_TO_GET_ISSUER_CERT',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'CERT_HAS_EXPIRED',
+  'CERT_NOT_YET_VALID',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+]);
+
+/** `AA:BB:...`/`aa:bb:...` → `aabb...`, so pins compare reliably. */
+export function normaliseFingerprint(value: string | null | undefined): string {
+  return typeof value === 'string' ? value.replace(/[^0-9a-fA-F]/g, '').toLowerCase() : '';
+}
+
+/** Renders a stored fingerprint as colon-separated uppercase pairs. */
+export function formatFingerprint(value: string): string {
+  const hex = normaliseFingerprint(value).toUpperCase();
+  const pairs: string[] = [];
+  for (let i = 0; i + 1 < hex.length; i += 2) {
+    pairs.push(hex.slice(i, i + 2));
+  }
+  return pairs.join(':');
+}
+
+/** True when the transport error is a certificate-verification failure. */
+export function isCertificateError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && CERTIFICATE_ERROR_CODES.has(code);
+}
+
+/** Maps a node/Electron peer certificate to the fields we show the user. */
+export function certificateInfo(cert: PeerCertificate): PeerCertificateInfo {
+  return {
+    fingerprint256: normaliseFingerprint(cert.fingerprint256),
+    subject: formatDistinguishedName(cert.subject),
+    issuer: formatDistinguishedName(cert.issuer),
+    validFrom: cert.valid_from ?? '',
+    validTo: cert.valid_to ?? '',
+    subjectAltName: cert.subjectaltname ?? '',
+  };
+}
+
+function formatDistinguishedName(value: PeerCertificate['subject'] | undefined): string {
+  if (!value || typeof value !== 'object') {
+    return '';
+  }
+  const row = value as Record<string, string>;
+  const parts = ['CN', 'O', 'OU', 'C']
+    .filter((key) => typeof row[key] === 'string' && row[key] !== '')
+    .map((key) => `${key}=${row[key]}`);
+  return parts.length > 0 ? parts.join(', ') : '';
 }
 
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -184,7 +279,11 @@ export async function httpRequest(
     } else {
       delete headers['cookie'];
     }
-    const response = await oneShot(url, method, body, headers, timeoutMs, maxBodyBytes);
+    const response = await requestHop(url, method, body, headers, {
+      timeoutMs,
+      maxBodyBytes,
+      trust: options.trust,
+    });
     const setCookie = response.headers['set-cookie'];
     if (setCookie) {
       jar.setFromResponse(Array.isArray(setCookie) ? setCookie : [setCookie]);
@@ -204,6 +303,107 @@ export async function httpRequest(
   }
 }
 
+/**
+ * Performs one hop, applying the trust-on-first-use policy for HTTPS.
+ *
+ * With a pinned fingerprint the request accepts the certificate and then checks
+ * it against the pin after the handshake; without one, the normal verification
+ * runs first and only a verification failure leads to the trust prompt.
+ */
+async function requestHop(
+  url: string,
+  method: string,
+  body: string | Buffer | undefined,
+  headers: Record<string, string>,
+  options: { timeoutMs: number; maxBodyBytes: number; trust?: TlsTrust },
+): Promise<Omit<HttpResponse, 'url'>> {
+  const target = new URL(url);
+  const { timeoutMs, maxBodyBytes, trust } = options;
+  if (target.protocol !== 'https:' || !trust) {
+    return oneShot(url, method, body, headers, timeoutMs, maxBodyBytes);
+  }
+  const origin = target.origin;
+  const pinned = trust.fingerprintFor(origin);
+  if (pinned) {
+    try {
+      return await oneShot(url, method, body, headers, timeoutMs, maxBodyBytes, {
+        acceptAnyCertificate: true,
+        expectFingerprint: pinned,
+      });
+    } catch (error) {
+      if ((error as ApiError | null)?.code !== 'CERT_FINGERPRINT_CHANGED') {
+        throw error;
+      }
+      // The server presents a different certificate now: ask before continuing.
+    }
+  } else {
+    try {
+      return await oneShot(url, method, body, headers, timeoutMs, maxBodyBytes);
+    } catch (error) {
+      if (!isCertificateError(error)) {
+        throw error;
+      }
+    }
+  }
+  const info = await probeCertificate(target, timeoutMs);
+  if (!info) {
+    throw new ApiError('无法读取服务器证书，连接已中止', undefined, 'CERT_UNAVAILABLE');
+  }
+  const decision = await trust.confirm(origin, info, pinned);
+  if (decision !== 'accept') {
+    throw new ApiError('已取消：服务器证书未获信任', undefined, 'CERT_REJECTED');
+  }
+  return oneShot(url, method, body, headers, timeoutMs, maxBodyBytes, {
+    acceptAnyCertificate: true,
+    expectFingerprint: info.fingerprint256,
+  });
+}
+
+/** Opens a bare TLS connection just to read the certificate the server sends. */
+function probeCertificate(target: URL, timeoutMs: number): Promise<PeerCertificateInfo | null> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (info: PeerCertificateInfo | null): void => {
+      if (settled) return;
+      settled = true;
+      resolve(info);
+    };
+    try {
+      const host = target.hostname.replace(/^\[|\]$/g, '');
+      const socket = tlsConnect(
+        {
+          host,
+          port: Number(target.port || 443),
+          servername: netIsIp(host) ? undefined : host,
+          rejectUnauthorized: false,
+          timeout: timeoutMs,
+        },
+        () => {
+          const cert = socket.getPeerCertificate();
+          socket.end();
+          finish(cert && cert.fingerprint256 ? certificateInfo(cert) : null);
+        },
+      );
+      socket.on('error', () => finish(null));
+      socket.on('timeout', () => {
+        socket.destroy();
+        finish(null);
+      });
+    } catch {
+      finish(null);
+    }
+  });
+}
+
+function netIsIp(host: string): boolean {
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':');
+}
+
+interface OneShotTlsOptions {
+  acceptAnyCertificate?: boolean;
+  expectFingerprint?: string;
+}
+
 function oneShot(
   url: string,
   method: string,
@@ -211,17 +411,21 @@ function oneShot(
   headers: Record<string, string>,
   timeoutMs: number,
   maxBodyBytes: number,
+  tlsOptions: OneShotTlsOptions = {},
 ): Promise<Omit<HttpResponse, 'url'>> {
   const target = new URL(url);
   type RequestFn = (
     target: URL,
-    options: { method: string; headers: Record<string, string> },
+    options: { method: string; headers: Record<string, string>; agent?: HttpsAgent },
     callback: (response: IncomingMessage) => void,
   ) => ClientRequest;
   const transport: RequestFn =
     target.protocol === 'https:'
       ? (nodeHttpsRequest as unknown as RequestFn)
       : (nodeHttpRequest as unknown as RequestFn);
+  const agent = tlsOptions.acceptAnyCertificate
+    ? new HttpsAgent({ rejectUnauthorized: false, keepAlive: false })
+    : undefined;
   const payload = typeof body === 'string' ? Buffer.from(body, 'utf8') : body;
   const outgoing: Record<string, string> = { ...headers };
   if (payload && outgoing['content-length'] === undefined) {
@@ -231,8 +435,22 @@ function oneShot(
   return new Promise((resolve, reject) => {
     const req = transport(
       target,
-      { method, headers: outgoing },
+      agent ? { method, headers: outgoing, agent } : { method, headers: outgoing },
       (res: IncomingMessage) => {
+        const expected = tlsOptions.expectFingerprint;
+        if (expected) {
+          const socket = res.socket as TLSSocket | null;
+          const cert = socket?.getPeerCertificate?.();
+          if (!cert || normaliseFingerprint(cert.fingerprint256) !== expected) {
+            res.destroy();
+            reject(new ApiError(
+              '服务器证书与已信任的指纹不一致',
+              undefined,
+              'CERT_FINGERPRINT_CHANGED',
+            ));
+            return;
+          }
+        }
         const chunks: Buffer[] = [];
         let received = 0;
         res.on('data', (chunk: Buffer) => {
@@ -257,7 +475,8 @@ function oneShot(
       req.destroy(new ApiError('请求超时'));
     });
     req.on('error', (error: Error) => {
-      reject(error instanceof ApiError ? error : new ApiError(String(error)));
+      const code = (error as { code?: string }).code;
+      reject(error instanceof ApiError ? error : new ApiError(String(error), undefined, code));
     });
     if (payload) req.write(payload);
     req.end();

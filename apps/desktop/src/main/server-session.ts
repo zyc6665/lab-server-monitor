@@ -7,7 +7,7 @@
  * clears it so cookies can never leak across origins.
  */
 import type { ApiResult, Identity } from '../shared/types';
-import { ApiError, CookieJar, httpRequest, type HttpRequestOptions } from './api-client';
+import { ApiError, CookieJar, httpRequest, type HttpRequestOptions, type TlsTrust } from './api-client';
 
 /** Login outcome and the identity resolved afterwards. */
 export interface LoginOutcome {
@@ -44,7 +44,7 @@ export class ServerSession {
   private baseUrl: string;
   private cached: Identity | null = null;
 
-  constructor(baseUrl: string) {
+  constructor(baseUrl: string, private readonly trust?: TlsTrust) {
     this.baseUrl = baseUrl;
   }
 
@@ -91,8 +91,15 @@ export class ServerSession {
         },
         body: new URLSearchParams({ username, password }).toString(),
         timeoutMs: 20_000,
+        trust: this.trust,
       });
     } catch (error) {
+      if (error instanceof ApiError && error.code === 'CERT_REJECTED') {
+        return { ok: false, error: '已取消信任服务器证书，无法连接' };
+      }
+      if (error instanceof ApiError && error.code === 'CERT_FINGERPRINT_CHANGED') {
+        return { ok: false, error: '服务器证书已变更且未获信任，已中止连接' };
+      }
       return { ok: false, error: loginErrorMessage(0, String(error)) };
     }
     if (response.status !== 200) {
@@ -113,6 +120,7 @@ export class ServerSession {
     try {
       response = await httpRequest(this.baseUrl, '/api/auth/me', this.jar, {
         headers: { accept: 'application/json' },
+        trust: this.trust,
       });
     } catch {
       return null;
@@ -135,6 +143,7 @@ export class ServerSession {
       await httpRequest(this.baseUrl, '/logout', this.jar, {
         method: 'POST',
         headers: { accept: 'text/html' },
+        trust: this.trust,
       });
     } catch {
       /* the local jar is cleared regardless */
@@ -169,6 +178,7 @@ export class ServerSession {
         headers,
         body,
         timeoutMs: 20_000,
+        trust: this.trust,
       });
     } catch (error) {
       if (error instanceof ApiError) {
