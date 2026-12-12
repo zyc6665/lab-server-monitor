@@ -49,6 +49,20 @@ export function hasBridge(): boolean {
 /** Poll interval shared by every home screen. */
 export const REFRESH_MS = 30_000;
 
+/**
+ * Sends a mutating request through the bridge; throws with the server's
+ * message unless the response is 2xx. Write requests carry the CSRF token
+ * automatically in the main process.
+ */
+export async function postJson<T = unknown>(path: string, body: unknown = {}): Promise<T> {
+  const result = await bridge().api.request(path, { method: 'POST', body });
+  if (result.status < 200 || result.status >= 300) {
+    const message = errorMessage(result.json) ?? `请求失败（HTTP ${result.status}）`;
+    throw new Error(message);
+  }
+  return result.json as T;
+}
+
 /** Fetches JSON from the server; throws with the server's message on failure. */
 export async function fetchJson<T>(path: string): Promise<T> {
   const result = await bridge().api.request(path);

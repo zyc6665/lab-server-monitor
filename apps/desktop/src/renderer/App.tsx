@@ -1,14 +1,19 @@
-/** Renderer shell: boot, sign-in, and the role-specific home screen. */
+/** Renderer shell: boot, sign-in, navigation rail and the role-specific views. */
 import { useEffect, useState } from 'react';
 import type { Identity, LoginResult } from '../shared/types';
 import { bridge, hasBridge } from './bridge';
 import { ErrorBanner, Loading, Pill, TitleBar } from './components';
 import { homeFor, roleLabel } from './home';
+import { isFleetWide, navItems, type Screen } from './nav';
 import { AdminHome } from './views/AdminHome';
+import { AlertsView } from './views/AlertsView';
+import { HostDetailView } from './views/HostDetailView';
+import { HostsView } from './views/HostsView';
 import { LoginView } from './views/LoginView';
 import { MemberHome } from './views/MemberHome';
 import { OperatorHome } from './views/OperatorHome';
 import { SettingsView } from './views/SettingsView';
+import { TasksView } from './views/TasksView';
 
 type Phase = 'loading' | 'login' | 'ready' | 'broken';
 
@@ -18,6 +23,8 @@ export function App(): React.JSX.Element {
   const [serverUrl, setServerUrl] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [screen, setScreen] = useState<Screen>('home');
+  const [hostName, setHostName] = useState<string | null>(null);
 
   useEffect(() => {
     if (!hasBridge()) return;
@@ -65,6 +72,12 @@ export function App(): React.JSX.Element {
     await bridge().api.logout();
     setIdentity(null);
     setPhase('login');
+    setScreen('home');
+    setHostName(null);
+  }
+
+  function openHost(name: string): void {
+    setHostName(name);
   }
 
   if (phase === 'broken') {
@@ -74,6 +87,9 @@ export function App(): React.JSX.Element {
       </main>
     );
   }
+
+  const ready = phase === 'ready' && identity !== null;
+  const fleetWide = identity !== null && isFleetWide(identity);
 
   return (
     <div className="app-shell">
@@ -95,20 +111,58 @@ export function App(): React.JSX.Element {
         ) : null}
       </TitleBar>
 
-      <div className="app-body">
-        {phase === 'loading' ? <Loading text="正在连接中心服务…" /> : null}
-        {phase === 'login' ? (
-          <LoginView serverUrl={serverUrl || '未连接'} reason={notice} onSignedIn={signedIn} />
+      <div className="shell">
+        {ready && identity ? (
+          <nav className="nav-rail" aria-label="主导航">
+            {navItems(identity).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`nav-item${screen === item.id && hostName === null ? ' is-active' : ''}`}
+                aria-current={screen === item.id && hostName === null ? 'page' : undefined}
+                onClick={() => {
+                  setScreen(item.id);
+                  setHostName(null);
+                }}
+              >
+                <span className="nav-dot" aria-hidden="true" />
+                {item.label}
+              </button>
+            ))}
+          </nav>
         ) : null}
-        {phase === 'ready' && identity ? (
-          homeFor(identity) === 'member' ? (
-            <MemberHome identity={identity} />
-          ) : homeFor(identity) === 'operator' ? (
-            <OperatorHome identity={identity} />
-          ) : (
-            <AdminHome identity={identity} />
-          )
-        ) : null}
+
+        <div className="app-body">
+          {phase === 'loading' ? <Loading text="正在连接中心服务…" /> : null}
+          {phase === 'login' ? (
+            <LoginView serverUrl={serverUrl || '未连接'} reason={notice} onSignedIn={signedIn} />
+          ) : null}
+          {ready && identity ? (
+            hostName !== null ? (
+              <HostDetailView
+                name={hostName}
+                canManage={fleetWide}
+                onBack={() => setHostName(null)}
+              />
+            ) : screen === 'alerts' ? (
+              <AlertsView identity={identity} canManage={fleetWide} onOpenHost={openHost} />
+            ) : screen === 'hosts' && fleetWide ? (
+              <HostsView canManage onOpenHost={openHost} />
+            ) : screen === 'tasks' && fleetWide ? (
+              <TasksView />
+            ) : homeFor(identity) === 'member' ? (
+              <MemberHome identity={identity} onOpenHost={openHost} />
+            ) : homeFor(identity) === 'operator' ? (
+              <OperatorHome
+                identity={identity}
+                onNavigate={(next) => setScreen(next)}
+                onOpenHost={openHost}
+              />
+            ) : (
+              <AdminHome identity={identity} onNavigate={(next) => setScreen(next)} />
+            )
+          ) : null}
+        </div>
       </div>
 
       {settingsOpen ? (

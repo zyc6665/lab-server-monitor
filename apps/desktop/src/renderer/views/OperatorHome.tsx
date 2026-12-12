@@ -24,7 +24,11 @@ interface OverviewPayload {
   hosts: OverviewHost[];
 }
 
-export function OperatorHome(_props: { identity: Identity }): React.JSX.Element {
+export function OperatorHome(props: {
+  identity: Identity;
+  onNavigate?(screen: 'alerts' | 'hosts'): void;
+  onOpenHost?(name: string): void;
+}): React.JSX.Element {
   const { data, error, loading, reload } = usePolled<OverviewPayload>('/api/overview');
   const hosts = data?.hosts ?? [];
   const summary = data?.summary;
@@ -38,10 +42,10 @@ export function OperatorHome(_props: { identity: Identity }): React.JSX.Element 
         </div>
         <div className="home-head-actions">
           <button type="button" className="btn-secondary" onClick={reload}>刷新</button>
-          <button type="button" className="btn-secondary" onClick={() => void bridge().api.openWebPage('/hosts')}>
+          <button type="button" className="btn-secondary" onClick={() => props.onNavigate?.('hosts')}>
             主机列表
           </button>
-          <button type="button" className="btn-secondary" onClick={() => void bridge().api.openWebPage('/alerts')}>
+          <button type="button" className="btn-secondary" onClick={() => props.onNavigate?.('alerts')}>
             告警
           </button>
         </div>
@@ -60,7 +64,7 @@ export function OperatorHome(_props: { identity: Identity }): React.JSX.Element 
           label="活动告警"
           value={formatNumber(summary?.active_alerts)}
           tone={(summary?.active_alerts ?? 0) > 0 ? 'warn' : 'default'}
-          onClick={() => void bridge().api.openWebPage('/alerts')}
+          onClick={() => props.onNavigate?.('alerts')}
         />
         <StatCard
           label="有告警的主机"
@@ -90,7 +94,7 @@ export function OperatorHome(_props: { identity: Identity }): React.JSX.Element 
                     <EmptyRow colSpan={7} text="还没有主机，先在网页版设置里添加" />
                   ) : (
                     hosts.map((host) => (
-                      <tr key={host.name} className="row-clickable" onClick={() => void bridge().api.openWebPage(`/host/${encodeURIComponent(host.name)}`)}>
+                      <tr key={host.name} className="row-clickable" onClick={() => props.onOpenHost?.(host.name)}>
                         <td className="cell-strong">
                           {host.name}
                           <span className="cell-sub">{host.group || '未分组'}</span>

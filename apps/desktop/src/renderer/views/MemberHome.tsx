@@ -50,7 +50,10 @@ function stateTone(state: string, issues: string[]): 'ok' | 'warn' | 'danger' | 
   return 'muted';
 }
 
-export function MemberHome(_props: { identity: { username: string } }): React.JSX.Element {
+export function MemberHome(props: {
+  identity: { username: string };
+  onOpenHost?(name: string): void;
+}): React.JSX.Element {
   const { data, error, loading, reload } = usePolled<MySummaryPayload>('/api/my/summary');
   const hosts = data?.hosts ?? [];
   const summary = data?.summary;
@@ -112,7 +115,11 @@ export function MemberHome(_props: { identity: { username: string } }): React.JS
                     hosts.map((host) => {
                       const issues = host.account.issues ?? [];
                       return (
-                        <tr key={host.name}>
+                        <tr
+                          key={host.name}
+                          className={props.onOpenHost ? 'row-clickable' : undefined}
+                          onClick={props.onOpenHost ? () => props.onOpenHost?.(host.name) : undefined}
+                        >
                           <td className="cell-strong">
                             {host.name}
                             <span className="cell-sub">{host.address ?? ''}</span>

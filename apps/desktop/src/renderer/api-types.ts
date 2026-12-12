@@ -1,0 +1,249 @@
+/**
+ * Shapes of the server payloads the desktop views render.
+ *
+ * Field names follow the JSON exactly (snake_case) so the renderer needs no
+ * mapping layer; optional fields cover older servers.
+ */
+
+/** One alert row from `GET /api/alerts`. */
+export interface AlertRow {
+  id: number;
+  created_at: string | null;
+  host_name: string | null;
+  category: string | null;
+  severity: string;
+  title: string;
+  message: string | null;
+  status: string;
+  assignee: string | null;
+  ack_at: string | null;
+  acknowledged_by: string | null;
+  resolved_at: string | null;
+  suppressed: number | boolean;
+  suppressed_reason: string | null;
+  escalated_at: string | null;
+  /** Present for self-scoped members only. */
+  read_at?: string | null;
+}
+
+/** `GET /api/alerts` payload. */
+export interface AlertsResponse {
+  alerts: AlertRow[];
+  counts: { active?: number; acknowledged?: number; resolved?: number; total?: number };
+  assignees: string[];
+  notifications?: { desktop?: boolean };
+}
+
+/** One timeline entry on the alert detail endpoint. */
+export interface AlertTimelineEntry {
+  [key: string]: unknown;
+}
+
+/** `GET /api/alerts/{id}` payload. */
+export interface AlertDetailResponse {
+  alert: AlertRow;
+  timeline: AlertTimelineEntry[];
+}
+
+/** One row of `GET /api/overview` (also `/api/my/hosts`). */
+export interface HostSummaryRow {
+  name: string;
+  host: string | null;
+  online: boolean;
+  collected_at: string | null;
+  cpu_percent: number | null;
+  memory_percent: number | null;
+  disk_percent: number | null;
+  gpu_memory_percent: number | null;
+  logged_in_user_count: number | null;
+  active_alert_count: number | null;
+  group: string | null;
+  owner: string | null;
+  tags: string[] | null;
+}
+
+/** `GET /api/overview` and `GET /api/my/hosts` payload. */
+export interface HostsResponse {
+  summary: { online?: number; offline?: number; active_alerts?: number };
+  meta?: Record<string, unknown>;
+  hosts: HostSummaryRow[];
+}
+
+/** One diagnostics row on the host detail page. */
+export interface HostDiagnostic {
+  key: string;
+  level: 'crit' | 'warn' | 'ok';
+  title: string;
+  detail: string;
+  hint?: string;
+}
+
+/** One account row on the host detail page. */
+export interface HostUserRow {
+  username: string;
+  uid?: number | null;
+  gid?: number | null;
+  primary_group?: string | null;
+  home?: string | null;
+  shell?: string | null;
+  in_docker?: boolean | number | null;
+  in_sudo?: boolean | number | null;
+  home_exists?: boolean | number | null;
+  home_size_bytes?: number | null;
+  data_exists?: boolean | number | null;
+  data_size_bytes?: number | null;
+  data_supported?: boolean | number | null;
+  usage_stale?: boolean | number | null;
+  usage_readable?: boolean | number | null;
+  collected_at?: string | null;
+  groups?: string[] | null;
+  state?: string | null;
+  issues?: string[] | null;
+  gpu_memory_mb?: number | null;
+  gpu_process_count?: number | null;
+}
+
+/** One host check row. */
+export interface HostCheckRow {
+  host_name?: string;
+  check_name?: string;
+  check_type?: string | null;
+  target?: string | null;
+  status: string;
+  message?: string | null;
+  latency_ms?: number | null;
+  checked_at?: string | null;
+}
+
+/** One stage timing row (collection performance). */
+export interface StageTimingRow {
+  stage: string;
+  ms: number;
+  ok?: boolean;
+  error?: string | null;
+}
+
+/** `metrics` sub-document (snake_case, as stored). */
+export interface HostMetrics {
+  collected_at?: string | null;
+  cpu_usage_percent?: number | null;
+  memory?: { used_mb?: number | null; total_mb?: number | null } | null;
+  load_average?: { load_1?: number | null; load_5?: number | null; load_15?: number | null } | null;
+  disk_usage?: Array<{
+    filesystem?: string;
+    size?: string;
+    used?: string;
+    available?: string;
+    percent?: string | number;
+    mountpoint?: string;
+  }> | null;
+  gpu_summary?: Array<{
+    index?: number;
+    name?: string | null;
+    utilization_percent?: number | null;
+    temperature_c?: number | null;
+    memory_used_mb?: number | null;
+    memory_total_mb?: number | null;
+  }> | null;
+  gpu_processes?: Array<{
+    index?: number | null;
+    pid?: number | null;
+    username?: string | null;
+    memory_used_mb?: number | null;
+    command?: string | null;
+  }> | null;
+  total_processes?: number | null;
+  process_counts_by_user?: Array<{ username?: string; count?: number }> | null;
+  top_cpu_processes?: Array<{
+    username?: string;
+    pid?: number | null;
+    cpu_percent?: number | null;
+    mem_percent?: number | null;
+    elapsed?: string | null;
+    command?: string | null;
+  }> | null;
+  top_memory_processes?: Array<{
+    username?: string;
+    pid?: number | null;
+    cpu_percent?: number | null;
+    mem_percent?: number | null;
+    elapsed?: string | null;
+    command?: string | null;
+  }> | null;
+  logged_in_users?: Array<{
+    username?: string;
+    terminal?: string | null;
+    login_at?: string | null;
+    remote_host?: string | null;
+  }> | null;
+  net_rx_bytes?: number | null;
+  net_tx_bytes?: number | null;
+  thermal_zones?: Array<{ celsius?: number | null }> | null;
+  hottest_temperature_c?: number | null;
+}
+
+/** `GET /api/host/{name}` payload (trimmed to the fields the views use). */
+export interface HostDetail {
+  name: string;
+  host: string | null;
+  collected_at: string | null;
+  success: boolean;
+  group: string | null;
+  owner: string | null;
+  location: string | null;
+  tags: string[] | null;
+  metrics: HostMetrics;
+  errors: Array<{ stage?: string; message?: string }>;
+  alerts: AlertRow[];
+  checks: HostCheckRow[];
+  network?: { rx_bytes_per_second?: number | null; tx_bytes_per_second?: number | null } | null;
+  users: HostUserRow[];
+  collection_uptime?: { samples?: number; expected?: number } | null;
+  stage_timings?: StageTimingRow[] | null;
+  stage_timing_summary?: {
+    total_ms?: number | null;
+    max_ms?: number | null;
+    slowest_stage?: string | null;
+    slowest_ms?: number | null;
+    failed?: number | null;
+    slow?: number | null;
+  } | null;
+  diagnostics?: HostDiagnostic[] | null;
+  diagnostics_summary?: { crit?: number; warn?: number; ok?: number; attention?: number } | null;
+}
+
+/** One row of `GET /api/system/tasks`. */
+export interface TaskRow {
+  name: string;
+  schedule?: string | null;
+  next_run_at?: string | null;
+  last_run_at?: string | null;
+  last_result?: string | null;
+  running?: boolean;
+  last_duration_ms?: number | null;
+  last_ok?: boolean | null;
+  last_error?: string | null;
+  last_finished_at?: string | null;
+  run_count?: number;
+  failure_count?: number;
+}
+
+/** One run history row. */
+export interface TaskRunRow {
+  id: number;
+  task: string;
+  trigger?: string | null;
+  started_at?: string | null;
+  finished_at?: string | null;
+  status?: string | null;
+  error?: string | null;
+  duration_ms?: number | null;
+}
+
+/** `GET /api/settings/hosts/collection-status` payload. */
+export interface CollectionStatusResponse {
+  statuses: Record<
+    string,
+    { state: 'running' | 'ok' | 'error'; started_at?: string | null; finished_at?: string | null; error?: string | null }
+  >;
+}

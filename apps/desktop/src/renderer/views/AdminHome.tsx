@@ -60,7 +60,10 @@ function severityTone(severity: string): 'danger' | 'warn' | 'muted' {
   return 'muted';
 }
 
-export function AdminHome(props: { identity: Identity }): React.JSX.Element {
+export function AdminHome(props: {
+  identity: Identity;
+  onNavigate?(screen: 'alerts' | 'hosts'): void;
+}): React.JSX.Element {
   const { data, error, loading, reload } = usePolled<OperationsPayload>('/api/operations');
   const [acking, setAcking] = useState<number | null>(null);
 
@@ -104,7 +107,7 @@ export function AdminHome(props: { identity: Identity }): React.JSX.Element {
           value={formatNumber(summary?.alerts_active)}
           foot={summary ? `未指派 ${summary.alerts_unassigned} · 超时 ${summary.alerts_overdue}` : undefined}
           tone={(summary?.alerts_overdue ?? 0) > 0 ? 'danger' : (summary?.alerts_active ?? 0) > 0 ? 'warn' : 'default'}
-          onClick={() => void bridge().api.openWebPage('/alerts')}
+          onClick={() => props.onNavigate?.('alerts')}
         />
         <StatCard
           label="任务异常"
@@ -124,7 +127,7 @@ export function AdminHome(props: { identity: Identity }): React.JSX.Element {
           value={formatNumber((summary?.disk_warning ?? 0) + (summary?.disk_critical ?? 0))}
           foot={summary ? `警告 ${summary.disk_warning} · 严重 ${summary.disk_critical}` : undefined}
           tone={(summary?.disk_critical ?? 0) > 0 ? 'danger' : (summary?.disk_warning ?? 0) > 0 ? 'warn' : 'default'}
-          onClick={() => void bridge().api.openWebPage('/hosts')}
+          onClick={() => props.onNavigate?.('hosts')}
         />
       </div>
 
@@ -133,7 +136,7 @@ export function AdminHome(props: { identity: Identity }): React.JSX.Element {
           title="待处理告警"
           hint={data ? `${data.alerts.active_count} 条活动` : undefined}
           action={
-            <button type="button" className="btn-link" onClick={() => void bridge().api.openWebPage('/alerts')}>
+            <button type="button" className="btn-link" onClick={() => props.onNavigate?.('alerts')}>
               查看全部
             </button>
           }
@@ -238,7 +241,7 @@ export function AdminHome(props: { identity: Identity }): React.JSX.Element {
           <span>未匹配的服务器账号</span>
           <strong>{formatNumber(summary?.links_unmatched)}</strong>
         </button>
-        <button type="button" className="follow-up-item" onClick={() => void bridge().api.openWebPage('/hosts')}>
+        <button type="button" className="follow-up-item" onClick={() => props.onNavigate?.('hosts')}>
           <span>磁盘警告 / 严重</span>
           <strong>
             {formatNumber(summary?.disk_warning)} / {formatNumber(summary?.disk_critical)}

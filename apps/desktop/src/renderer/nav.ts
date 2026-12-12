@@ -1,0 +1,112 @@
+/**
+ * Desktop navigation model: which screens a signed-in identity may open, and
+ * the query strings the alert screen builds.
+ *
+ * The server enforces the same split (see `homeFor`), so this module only
+ * mirrors it — it is not the security boundary.
+ */
+import type { Identity } from '../shared/types';
+import { homeFor } from './home';
+
+/** Top-level screens in the desktop shell. */
+export type Screen = 'home' | 'alerts' | 'hosts' | 'tasks';
+
+/** One item in the navigation rail. */
+export interface NavItem {
+  id: Screen;
+  label: string;
+}
+
+/** Navigation rail entries for one identity. */
+export function navItems(identity: Identity): NavItem[] {
+  const kind = homeFor(identity);
+  if (kind === 'member') {
+    return [
+      { id: 'home', label: '我的服务器' },
+      { id: 'alerts', label: '我的告警' },
+    ];
+  }
+  return [
+    { id: 'home', label: kind === 'operator' ? '集群状态' : '待办总览' },
+    { id: 'alerts', label: '告警' },
+    { id: 'hosts', label: '主机' },
+    { id: 'tasks', label: '任务' },
+  ];
+}
+
+/** Whether the identity may see the fleet-wide screens. */
+export function isFleetWide(identity: Identity): boolean {
+  return homeFor(identity) !== 'member';
+}
+
+/** Alert statuses offered by the filter tabs. */
+export const ALERT_STATUS_FILTERS = ['active', 'acknowledged', 'resolved', 'all'] as const;
+
+/** A value from `ALERT_STATUS_FILTERS`. */
+export type AlertStatusFilter = (typeof ALERT_STATUS_FILTERS)[number];
+
+/** Chinese label for an alert status filter. */
+export function alertStatusLabel(status: string): string {
+  switch (status) {
+    case 'active':
+      return '活动';
+    case 'acknowledged':
+      return '已确认';
+    case 'resolved':
+      return '已解决';
+    case 'all':
+      return '全部';
+    default:
+      return status;
+  }
+}
+
+/** Chinese label for a severity value. */
+export function severityLabel(severity: string): string {
+  switch (severity) {
+    case 'critical':
+      return '严重';
+    case 'warning':
+      return '警告';
+    case 'info':
+      return '提示';
+    default:
+      return severity || '未知';
+  }
+}
+
+/** Pill tone for a severity value. */
+export function severityTone(severity: string): 'danger' | 'warn' | 'muted' {
+  if (severity === 'critical') return 'danger';
+  if (severity === 'warning') return 'warn';
+  return 'muted';
+}
+
+/** Alert filters the user picked on the alerts screen. */
+export interface AlertFilters {
+  status: AlertStatusFilter;
+  /** `24h` / `7d` / `30d`, or an empty string for no time window. */
+  range: string;
+  host: string;
+  assignee: string;
+}
+
+/** Builds the `/api/alerts` query for a set of filters. */
+export function alertsPath(filters: AlertFilters): string {
+  const params = new URLSearchParams();
+  params.set('status', filters.status);
+  if (filters.range) params.set('range', filters.range);
+  if (filters.host) params.set('host', filters.host);
+  if (filters.assignee) params.set('assignee', filters.assignee);
+  return `/api/alerts?${params.toString()}`;
+}
+
+/** Encodes a host name for a `/api/host/{name}` request. */
+export function hostPath(name: string): string {
+  return `/api/host/${encodeURIComponent(name)}`;
+}
+
+/** Whether an alert row counts as unread for a self-scoped member. */
+export function isUnreadForMember(row: { read_at?: string | null }): boolean {
+  return !row.read_at;
+}
