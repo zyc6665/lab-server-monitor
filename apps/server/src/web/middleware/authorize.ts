@@ -253,6 +253,7 @@ export function scopeGate(): RequestHandler {
       || path === '/api/runtime'
       || path.startsWith('/api/my/')
       || path.startsWith('/api/auth/')
+      || path.startsWith('/static/')
       || path.startsWith('/api/host/')
       || path === '/api/alerts'
       || path.startsWith('/api/alerts/')

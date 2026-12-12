@@ -160,6 +160,8 @@ describe('scope gate', () => {
     app.get('/alerts', (_req, res) => res.send('alerts'));
     app.get('/settings', (_req, res) => res.send('settings'));
     app.get('/api/my/summary', (_req, res) => res.json({ ok: true }));
+    app.get('/api/my/hosts', (_req, res) => res.json({ hosts: [] }));
+    app.get('/static/app.js', (_req, res) => res.type('application/javascript').send('//js'));
     app.get('/api/host/x', (_req, res) => res.json({ ok: true }));
     app.get('/api/alerts', (_req, res) => res.json({ ok: true }));
     app.get('/api/alerts/delivery-failures', (_req, res) => res.json({ failures: [] }));
@@ -181,6 +183,10 @@ describe('scope gate', () => {
     expect((await request(app).get('/hosts')).status).toBe(200);
     expect((await request(app).get('/alerts')).status).toBe(200);
     expect((await request(app).get('/api/my/summary')).status).toBe(200);
+    // Static assets must never be redirected: /my's CSS/JS load through /static.
+    expect((await request(app).get('/static/app.js')).status).toBe(200);
+    // Scoped host feed for member pages (the fleet overview stays admin-only).
+    expect((await request(app).get('/api/my/hosts')).status).toBe(200);
     expect((await request(app).get('/api/host/x')).status).toBe(200);
     expect((await request(app).get('/api/alerts')).status).toBe(200);
     for (const path of ['/api/users', '/api/users/history', '/api/users/top']) {

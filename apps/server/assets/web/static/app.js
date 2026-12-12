@@ -2029,8 +2029,13 @@ import {
     showToast('已导出 ' + built.count + ' 条告警', 'success');
   }
 
+  function overviewDataUrl() {
+    var mode = document.body ? document.body.getAttribute('data-view-mode') : '';
+    return mode === 'user' ? '/api/my/hosts' : '/api/overview';
+  }
+
   function refreshOverview() {
-    return fetchJson('/api/overview').then(function (data) {
+    return fetchJson(overviewDataUrl()).then(function (data) {
       if (!data) {
         hideSkeleton('host-skeleton');
         showLoadBanner('host-load-banner', '主机数据加载失败，点击重试或检查后台服务是否在运行。');

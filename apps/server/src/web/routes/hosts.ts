@@ -673,6 +673,17 @@ export function registerHostsRoutes(app: Express, deps: HostsRouteDeps): void {
     });
   });
 
+  /**
+   * Scoped host list for self-service members. The overview page/API stays
+   * admin-only (it aggregates the whole fleet), so member pages that poll for
+   * host data use this endpoint instead — it returns the same
+   * `{summary, meta, hosts}` shape already trimmed to the member's accounts.
+   */
+  app.get('/api/my/hosts', (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'private, max-age=5');
+    res.json(visibleHostsPayload(req, buildOverview()));
+  });
+
   app.get(routePath(ENDPOINTS.host_page), (req: Request, res: Response) => {
     const name = String(req.params['name'] ?? '');
     const detail = visibleHostDetail(req, name);
