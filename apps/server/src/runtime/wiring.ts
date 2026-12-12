@@ -444,6 +444,9 @@ function toStorageCheck(result: HostCheckResult): HostCheckResultInput {
 }
 
 function toStorageMetrics(metrics: HostMetrics): HostMetricsInput {
+  // Tolerate malformed/legacy shapes (e.g. a dict instead of a list) so a bad
+  // field never aborts a whole collection write.
+  const rows = <T>(value: T[] | null | undefined): T[] => (Array.isArray(value) ? value : []);
   return {
     collected_at: metrics.collectedAt,
     cpu_usage_percent: metrics.cpuUsagePercent,
@@ -465,14 +468,49 @@ function toStorageMetrics(metrics: HostMetrics): HostMetricsInput {
       percent: row.percent,
       mountpoint: row.mountpoint,
     })),
-    gpu_summary: (metrics.gpuSummary ?? []).map((row) => ({
+    gpu_summary: rows(metrics.gpuSummary).map((row) => ({
+      index: row.index,
+      name: row.name,
       utilization_percent: row.utilizationPercent,
       temperature_c: row.temperatureC,
       memory_used_mb: row.memoryUsedMb,
       memory_total_mb: row.memoryTotalMb,
     })),
+    gpu_processes: rows(metrics.gpuProcesses).map((row) => ({
+      index: row.index,
+      pid: row.pid,
+      username: row.username,
+      memory_used_mb: row.memoryUsedMb,
+      command: row.command,
+    })),
     total_processes: metrics.totalProcesses,
-    logged_in_users: (metrics.loggedInUsers ?? []).map((user) => ({
+    process_counts_by_user: rows(metrics.processCountsByUser).map((row) => ({
+      username: row.username,
+      count: row.count,
+      container_id: row.containerId,
+      container_name: row.containerName,
+    })),
+    top_cpu_processes: rows(metrics.topCpuProcesses).map((row) => ({
+      username: row.username,
+      pid: row.pid,
+      cpu_percent: row.cpuPercent,
+      mem_percent: row.memPercent,
+      elapsed: row.elapsed,
+      command: row.command,
+      container_id: row.containerId,
+      container_name: row.containerName,
+    })),
+    top_memory_processes: rows(metrics.topMemoryProcesses).map((row) => ({
+      username: row.username,
+      pid: row.pid,
+      cpu_percent: row.cpuPercent,
+      mem_percent: row.memPercent,
+      elapsed: row.elapsed,
+      command: row.command,
+      container_id: row.containerId,
+      container_name: row.containerName,
+    })),
+    logged_in_users: rows(metrics.loggedInUsers).map((user) => ({
       username: user.username,
       terminal: user.terminal,
       login_at: user.loginAt,

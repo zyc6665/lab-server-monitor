@@ -58,10 +58,41 @@ export interface MemorySummaryInput {
 
 /** `GPUSummaryRow` (`models.py:343`), projected to the fields storage reads. */
 export interface GpuSummaryRowInput {
+  index?: number | null;
+  name?: string | null;
   utilization_percent?: number | null;
   temperature_c?: number | null;
   memory_used_mb?: number | null;
   memory_total_mb?: number | null;
+}
+
+/** `GPUProcessRow` (`models.py:351`), projected to the fields compute reads. */
+export interface GpuProcessRowInput {
+  index?: number | null;
+  pid?: number | null;
+  username?: string | null;
+  memory_used_mb?: number | null;
+  command?: string | null;
+}
+
+/** `UserProcessCount` (`models.py:322`), projected to snake_case. */
+export interface UserProcessCountInput {
+  username?: string | null;
+  count?: number | null;
+  container_id?: string | null;
+  container_name?: string | null;
+}
+
+/** `ProcessRow` (`models.py:330`), projected to snake_case. */
+export interface ProcessRowInput {
+  username?: string | null;
+  pid?: number | null;
+  cpu_percent?: number | null;
+  mem_percent?: number | null;
+  elapsed?: string | null;
+  command?: string | null;
+  container_id?: string | null;
+  container_name?: string | null;
 }
 
 /** `ThermalZone` (`models.py:362`), projected to `celsius`. */
@@ -81,7 +112,11 @@ export interface HostMetricsInput {
   load_average?: LoadAverageInput | null;
   disk_usage?: DiskUsageRowInput[] | null;
   gpu_summary?: GpuSummaryRowInput[] | null;
+  gpu_processes?: GpuProcessRowInput[] | null;
   total_processes?: number | null;
+  process_counts_by_user?: UserProcessCountInput[] | null;
+  top_cpu_processes?: ProcessRowInput[] | null;
+  top_memory_processes?: ProcessRowInput[] | null;
   logged_in_users?: unknown[] | null;
   net_rx_bytes?: number | null;
   net_tx_bytes?: number | null;
