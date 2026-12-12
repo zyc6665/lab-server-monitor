@@ -58,7 +58,7 @@ describe('role gate', () => {
     expect(requiredRole('GET', '/api/settings/silences')).toBeNull();
     expect(requiredRole('GET', '/api/runtime')).toBeNull();
     expect(requiredRole('GET', '/api/settings/password')).toBeNull();
-    expect(requiredRole('POST', '/api/alerts/1/ack')).toBe('operator');
+    expect(requiredRole('POST', '/api/alerts/1/ack')).toBeNull();
     expect(requiredRole('POST', '/api/reports/send')).toBe('operator');
     expect(requiredRole('POST', '/api/settings/hosts/x/collect')).toBe('operator');
     expect(requiredRole('PUT', '/api/settings/monitoring')).toBe('admin');
@@ -76,7 +76,8 @@ describe('role gate', () => {
     expect((await request(app).get('/api/settings/hosts/collection-status')).status).toBe(200);
     expect((await request(app).get('/settings')).headers.location).toBe('/');
     expect((await request(app).get('/users')).headers.location).toBe('/');
-    const denied = await request(app).post('/api/alerts/1/ack');
+    expect((await request(app).post('/api/alerts/1/ack')).status).toBe(200);
+    const denied = await request(app).post('/api/alerts/1/resolve');
     expect(denied.status).toBe(403);
     expect(denied.body).toEqual({ error: 'forbidden', required: 'operator' });
     expect((await request(app).post('/api/settings/monitoring')).status).toBe(403);

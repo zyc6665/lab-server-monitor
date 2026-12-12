@@ -721,7 +721,16 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
     routePath(ENDPOINTS.api_note_alert),
     wrap((req, res) => {
       const alertId = intParam(req.params.alert_id);
-      if (alertId === null || getAlert(db, alertId) === null) {
+      if (alertId === null) {
+        res.status(404).json({ error: 'not_found' });
+        return;
+      }
+      const alert = getAlert(db, alertId);
+      if (!alert) {
+        res.status(404).json({ error: 'not_found' });
+        return;
+      }
+      if (!isHostVisible(requestHostScope(db, req), alert.host_name ?? "")) {
         res.status(404).json({ error: 'not_found' });
         return;
       }
@@ -739,6 +748,13 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
     routePath(ENDPOINTS.api_ack_alert),
     wrap((req, res) => {
       const alertId = intParam(req.params.alert_id);
+      const visibleAlert = alertId === null ? null : getAlert(db, alertId);
+      // Preserve the historical idempotent "ack unknown alert" response, but
+      // never reveal an alert that exists on a host outside the caller's scope.
+      if (visibleAlert && !isHostVisible(requestHostScope(db, req), visibleAlert.host_name ?? "")) {
+        res.status(404).json({ error: 'not_found' });
+        return;
+      }
       if (alertId !== null) {
         const payload = jsonBody(req);
         const body = isPlainObject(payload) ? payload : {};

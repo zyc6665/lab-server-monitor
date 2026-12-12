@@ -1513,7 +1513,10 @@ html[data-theme="dark"] .user-acct.has-issues { border-color: #7c4a12; }
 .my-eyebrow { margin: 0; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted, #64748b); }
 .my-member { margin: 4px 0 6px; font-size: 24px; font-weight: 600; }
 .my-hint { margin: 0; color: var(--muted, #64748b); font-size: 13px; }
-.my-header-actions { display: flex; gap: 8px; }
+.my-header-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.my-account-dialog { width: min(560px, calc(100vw - 32px)); max-height: 86vh; overflow: auto; }
+.my-account-dialog::backdrop { background: rgba(15, 23, 42, 0.45); }
+.my-account-dialog hr { border: 0; border-top: 1px solid var(--border-soft, #e2e8f0); margin: 18px 0; }
 .my-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin: 16px 0; }
 .my-stat { background: var(--card-bg, #fff); border: 1px solid var(--border, #e2e8f0); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; }
 .my-stat-label { font-size: 12px; color: var(--muted, #64748b); }

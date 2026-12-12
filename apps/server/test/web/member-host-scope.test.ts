@@ -142,7 +142,7 @@ function setup(): Harness {
     user_id: user.id,
     member_id: member.id,
     scope: 'self',
-    csrf_token: 'csrf-test',
+    csrf_token: 'csrf-token',
   });
   return { fresh, app, cookie, alphaAlertId, betaAlertId };
 }
@@ -231,3 +231,26 @@ describe('scope=self host visibility', () => {
     expect(res.body).toEqual({ error: 'forbidden_host', scope: 'self' });
   });
 });
+
+  it('lets a self member acknowledge and note only their own alerts', async () => {
+    const h = setup();
+    const ack = await request(h.app)
+      .post(`/api/alerts/${h.alphaAlertId}/ack`)
+      .set('Cookie', h.cookie)
+      .set('X-CSRF-Token', 'csrf-token')
+      .send({ note: '收到' });
+    expect(ack.status).toBe(200);
+    const note = await request(h.app)
+      .post(`/api/alerts/${h.alphaAlertId}/note`)
+      .set('Cookie', h.cookie)
+      .set('X-CSRF-Token', 'csrf-token')
+      .send({ note: '已处理' });
+    expect(note.status).toBe(200);
+
+    const foreign = await request(h.app)
+      .post(`/api/alerts/${h.betaAlertId}/ack`)
+      .set('Cookie', h.cookie)
+      .set('X-CSRF-Token', 'csrf-token')
+      .send({});
+    expect(foreign.status).toBe(404);
+  });

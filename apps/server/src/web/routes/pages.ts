@@ -26,7 +26,8 @@ import { buildComputeSummary } from '../../collect/compute';
 import type { AppConfig } from '../../config/config';
 import { loadEffectiveSettings } from '../../config/service';
 import { getAllHostSnapshots } from '../../storage/hosts';
-import { getMember } from '../../storage/members';
+import { getMember, updateMember, MembersError } from '../../storage/members';
+import { getWebUser, updateWebUser, verifyWebUser } from '../../auth/users';
 import { createTemplating, type Templating } from '../templating';
 import { buildMyAccountsPayload, type MyAccountContext } from './users';
 import { ENDPOINTS } from './registry';
@@ -184,6 +185,118 @@ export function registerPagesRoutes(app: Express, deps: PagesRouteDeps): void {
   app.get(ENDPOINTS.api_my_summary, (req, res) => {
     const context = readRequestMember(db, req);
     res.json(buildMy(db, config, context));
+  });
+
+  const sessionOf = (req: import('express').Request): {
+    getSession(request: unknown): Record<string, unknown> | null;
+    setSession(res: import('express').Response, data: Record<string, unknown>): void;
+  } | undefined => req.app.locals['session'] as never;
+
+  app.get(ENDPOINTS.api_my_profile, (req, res) => {
+    const data = sessionOf(req)?.getSession(req) ?? null;
+    const userId = Number(data?.['user_id']);
+    if (!Number.isInteger(userId) || userId <= 0) {
+      res.status(403).json({ error: 'platform_account_required' });
+      return;
+    }
+    const user = getWebUser(db, userId);
+    if (!user) {
+      res.status(404).json({ error: 'not_found' });
+      return;
+    }
+    const member = user.member_id === null ? null : getMember(db, user.member_id);
+    res.json({
+      username: user.username,
+      display_name: member?.display_name ?? user.username,
+      email: member?.email ?? '',
+      student_id: member?.student_id ?? '',
+      research_group: member?.research_group ?? '',
+      cohort: member?.cohort ?? '',
+      identity: member?.identity ?? '',
+    });
+  });
+
+  app.patch(ENDPOINTS.api_my_profile, (req, res) => {
+    const data = sessionOf(req)?.getSession(req) ?? null;
+    const userId = Number(data?.['user_id']);
+    const user = Number.isInteger(userId) && userId > 0 ? getWebUser(db, userId) : null;
+    if (!user) {
+      res.status(403).json({ error: 'platform_account_required' });
+      return;
+    }
+    if (user.member_id === null) {
+      res.status(400).json({ error: 'member_not_linked' });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    try {
+      updateMember(db, user.member_id, {
+        email: typeof body['email'] === 'string' ? body['email'] : undefined,
+        studentId: typeof body['student_id'] === 'string' ? body['student_id'] : undefined,
+        actor: user.username,
+      });
+    } catch (error) {
+      if (error instanceof MembersError) {
+        res.status(400).json({ error: error.code, message: error.message });
+        return;
+      }
+      throw error;
+    }
+    res.json({ ok: true });
+  });
+
+  app.post(ENDPOINTS.api_my_change_password, (req, res) => {
+    const session = sessionOf(req);
+    const data = session?.getSession(req) ?? null;
+    const userId = Number(data?.['user_id']);
+    const user = Number.isInteger(userId) && userId > 0 ? getWebUser(db, userId) : null;
+    if (!user || !session) {
+      res.status(403).json({ error: 'platform_account_required' });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const current = typeof body['current_password'] === 'string' ? body['current_password'] : '';
+    const newPassword = body['new_password'];
+    if (typeof newPassword !== 'string' || newPassword.length < 8) {
+      res.status(400).json({ error: 'invalid_password', message: '新密码长度至少 8 位' });
+      return;
+    }
+    if (!verifyWebUser(db, user.username, current)) {
+      res.status(400).json({ error: 'current_password_incorrect', message: '当前密码错误' });
+      return;
+    }
+    const updated = updateWebUser(db, user.id, { password: newPassword });
+    session.setSession(res, { ...data, session_version: updated.session_version });
+    res.json({ ok: true });
+  });
+
+  app.get(ENDPOINTS.api_my_export, (req, res) => {
+    const context = readRequestMember(db, req);
+    const payload = buildMy(db, config, context) as {
+      hosts?: Array<Record<string, unknown>>;
+    };
+    const rows: string[][] = [['主机', '地址', '状态', '服务器账号', '账号状态', '家目录字节', '/data 字节', '问题']];
+    for (const host of payload.hosts ?? []) {
+      const account = asObj(host['account']);
+      const issues = Array.isArray(account['issues']) ? account['issues'].join(';') : '';
+      rows.push([
+        String(host['name'] ?? ''),
+        String(host['address'] ?? ''),
+        String(host['status'] ?? ''),
+        String(account['username'] ?? ''),
+        String(account['state'] ?? ''),
+        String(account['home_size_bytes'] ?? ''),
+        String(account['data_size_bytes'] ?? ''),
+        issues,
+      ]);
+    }
+    const csvCell = (value: string): string => `"${value.replace(/"/g, '""')}"`;
+    const csv = rows.map((row) => row.map(csvCell).join(',')).join('\r\n');
+    const stamp = new Date().toISOString().slice(0, 10);
+    res
+      .type('text/csv; charset=utf-8')
+      .set('Content-Disposition', `attachment; filename="my-servers-${stamp}.csv"`)
+      .send(`\ufeff${csv}\r\n`);
   });
 
   app.get(ENDPOINTS.terminal_page, (req, res) => {

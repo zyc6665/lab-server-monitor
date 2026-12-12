@@ -223,6 +223,112 @@
     updatedEl.textContent = "最近刷新 " + pad(now.getHours()) + ":" + pad(now.getMinutes()) + ":" + pad(now.getSeconds());
   }
 
+  // --- account dialog ------------------------------------------------------
+  var accountDialog = document.getElementById("my-account-dialog");
+  var accountButton = document.getElementById("my-account-button");
+  var profileStatus = document.getElementById("my-profile-status");
+  var passwordStatus = document.getElementById("my-password-status");
+
+  function csrf() {
+    var meta = document.querySelector('meta[name="csrf-token"]');
+    return meta ? meta.getAttribute("content") || "" : "";
+  }
+
+  function writeJson(url, method, body) {
+    return fetch(url, {
+      method: method,
+      credentials: "same-origin",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        "X-CSRF-Token": csrf(),
+      },
+      body: JSON.stringify(body),
+    }).then(function (response) {
+      return response.json().catch(function () { return null; }).then(function (payload) {
+        if (!response.ok) {
+          throw new Error((payload && (payload.message || payload.error)) || "HTTP " + response.status);
+        }
+        return payload;
+      });
+    });
+  }
+
+  function loadProfile() {
+    if (!accountDialog) return;
+    fetch("/api/my/profile", { headers: { Accept: "application/json" }, credentials: "same-origin" })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        document.getElementById("my-username").value = data.username || "";
+        document.getElementById("my-display-name").value = data.display_name || "";
+        document.getElementById("my-email").value = data.email || "";
+        document.getElementById("my-student-id").value = data.student_id || "";
+      })
+      .catch(function (error) {
+        if (profileStatus) {
+          profileStatus.hidden = false;
+          profileStatus.textContent = "读取资料失败：" + error.message;
+        }
+      });
+  }
+
+  if (accountButton) {
+    accountButton.addEventListener("click", function () {
+      if (profileStatus) profileStatus.hidden = true;
+      if (passwordStatus) passwordStatus.hidden = true;
+      loadProfile();
+      if (accountDialog && accountDialog.showModal) accountDialog.showModal();
+    });
+  }
+
+  var profileSave = document.getElementById("my-profile-save");
+  if (profileSave) {
+    profileSave.addEventListener("click", function () {
+      profileSave.disabled = true;
+      writeJson("/api/my/profile", "PATCH", {
+        email: document.getElementById("my-email").value.trim(),
+        student_id: document.getElementById("my-student-id").value.trim(),
+      }).then(function () {
+        profileStatus.hidden = false;
+        profileStatus.textContent = "资料已保存";
+      }).catch(function (error) {
+        profileStatus.hidden = false;
+        profileStatus.textContent = "保存失败：" + error.message;
+      }).then(function () { profileSave.disabled = false; });
+    });
+  }
+
+  var passwordForm = document.getElementById("my-password-form");
+  if (passwordForm) {
+    passwordForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var current = document.getElementById("my-current-password").value;
+      var next = document.getElementById("my-new-password").value;
+      var confirm = document.getElementById("my-confirm-password").value;
+      if (next.length < 8) {
+        passwordStatus.hidden = false;
+        passwordStatus.textContent = "新密码长度至少 8 位";
+        return;
+      }
+      if (next !== confirm) {
+        passwordStatus.hidden = false;
+        passwordStatus.textContent = "两次输入的新密码不一致";
+        return;
+      }
+      writeJson("/api/my/password", "POST", {
+        current_password: current,
+        new_password: next,
+      }).then(function () {
+        passwordForm.reset();
+        passwordStatus.hidden = false;
+        passwordStatus.textContent = "密码已修改";
+      }).catch(function (error) {
+        passwordStatus.hidden = false;
+        passwordStatus.textContent = "修改失败：" + error.message;
+      });
+    });
+  }
+
   function load() {
     if (refreshButton) {
       refreshButton.disabled = true;

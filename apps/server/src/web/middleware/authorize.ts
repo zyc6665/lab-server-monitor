@@ -23,6 +23,8 @@ const EXEMPT_PATHS = new Set([
   '/logout',
   '/setup',
   '/api/settings/password',
+  '/api/my/password',
+  '/api/my/profile',
 ]);
 
 const ADMIN_PREFIXES = [
@@ -125,6 +127,9 @@ export function requiredRole(method: string, path: string): Role | null {
     return null;
   }
   if (isOperatorHostAction(path)) return 'operator';
+  // Self members may acknowledge/note their own visible alerts; the route
+  // re-checks host scope before writing.
+  if (/^\/api\/alerts\/\d+\/(ack|note)$/.test(path)) return null;
   if (isAdminHostWrite(path)) return 'admin';
   if (path === '/api/reports/send' || /^\/api\/reports\/[^/]+\/resend$/.test(path)) {
     return 'operator';

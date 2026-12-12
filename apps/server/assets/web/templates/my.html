@@ -9,9 +9,32 @@
   <div class="my-header-actions">
     <span class="my-updated" id="my-updated"></span>
     <button type="button" class="secondary-button" id="my-refresh">刷新</button>
-    <a class="secondary-button button-link" href="{{ url_for('settings_page') }}">设置</a>
+    <a class="secondary-button button-link" href="/api/my/export">导出 CSV</a>
+    <button type="button" class="secondary-button" id="my-account-button">账号设置</button>
   </div>
 </section>
+
+<dialog id="my-account-dialog" class="card my-account-dialog">
+  <form method="dialog" id="my-profile-form">
+    <div class="section-head"><h2>我的资料</h2><button type="submit" class="secondary-button">关闭</button></div>
+    <p class="muted small">登录名由管理员维护；这里可以更新联系邮箱和学号。</p>
+    <label class="field"><span>登录名</span><input type="text" id="my-username" disabled></label>
+    <label class="field"><span>姓名</span><input type="text" id="my-display-name" disabled></label>
+    <label class="field"><span>邮箱</span><input type="email" id="my-email" maxlength="128"></label>
+    <label class="field"><span>学号</span><input type="text" id="my-student-id" maxlength="64"></label>
+    <div class="access-toolbar"><button type="button" class="primary-button" id="my-profile-save">保存资料</button></div>
+    <p class="muted small" id="my-profile-status" hidden></p>
+  </form>
+  <hr>
+  <form id="my-password-form">
+    <div class="section-head"><h2>修改密码</h2></div>
+    <label class="field"><span>当前密码</span><input type="password" id="my-current-password" autocomplete="current-password"></label>
+    <label class="field"><span>新密码（至少 8 位）</span><input type="password" id="my-new-password" minlength="8" autocomplete="new-password"></label>
+    <label class="field"><span>确认新密码</span><input type="password" id="my-confirm-password" minlength="8" autocomplete="new-password"></label>
+    <div class="access-toolbar"><button type="submit" class="primary-button">修改密码</button></div>
+    <p class="muted small" id="my-password-status" hidden></p>
+  </form>
+</dialog>
 
 <section class="my-stats" id="my-stats" hidden aria-live="polite">
   <div class="my-stat"><span class="my-stat-label">有账号的服务器</span><strong class="my-stat-value" id="my-stat-hosts">0</strong></div>

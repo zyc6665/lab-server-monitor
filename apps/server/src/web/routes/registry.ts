@@ -51,6 +51,9 @@ export const ENDPOINTS = {
   // --- pages / compute / my ------------------------------------------------
   api_compute: '/api/compute',
   api_my_summary: '/api/my/summary',
+  api_my_profile: '/api/my/profile',
+  api_my_change_password: '/api/my/password',
+  api_my_export: '/api/my/export',
 
   // --- alerts --------------------------------------------------------------
   api_alerts: '/api/alerts',
