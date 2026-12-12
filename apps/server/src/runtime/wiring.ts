@@ -834,13 +834,21 @@ function buildCollectTask(
   settings: Settings,
   deps: SchedulerWiringDeps,
 ): ScheduledTask {
-  const monitoring = section(settings, 'monitoring');
-  const intervalSeconds = readNumber(monitoring, 'poll_interval_seconds') ?? 600;
+  // Resolve the interval dynamically so a settings change (poll interval) takes
+  // effect on the next tick without a restart. The `settings` argument is only
+  // the initial snapshot; the live value is read from the DB each time.
+  const currentIntervalSeconds = (): number => {
+    const monitoring = section(loadEffectiveSettings(db), 'monitoring');
+    return readNumber(monitoring, 'poll_interval_seconds') ?? 600;
+  };
+  void settings;
 
   return {
     name: 'collect',
-    intervalSeconds,
-    run: async () => runCollectCycle(db, config, settings, deps, null),
+    get intervalSeconds() {
+      return currentIntervalSeconds();
+    },
+    run: async () => String(await runCollectCycle(db, config, loadEffectiveSettings(db), deps, null)),
   };
 }
 

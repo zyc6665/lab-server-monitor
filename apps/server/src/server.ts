@@ -101,6 +101,19 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Starte
   let stopScheduler: (() => void) | null = null;
   const eventBus = createEventBus();
   if (opts.db && opts.config) {
+    // Fold DB-stored hosts into `config.servers` BEFORE the scheduler is built.
+    // `createServerApp` performs this refresh too, but it runs *after* the
+    // scheduler starts, so hosts that exist only in the database would be
+    // missing from scheduled tasks (collection / inventory) for the whole run.
+    try {
+      const { hasStoredHosts, buildServers } = await import('./config/hosts');
+      if (hasStoredHosts(opts.db)) {
+        opts.config.servers = buildServers(opts.db, { baseServers: opts.config.servers });
+      }
+    } catch (err) {
+      console.error('[server] failed to load stored hosts before scheduler:', err);
+    }
+
     // Start the background scheduler before composing the web app so the task
     // center routes can see the live scheduler instance (late binding). The
     // wiring module is imported lazily so the health-only bundle never loads
