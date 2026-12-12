@@ -5,37 +5,37 @@ import { filterMetricsForAccounts } from '../../src/web/host-scope';
 describe('filterMetricsForAccounts', () => {
   it('keeps aggregate metrics and removes other users from row lists', () => {
     const metrics = {
-      cpuUsagePercent: 42,
-      loggedInUsers: [
+      cpu_usage_percent: 42,
+      logged_in_users: [
         { username: 'zhangsan', terminal: 'pts/0' },
         { username: 'otheruser', terminal: 'pts/1' },
       ],
-      processCountsByUser: [
+      process_counts_by_user: [
         { username: 'zhangsan', count: 3 },
         { username: 'otheruser', count: 9 },
       ],
-      topCpuProcesses: [
+      top_cpu_processes: [
         { username: 'zhangsan', pid: 1, command: 'python train.py' },
         { username: 'otheruser', pid: 2, command: 'matlab' },
       ],
-      topMemoryProcesses: [
+      top_memory_processes: [
         { username: 'otheruser', pid: 2, command: 'matlab' },
       ],
-      gpuProcesses: [
+      gpu_processes: [
         { username: 'zhangsan', pid: 3, command: 'python train.py' },
         { username: null, pid: 4, command: 'nvidia-smi' },
       ],
     };
 
     const filtered = filterMetricsForAccounts(metrics, new Set(['zhangsan'])) as typeof metrics;
-    expect(filtered.cpuUsagePercent).toBe(42);
-    expect(filtered.loggedInUsers).toEqual([{ username: 'zhangsan', terminal: 'pts/0' }]);
-    expect(filtered.processCountsByUser).toEqual([{ username: 'zhangsan', count: 3 }]);
-    expect(filtered.topCpuProcesses).toEqual([
+    expect(filtered.cpu_usage_percent).toBe(42);
+    expect(filtered.logged_in_users).toEqual([{ username: 'zhangsan', terminal: 'pts/0' }]);
+    expect(filtered.process_counts_by_user).toEqual([{ username: 'zhangsan', count: 3 }]);
+    expect(filtered.top_cpu_processes).toEqual([
       { username: 'zhangsan', pid: 1, command: 'python train.py' },
     ]);
-    expect(filtered.topMemoryProcesses).toEqual([]);
-    expect(filtered.gpuProcesses).toEqual([
+    expect(filtered.top_memory_processes).toEqual([]);
+    expect(filtered.gpu_processes).toEqual([
       { username: 'zhangsan', pid: 3, command: 'python train.py' },
     ]);
   });

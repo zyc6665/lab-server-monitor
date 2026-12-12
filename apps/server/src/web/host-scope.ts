@@ -93,10 +93,10 @@ export function filterMetricsForAccounts(
   };
   return {
     ...source,
-    loggedInUsers: keep(source['loggedInUsers']),
-    processCountsByUser: keep(source['processCountsByUser']),
-    topCpuProcesses: keep(source['topCpuProcesses']),
-    topMemoryProcesses: keep(source['topMemoryProcesses']),
-    gpuProcesses: keep(source['gpuProcesses']),
+    logged_in_users: keep(source['logged_in_users']),
+    process_counts_by_user: keep(source['process_counts_by_user']),
+    top_cpu_processes: keep(source['top_cpu_processes']),
+    top_memory_processes: keep(source['top_memory_processes']),
+    gpu_processes: keep(source['gpu_processes']),
   };
 }
