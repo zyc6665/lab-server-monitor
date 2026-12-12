@@ -1,0 +1,108 @@
+/**
+ * Typed access to the preload bridge plus the small data helpers the views use.
+ *
+ * Every server call goes through `window.desktopBridge.api.request`, which the
+ * main process proxies with the session cookie. The renderer has no network
+ * access of its own (CSP `connect-src 'none'`).
+ */
+import type { ApiResult, Identity, LoginResult } from '../shared/types';
+
+/** The bridge exposed by `src/main/preload.ts`. */
+export interface DesktopBridge {
+  isDesktop: true;
+  windowAction(action: 'minimize' | 'maximize' | 'close'): Promise<{ ok: boolean }>;
+  notify(title: string, message: string): Promise<boolean>;
+  api: {
+    identity(): Promise<Identity | null>;
+    login(username: string, password: string): Promise<LoginResult>;
+    logout(): Promise<void>;
+    request(path: string, init?: { method?: string; body?: unknown }): Promise<ApiResult>;
+    serverInfo(): Promise<{ url: string }>;
+    openWebPage(path: string): Promise<boolean>;
+  };
+  checkForUpdate?(force?: boolean): Promise<unknown>;
+  onUpdateStatus?(callback: (payload: unknown) => void): () => void;
+}
+
+declare global {
+  interface Window {
+    desktopBridge?: DesktopBridge;
+  }
+}
+
+/** The bridge; throws when the renderer runs outside Electron during tests. */
+export function bridge(): DesktopBridge {
+  const value = window.desktopBridge;
+  if (!value) {
+    throw new Error('desktop bridge unavailable');
+  }
+  return value;
+}
+
+/** True when the page runs inside the Electron shell. */
+export function hasBridge(): boolean {
+  return Boolean(window.desktopBridge);
+}
+
+/** Poll interval shared by every home screen. */
+export const REFRESH_MS = 30_000;
+
+/** Fetches JSON from the server; throws with the server's message on failure. */
+export async function fetchJson<T>(path: string): Promise<T> {
+  const result = await bridge().api.request(path);
+  if (result.status !== 200) {
+    const message = errorMessage(result.json) ?? `请求失败（HTTP ${result.status}）`;
+    throw new Error(message);
+  }
+  return result.json as T;
+}
+
+/** Extracts a human-readable message from an API error payload. */
+export function errorMessage(payload: unknown): string | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const row = payload as Record<string, unknown>;
+  for (const key of ['message', 'error']) {
+    const value = row[key];
+    if (typeof value === 'string' && value !== '') return value;
+  }
+  return null;
+}
+
+/** Formats a number with a unit suffix, or an em dash when missing. */
+export function formatNumber(value: unknown, digits = 0): string {
+  const parsed = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(parsed)) return '—';
+  return parsed.toLocaleString('zh-CN', {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+}
+
+/** Formats a percentage; returns an em dash when the value is missing. */
+export function formatPercent(value: unknown): string {
+  const parsed = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(parsed)) return '—';
+  return `${parsed.toFixed(parsed >= 100 ? 0 : 1)}%`;
+}
+
+/** Formats bytes as GiB/TiB for the member storage cards. */
+export function formatBytes(value: unknown): string {
+  const parsed = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+  let size = parsed;
+  let unit = 0;
+  while (size >= 1024 && unit < units.length - 1) {
+    size /= 1024;
+    unit += 1;
+  }
+  return `${size.toFixed(size >= 100 || unit === 0 ? 0 : 1)} ${units[unit]}`;
+}
+
+/** Formats an ISO timestamp for display; invalid values pass through. */
+export function formatTime(value: unknown): string {
+  if (typeof value !== 'string' || value === '') return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString('zh-CN', { hour12: false });
+}

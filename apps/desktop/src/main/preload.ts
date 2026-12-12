@@ -22,6 +22,24 @@ const update = {
   onStatus: (callback: (payload: unknown) => void) => subscribe('update:status', callback),
 };
 
+/**
+ * Session-backed data API for the native renderer.
+ *
+ * All requests are proxied by the main process, which owns the login cookie and
+ * the CSRF token; the renderer never sees either.
+ */
+const api = {
+  identity: () => ipcRenderer.invoke('auth:identity'),
+  login: (username: string, secret: string) =>
+    ipcRenderer.invoke('auth:login', { username, secret }),
+  logout: () => ipcRenderer.invoke('auth:logout'),
+  request: (requestPath: string, init?: { method?: string; body?: unknown }) =>
+    ipcRenderer.invoke('api:request', { path: requestPath, ...(init ?? {}) }),
+  serverInfo: () => ipcRenderer.invoke('server:info'),
+  openWebPage: (pagePath: string) => ipcRenderer.invoke('web:open', pagePath),
+};
+
+
 contextBridge.exposeInMainWorld('desktopBridge', {
   isDesktop: true,
   windowAction: (action: 'minimize' | 'maximize' | 'close') =>
@@ -34,5 +52,6 @@ contextBridge.exposeInMainWorld('desktopBridge', {
     ipcRenderer.invoke('notification:show', { title, body: message }),
   saveServerUrl: (url: string) => ipcRenderer.invoke('client-config:save', url),
   cancelServerUrl: () => ipcRenderer.invoke('client-config:cancel'),
+  api,
   update,
 });

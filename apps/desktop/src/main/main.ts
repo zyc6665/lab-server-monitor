@@ -23,6 +23,7 @@ import { get as httpGet } from 'node:http';
 import { get as httpsGet } from 'node:https';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import {
   startHidden,
@@ -39,11 +40,15 @@ import { showConnectWindow } from './connect-window';
 import { createUpdater, type AutoUpdaterLike, type UpdaterControl } from './updater';
 import { loadAppIcon } from './icon';
 import { latestCrashLog, pruneCrashLogs, writeCrashLog, type CrashEntry } from './crash-log';
+import { ServerSession } from './server-session';
+import type { Identity, LoginResult } from '../shared/types';
 
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let updater: UpdaterControl | null = null;
 let connectWin: BrowserWindow | null = null;
+let webWin: BrowserWindow | null = null;
+let session: ServerSession | null = null;
 let quitting = false;
 let shuttingDown = false;
 let connecting = false;
@@ -175,12 +180,39 @@ type SenderEvent = {
   sender?: { getURL?: () => string };
 };
 
-/** Only the loaded app origin may use the preload bridge. */
+/** Absolute file URL of the bundled renderer shell. */
+function rendererUrl(): string {
+  return pathToFileURL(path.join(__dirname, 'renderer', 'index.html')).href;
+}
+
+/** True when the sender is the local renderer page (query/hash ignored). */
+function isRendererUrl(url: string): boolean {
+  if (url === '') {
+    return false;
+  }
+  const base = url.split('#')[0].split('?')[0];
+  return base === rendererUrl();
+}
+
+function senderUrl(event: SenderEvent): string {
+  return event.senderFrame?.url ?? event.sender?.getURL?.() ?? '';
+}
+
+/** The local renderer may use the session API; server pages may not. */
+function isRendererSender(event: SenderEvent): boolean {
+  return isRendererUrl(senderUrl(event));
+}
+
+/** Only the loaded app pages may use the preload bridge. */
 function isTrustedSender(event: SenderEvent): boolean {
-  const frameUrl = event.senderFrame?.url ?? '';
-  const senderUrl = event.sender?.getURL?.() ?? '';
-  const candidate = frameUrl || senderUrl;
-  return candidate !== '' && currentUrl !== '' && isSameOrigin(candidate, currentUrl);
+  const candidate = senderUrl(event);
+  if (candidate === '') {
+    return false;
+  }
+  if (isRendererUrl(candidate)) {
+    return true;
+  }
+  return currentUrl !== '' && isSameOrigin(candidate, currentUrl);
 }
 
 function wireNavigation(w: BrowserWindow): void {
@@ -191,7 +223,7 @@ function wireNavigation(w: BrowserWindow): void {
     return { action: 'deny' };
   });
   const guardNavigation = (event: { preventDefault(): void }, url: string): void => {
-    if (currentUrl === '' || isSameOrigin(url, currentUrl)) {
+    if (isRendererUrl(url) || currentUrl === '' || isSameOrigin(url, currentUrl)) {
       return;
     }
     event.preventDefault();
@@ -231,6 +263,12 @@ function buildTray(): Tray {
       label: '切换中心服务器…',
       click: () => {
         void switchServer();
+      },
+    },
+    {
+      label: '打开完整网页版',
+      click: () => {
+        openWebPage('/');
       },
     },
     {
@@ -373,6 +411,143 @@ function registerWindowControls(): void {
   });
 }
 
+/** Loads the bundled React shell instead of the remote server UI. */
+async function loadRenderer(): Promise<void> {
+  if (!win) {
+    return;
+  }
+  await win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+}
+
+/**
+ * Opens (or reuses) a window for one page of the full web UI.
+ *
+ * Both windows share the same preload bridge and the session-owned cookie jar,
+ * so opening the web version never asks for the password again.
+ */
+function openWebPage(pagePath: string): void {
+  if (currentUrl === '') {
+    return;
+  }
+  const draft = typeof pagePath === 'string' && pagePath.startsWith('/') ? pagePath : '/';
+  const target = `${currentUrl.replace(/\/+$/, '')}${draft}`;
+  if (webWin && !webWin.isDestroyed()) {
+    void webWin.loadURL(target);
+    if (webWin.isMinimized()) {
+      webWin.restore();
+    }
+    webWin.show();
+    webWin.focus();
+    return;
+  }
+  const w = new BrowserWindow({
+    width: 1280,
+    height: 860,
+    show: false,
+    frame: false,
+    autoHideMenuBar: true,
+    icon: loadAppIcon() ?? undefined,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+  w.once('ready-to-show', () => w.show());
+  w.on('closed', () => {
+    if (webWin === w) {
+      webWin = null;
+    }
+  });
+  wireNavigation(w);
+  webWin = w;
+  void w.loadURL(target);
+}
+
+/** Accepts only same-server absolute API paths; rejects origins and schemes. */
+function safeApiPath(value: unknown): string | null {
+  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) {
+    return null;
+  }
+  if (value.includes('\\') || value.includes('\u0000') || value.includes('://')) {
+    return null;
+  }
+  return value;
+}
+
+/** IPC surface used by the native renderer for auth and data access. */
+function registerRendererApi(): void {
+  ipcMain.handle('server:info', (event) => {
+    if (!isTrustedSender(event)) {
+      return { url: '' };
+    }
+    return { url: currentUrl };
+  });
+
+  ipcMain.handle('auth:identity', async (event): Promise<Identity | null> => {
+    if (!isRendererSender(event) || !session) {
+      return null;
+    }
+    return session.identity();
+  });
+
+  ipcMain.handle('auth:login', async (event, payload: unknown): Promise<LoginResult> => {
+    if (!isRendererSender(event) || !session) {
+      return { ok: false, error: '桌面渲染层未初始化' };
+    }
+    const data = (payload ?? {}) as { username?: unknown; secret?: unknown };
+    const username = typeof data.username === 'string' ? data.username.trim() : '';
+    const secret = typeof data.secret === 'string' ? data.secret : '';
+    if (username === '' || secret === '' || username.length > 128 || secret.length > 512) {
+      return { ok: false, error: '请输入用户名和密码' };
+    }
+    return session.login(username, secret);
+  });
+
+  ipcMain.handle('auth:logout', async (event): Promise<{ ok: boolean }> => {
+    if (!isRendererSender(event) || !session) {
+      return { ok: false };
+    }
+    await session.logout();
+    return { ok: true };
+  });
+
+  ipcMain.handle(
+    'api:request',
+    async (event, payload: unknown) => {
+      if (!isRendererSender(event) || !session) {
+        return { status: 0, json: { error: 'forbidden' } };
+      }
+      const data = (payload ?? {}) as { path?: unknown; method?: unknown; body?: unknown };
+      const requestPath = safeApiPath(data.path);
+      if (!requestPath) {
+        return { status: 0, json: { error: 'invalid_path' } };
+      }
+      const method =
+        typeof data.method === 'string' && /^(GET|POST|PUT|PATCH|DELETE)$/i.test(data.method)
+          ? data.method.toUpperCase()
+          : 'GET';
+      try {
+        return await session.api(requestPath, { method, body: data.body });
+      } catch (error) {
+        return {
+          status: 0,
+          json: { error: 'network_error', message: describeError(error).message },
+        };
+      }
+    },
+  );
+
+  ipcMain.handle('web:open', (event, pagePath: unknown): boolean => {
+    if (!isTrustedSender(event)) {
+      return false;
+    }
+    openWebPage(typeof pagePath === 'string' ? pagePath : '/');
+    return true;
+  });
+}
+
 /**
  * Central-server liveness probe.
  *
@@ -499,8 +674,12 @@ async function switchServer(): Promise<void> {
     writeClientConfig(userDataDir, serverUrl);
     remoteServerUrl = serverUrl;
     currentUrl = serverUrl;
+    session?.setServerUrl(serverUrl);
+    if (webWin && !webWin.isDestroyed()) {
+      webWin.close();
+    }
     migrateLoginItem(serverUrl);
-    await win?.loadURL(serverUrl);
+    await loadRenderer();
     showWindow();
   } catch (error) {
     recordCrash({ kind: 'switch-server', message: describeError(error).message });
@@ -558,7 +737,9 @@ async function main(): Promise<void> {
   win = createWindow();
   createTray();
   initUpdater();
-  await win.loadURL(serverUrl);
+  session = new ServerSession(serverUrl);
+  registerRendererApi();
+  await loadRenderer();
 }
 
 // Single-instance lock: a second launch focuses the existing window instead of

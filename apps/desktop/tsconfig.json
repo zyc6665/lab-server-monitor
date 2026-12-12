@@ -7,9 +7,19 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
-    "types": ["node"],
-    "noEmit": true
+    "types": [
+      "node"
+    ],
+    "noEmit": true,
+    "jsx": "react-jsx"
   },
-  "include": ["src/**/*.ts"],
-  "exclude": ["electron", "test-unit", "node_modules"]
+  "include": [
+    "src/**/*.ts",
+    "src/renderer/**/*.tsx"
+  ],
+  "exclude": [
+    "electron",
+    "test-unit",
+    "node_modules"
+  ]
 }
