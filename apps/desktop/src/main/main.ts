@@ -53,12 +53,14 @@ import {
 } from './api-client';
 import {
   fingerprintFromPem,
+  forgetCertificate,
+  listCertificates,
   loadTrustStore,
   rememberCertificate,
   saveTrustStore,
   trustedFingerprint,
 } from './cert-trust';
-import type { Identity, LoginResult } from '../shared/types';
+import type { Identity, LoginResult, TrustedCertificateView } from '../shared/types';
 
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -572,6 +574,23 @@ function registerRendererApi(): void {
     }
     openWebPage(typeof pagePath === 'string' ? pagePath : '/');
     return true;
+  });
+
+  ipcMain.handle('trust:list', (event): TrustedCertificateView[] => {
+    if (!isTrustedSender(event)) {
+      return [];
+    }
+    return listCertificates(loadTrustStore(userDataDir));
+  });
+
+  // Forgetting a certificate is always safe: the next connection to that server
+  // simply asks for confirmation again.
+  ipcMain.handle('trust:forget', (event, origin: unknown): boolean => {
+    if (!isTrustedSender(event) || typeof origin !== 'string' || origin === '') {
+      return false;
+    }
+    const store = forgetCertificate(loadTrustStore(userDataDir), origin);
+    return saveTrustStore(userDataDir, store);
   });
 }
 

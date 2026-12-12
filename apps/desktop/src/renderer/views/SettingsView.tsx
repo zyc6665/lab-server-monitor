@@ -1,0 +1,188 @@
+/**
+ * Client settings: the certificates this client trusts and a way to forget one.
+ *
+ * Forgetting is deliberately easy to reach and hard to trigger by accident: the
+ * row asks for a second click, and the panel spells out that the next connection
+ * will prompt again.
+ */
+import { useCallback, useEffect, useState } from 'react';
+import type { TrustedCertificateView } from '../../shared/types';
+import { bridge, formatTime } from '../bridge';
+import { Card, EmptyRow, ErrorBanner, Loading, Pill } from '../components';
+
+/**
+ * Renders a stored fingerprint as colon-separated uppercase pairs, grouped in
+ * four blocks of eight bytes so the value stays readable when it wraps.
+ */
+export function displayFingerprint(value: string): string {
+  const hex = value.replace(/[^0-9a-fA-F]/g, '').toUpperCase();
+  const pairs: string[] = [];
+  for (let index = 0; index + 1 < hex.length; index += 2) {
+    pairs.push(hex.slice(index, index + 2));
+  }
+  const blocks: string[] = [];
+  for (let index = 0; index < pairs.length; index += 8) {
+    blocks.push(pairs.slice(index, index + 8).join(':'));
+  }
+  return blocks.join(' ');
+}
+
+/** Shortens an ISO timestamp to a date, keeping invalid values as-is. */
+function formatDate(value: string): string {
+  if (value === '') return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleDateString('zh-CN');
+}
+
+export function SettingsView(props: {
+  currentOrigin: string;
+  onClose(): void;
+}): React.JSX.Element {
+  const [certificates, setCertificates] = useState<TrustedCertificateView[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmed, setConfirmed] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const load = useCallback(async (): Promise<void> => {
+    try {
+      const rows = await bridge().api.trustedCertificates();
+      setCertificates(rows);
+      setError(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '无法读取已信任的证书');
+      setCertificates([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function forget(origin: string): Promise<void> {
+    setBusy(true);
+    try {
+      const ok = await bridge().api.forgetCertificate(origin);
+      if (!ok) {
+        setError('删除失败，请重试');
+        return;
+      }
+      setNotice(
+        origin === props.currentOrigin
+          ? '已忘记当前服务器的证书，下次连接时会重新确认'
+          : '已忘记该服务器的证书',
+      );
+      setConfirmed(null);
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '删除失败，请重试');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const rows = certificates ?? [];
+
+  return (
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="客户端设置">
+      <div className="modal">
+        <div className="modal-head">
+          <div>
+            <h1>客户端设置</h1>
+            <p className="modal-sub">本机保存的连接与证书信任</p>
+          </div>
+          <button type="button" className="btn-secondary" onClick={props.onClose}>关闭</button>
+        </div>
+
+        {error ? <ErrorBanner message={error} onRetry={() => void load()} /> : null}
+        {notice ? <p className="settings-notice" role="status">{notice}</p> : null}
+
+        <Card title="已信任的服务器证书" hint={`${rows.length} 项`}>
+          <p className="settings-note">
+            首次连接自签名 HTTPS 服务器时，客户端会显示证书指纹并请你确认；
+            确认后按指纹钉住。忘记后，下次连接该服务器会重新询问。
+          </p>
+          {certificates === null ? (
+            <Loading />
+          ) : (
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>服务器</th>
+                    <th>证书主体</th>
+                    <th>SHA-256 指纹</th>
+                    <th>有效期至</th>
+                    <th>信任时间</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.length === 0 ? (
+                    <EmptyRow colSpan={6} text="还没有已信任的证书，首次连接时会自动询问" />
+                  ) : (
+                    rows.map((row) => {
+                      const isCurrent = row.origin === props.currentOrigin;
+                      const awaiting = confirmed === row.origin;
+                      return (
+                        <tr key={row.origin} data-origin={row.origin}>
+                          <td className="cell-strong">
+                            {row.origin}
+                            {isCurrent ? <span className="cell-sub">当前连接的服务器</span> : null}
+                          </td>
+                          <td className="cell-muted">{row.subject || '—'}</td>
+                          <td className="cell-fingerprint" title={row.fingerprint256}>
+                            {displayFingerprint(row.fingerprint256)}
+                          </td>
+                          <td className="cell-muted">{formatDate(row.validTo)}</td>
+                          <td className="cell-muted">{formatTime(row.trustedAt)}</td>
+                          <td className="row-actions">
+                            {awaiting ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className="btn-danger"
+                                  disabled={busy}
+                                  onClick={() => void forget(row.origin)}
+                                >
+                                  确认忘记
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-link"
+                                  disabled={busy}
+                                  onClick={() => setConfirmed(null)}
+                                >
+                                  取消
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn-link btn-link-danger"
+                                disabled={busy}
+                                onClick={() => setConfirmed(row.origin)}
+                              >
+                                忘记
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+
+        <p className="settings-foot">
+          <Pill text="安全提示" tone="muted" />
+          如果你没有更换过服务器证书，却看到指纹变化，请先取消连接并检查网络或被中间人劫持的可能。
+        </p>
+      </div>
+    </div>
+  );
+}

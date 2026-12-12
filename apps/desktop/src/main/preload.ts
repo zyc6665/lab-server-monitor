@@ -37,6 +37,8 @@ const api = {
     ipcRenderer.invoke('api:request', { path: requestPath, ...(init ?? {}) }),
   serverInfo: () => ipcRenderer.invoke('server:info'),
   openWebPage: (pagePath: string) => ipcRenderer.invoke('web:open', pagePath),
+  trustedCertificates: () => ipcRenderer.invoke('trust:list'),
+  forgetCertificate: (origin: string) => ipcRenderer.invoke('trust:forget', origin),
 };
 
 

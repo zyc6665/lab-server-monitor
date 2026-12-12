@@ -123,6 +123,25 @@ export function rememberCertificate(
   };
 }
 
+/** One remembered certificate together with the origin it belongs to. */
+export interface TrustedCertificateEntry extends TrustedCertificate {
+  origin: string;
+}
+
+/** Lists remembered certificates, most recently trusted first. */
+export function listCertificates(store: TrustStore): TrustedCertificateEntry[] {
+  return Object.entries(store.origins)
+    .map(([origin, cert]) => ({ origin, ...cert }))
+    .sort((a, b) => {
+      const left = Date.parse(a.trustedAt);
+      const right = Date.parse(b.trustedAt);
+      if (Number.isFinite(left) && Number.isFinite(right) && left !== right) {
+        return right - left;
+      }
+      return a.origin.localeCompare(b.origin);
+    });
+}
+
 /** Drops the remembered certificate for one origin. */
 export function forgetCertificate(store: TrustStore, origin: string): TrustStore {
   const origins = { ...store.origins };

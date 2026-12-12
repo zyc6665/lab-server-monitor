@@ -5,7 +5,7 @@
  * main process proxies with the session cookie. The renderer has no network
  * access of its own (CSP `connect-src 'none'`).
  */
-import type { ApiResult, Identity, LoginResult } from '../shared/types';
+import type { ApiResult, Identity, LoginResult, TrustedCertificateView } from '../shared/types';
 
 /** The bridge exposed by `src/main/preload.ts`. */
 export interface DesktopBridge {
@@ -19,6 +19,8 @@ export interface DesktopBridge {
     request(path: string, init?: { method?: string; body?: unknown }): Promise<ApiResult>;
     serverInfo(): Promise<{ url: string }>;
     openWebPage(path: string): Promise<boolean>;
+    trustedCertificates(): Promise<TrustedCertificateView[]>;
+    forgetCertificate(origin: string): Promise<boolean>;
   };
   checkForUpdate?(force?: boolean): Promise<unknown>;
   onUpdateStatus?(callback: (payload: unknown) => void): () => void;

@@ -28,6 +28,19 @@ export interface ApiResult {
   json: unknown;
 }
 
+/** One remembered server certificate, as listed in the client settings. */
+export interface TrustedCertificateView {
+  /** Server origin, e.g. `https://202.119.189.234:18443`. */
+  origin: string;
+  /** SHA-256 fingerprint: lowercase hex, no separators. */
+  fingerprint256: string;
+  subject: string;
+  issuer: string;
+  validTo: string;
+  /** ISO timestamp of when the user accepted it. */
+  trustedAt: string;
+}
+
 /** Login outcome returned by the `auth:login` IPC channel. */
 export interface LoginResult {
   ok: boolean;

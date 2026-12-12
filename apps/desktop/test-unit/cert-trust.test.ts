@@ -13,6 +13,7 @@ import {
   emptyTrustStore,
   fingerprintFromPem,
   forgetCertificate,
+  listCertificates,
   loadTrustStore,
   rememberCertificate,
   saveTrustStore,
@@ -95,6 +96,15 @@ describe('trust store', () => {
     store = forgetCertificate(store, 'https://a:1');
     expect(trustedFingerprint(store, 'https://a:1')).toBeNull();
     expect(trustedFingerprint(store, 'https://b:2')).toBe('aa'.repeat(32));
+  });
+
+  it('lists certificates newest first with their origin', () => {
+    let store = rememberCertificate(emptyTrustStore(), 'https://a:1', info({ fingerprint256: 'aa'.repeat(32) }), new Date('2026-01-01T00:00:00Z'));
+    store = rememberCertificate(store, 'https://b:2', info({ fingerprint256: 'bb'.repeat(32) }), new Date('2026-05-01T00:00:00Z'));
+    const rows = listCertificates(store);
+    expect(rows.map((row) => row.origin)).toEqual(['https://b:2', 'https://a:1']);
+    expect(rows[0]?.fingerprint256).toBe('bb'.repeat(32));
+    expect(listCertificates(emptyTrustStore())).toEqual([]);
   });
 
   it('falls back to an empty store for malformed files', () => {

@@ -34,6 +34,19 @@ describe('renderer preload wiring', () => {
     expect(main).toContain('Notification.isSupported()');
   });
 
+  it('exposes the trusted-certificate settings channels', () => {
+    const preload = read('src/main/preload.ts');
+    expect(preload).toContain("ipcRenderer.invoke('trust:list'");
+    expect(preload).toContain("ipcRenderer.invoke('trust:forget'");
+    expect(preload).toContain('trustedCertificates:');
+    expect(preload).toContain('forgetCertificate:');
+    const main = read('src/main/main.ts');
+    expect(main).toContain("ipcMain.handle('trust:list'");
+    expect(main).toContain("ipcMain.handle('trust:forget'");
+    expect(main).toContain('listCertificates(loadTrustStore(userDataDir))');
+    expect(main).toContain('forgetCertificate(loadTrustStore(userDataDir), origin)');
+  });
+
   it('preload exposes the desktopBridge updater API used by settings-update.js', () => {
     const preload = read('src/main/preload.ts');
     expect(preload).toContain("exposeInMainWorld('desktopBridge'");

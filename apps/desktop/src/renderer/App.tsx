@@ -8,6 +8,7 @@ import { AdminHome } from './views/AdminHome';
 import { LoginView } from './views/LoginView';
 import { MemberHome } from './views/MemberHome';
 import { OperatorHome } from './views/OperatorHome';
+import { SettingsView } from './views/SettingsView';
 
 type Phase = 'loading' | 'login' | 'ready' | 'broken';
 
@@ -16,6 +17,7 @@ export function App(): React.JSX.Element {
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [serverUrl, setServerUrl] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => {
     if (!hasBridge()) return;
@@ -76,6 +78,14 @@ export function App(): React.JSX.Element {
   return (
     <div className="app-shell">
       <TitleBar serverUrl={serverUrl || '未连接'}>
+        <button
+          type="button"
+          className="btn-link"
+          title="查看已信任的服务器证书"
+          onClick={() => setSettingsOpen(true)}
+        >
+          设置
+        </button>
         {identity ? (
           <>
             <Pill text={roleLabel(identity)} tone="muted" />
@@ -100,6 +110,19 @@ export function App(): React.JSX.Element {
           )
         ) : null}
       </div>
+
+      {settingsOpen ? (
+        <SettingsView currentOrigin={originOf(serverUrl)} onClose={() => setSettingsOpen(false)} />
+      ) : null}
     </div>
   );
+}
+
+/** Origin of the connected server, or an empty string while unset. */
+function originOf(serverUrl: string): string {
+  try {
+    return serverUrl === '' ? '' : new URL(serverUrl).origin;
+  } catch {
+    return '';
+  }
 }
