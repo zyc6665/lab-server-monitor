@@ -24,6 +24,7 @@ export const USER_MODE_ALLOWED_PATHS: ReadonlySet<string> = new Set([
   '/',
   '/my',
   '/api/my/summary',
+  '/api/auth/me',
   '/settings',
   '/api/settings',
   '/api/settings/monitoring',

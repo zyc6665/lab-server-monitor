@@ -217,6 +217,49 @@ describe('auth routes', () => {
     expect(who.body).toEqual({ username: 'admin' });
   });
 
+  it('reports the signed-in identity and CSRF token at /api/auth/me', async () => {
+    const fresh = freshDb();
+    seedAdmin(fresh, 'admin', CORRECT);
+    createWebUser(fresh.db, {
+      username: 'member',
+      password: NEW_PASSWORD,
+      role: 'viewer',
+    });
+    const app = makeApp(fresh);
+
+    const anonymous = await request(app).get('/api/auth/me');
+    expect(anonymous.status).toBe(401);
+    expect(anonymous.body).toEqual({ error: 'unauthorized' });
+
+    const adminLogin = await request(app)
+      .post('/login')
+      .type('form')
+      .send({ username: 'admin', 'password': CORRECT });
+    const admin = await request(app)
+      .get('/api/auth/me')
+      .set('Cookie', sessionCookieFrom(adminLogin));
+    expect(admin.status).toBe(200);
+    expect(admin.body).toMatchObject({
+      logged_in: true,
+      username: 'admin',
+      role: 'admin',
+      scope: 'all',
+      view_mode: 'admin',
+    });
+    expect(typeof admin.body.csrf_token).toBe('string');
+    expect(admin.body.csrf_token.length).toBeGreaterThan(16);
+
+    const memberLogin = await request(app)
+      .post('/login')
+      .type('form')
+      .send({ username: 'member', 'password': NEW_PASSWORD });
+    const member = await request(app)
+      .get('/api/auth/me')
+      .set('Cookie', sessionCookieFrom(memberLogin));
+    expect(member.status).toBe(200);
+    expect(member.body).toMatchObject({ username: 'member', role: 'viewer', scope: 'self' });
+  });
+
   it('revokes an existing cookie when the account is disabled', async () => {
     const fresh = freshDb();
     seedAdmin(fresh, 'admin', CORRECT);

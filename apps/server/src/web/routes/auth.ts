@@ -28,7 +28,7 @@ import type { Express, Request, Response } from 'express';
 import { createTemplating, type Templating } from '../templating';
 import type { SessionManager } from '../session';
 import { SECRET_ADMIN } from '../../config/secrets';
-import { publicSettings } from '../../config/service';
+import { loadEffectiveSettings, publicSettings } from '../../config/service';
 import { getSecret, setSecret } from '../../storage/secrets';
 import { nowIsoUtc } from '../../storage/time';
 import { dpapiAvailable, protect, unprotect } from '../../storage/dpapi';
@@ -41,6 +41,7 @@ import { LoginRateLimiter, clientIp, isLoopback } from '../security/ratelimit';
 import {
   ensureAdminUser,
   findWebUser,
+  isRole,
   syncAdminCredential,
   verifyWebUser,
 } from '../../auth/users';
@@ -453,10 +454,45 @@ export function registerAuthRoutes(app: Express, deps: AuthRouteDeps): void {
     res.json({ ok: true });
   };
 
+  // --- GET /api/auth/me ---------------------------------------------------
+  /**
+   * Identity probe for the native desktop renderer.
+   *
+   * The Electron client draws its own home screen instead of scraping an HTML
+   * page, so it needs the signed-in role, data scope and the session CSRF token
+   * (the same value the rendered pages expose through their `<meta>` tag).
+   */
+  const sessionInfo = (req: Request, res: Response): void => {
+    const session = sessionOf(req);
+    const data = session.getSession(req);
+    const enabled = authEnabled(req);
+    // With dashboard auth disabled the console is the legacy single-admin
+    // local install: every request is treated as admin, so the native client
+    // must not be parked on a login screen it can never satisfy.
+    if (data?.logged_in !== true && enabled) {
+      res.status(401).json({ error: 'unauthorized' });
+      return;
+    }
+    const role = isRole(data?.role) ? data.role : 'admin';
+    const scope = data?.scope === 'self' || role === 'viewer' ? 'self' : 'all';
+    const monitoring = loadEffectiveSettings(db)['monitoring'] ?? {};
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      logged_in: true,
+      username: typeof data?.username === 'string' ? data.username : 'admin',
+      role,
+      scope,
+      member_id: typeof data?.member_id === 'number' ? data.member_id : null,
+      view_mode: monitoring['mode'] === 'user' ? 'user' : 'admin',
+      csrf_token: session.getCsrfToken(req, res),
+    });
+  };
+
   app.get('/setup', setupGet);
   app.post('/setup', setupPost);
   app.get('/login', loginGet);
   app.post('/login', loginPost);
   app.post('/logout', logoutPost);
+  app.get('/api/auth/me', sessionInfo);
   app.post('/api/settings/password', changePassword);
 }
