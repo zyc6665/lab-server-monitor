@@ -11,6 +11,8 @@ import {
   shouldShowWindow,
   createTrayGuard,
   applyLoginItem,
+  decideSingleInstance,
+  parseLockTarget,
 } from '../src/main/lifecycle';
 
 describe('remote server URL', () => {
@@ -183,5 +185,38 @@ describe('applyLoginItem', () => {
       openAtLogin: false,
       args: ['--start-hidden', '--server-url', 'https://mon.example.com'],
     });
+  });
+});
+
+describe('single-instance lock', () => {
+  it('runs normally when the lock is acquired', () => {
+    expect(decideSingleInstance({ lockAcquired: true, lockPid: null, selfPid: 10 })).toBe(
+      'primary',
+    );
+  });
+
+  it('yields to another live instance', () => {
+    expect(decideSingleInstance({ lockAcquired: false, lockPid: 4242, selfPid: 10 })).toBe(
+      'secondary',
+    );
+  });
+
+  it('falls back to a degraded start when the lock cannot be created', () => {
+    // Restricted tokens cannot create Chromium's symlink-backed lock, so no pid
+    // is readable even though we are the only instance.
+    expect(decideSingleInstance({ lockAcquired: false, lockPid: null, selfPid: 10 })).toBe(
+      'degraded',
+    );
+    expect(decideSingleInstance({ lockAcquired: false, lockPid: 10, selfPid: 10 })).toBe(
+      'degraded',
+    );
+  });
+
+  it('parses the pid out of the lock symlink target', () => {
+    expect(parseLockTarget('DESKTOP-ABC-4242')).toBe(4242);
+    expect(parseLockTarget('host.example.com-7')).toBe(7);
+    expect(parseLockTarget('')).toBeNull();
+    expect(parseLockTarget('no-pid')).toBeNull();
+    expect(parseLockTarget(null)).toBeNull();
   });
 });

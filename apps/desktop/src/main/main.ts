@@ -21,7 +21,7 @@ import {
 } from 'electron';
 import { get as httpGet } from 'node:http';
 import { get as httpsGet } from 'node:https';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readlinkSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -34,6 +34,9 @@ import {
   applyLoginItem,
   resolveRemoteServerUrl,
   isSameOrigin,
+  decideSingleInstance,
+  parseLockTarget,
+  type SingleInstanceRole,
 } from './lifecycle';
 import { readClientConfig, writeClientConfig } from './client-config';
 import { showConnectWindow } from './connect-window';
@@ -59,8 +62,18 @@ let userDataDir = '';
 const START_HIDDEN = startHidden(process.argv);
 
 function initClientDirs(): void {
-  userDataDir = app.getPath('userData');
-  mkdirSync(logsDir(), { recursive: true });
+  try {
+    userDataDir = app.getPath('userData');
+  } catch {
+    userDataDir = '';
+  }
+  // The logs directory is a convenience: a read-only or restricted profile must
+  // not stop the client from starting.
+  try {
+    mkdirSync(logsDir(), { recursive: true });
+  } catch {
+    /* logs stay best-effort */
+  }
 }
 
 function logsDir(): string {
@@ -742,9 +755,44 @@ async function main(): Promise<void> {
   await loadRenderer();
 }
 
+/** Pid recorded in Chromium's single-instance lock symlink, when readable. */
+function readSingletonLockPid(): number | null {
+  try {
+    const lockPath = path.join(app.getPath('userData'), 'SingletonLock');
+    return parseLockTarget(readlinkSync(lockPath));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Take the single-instance lock, tolerating environments where it cannot be
+ * created at all (restricted token: no SeCreateSymbolicLinkPrivilege).
+ */
+function singleInstanceRole(): SingleInstanceRole {
+  let lockAcquired = false;
+  try {
+    lockAcquired = app.requestSingleInstanceLock();
+  } catch {
+    lockAcquired = false;
+  }
+  const role = decideSingleInstance({
+    lockAcquired,
+    lockPid: lockAcquired ? null : readSingletonLockPid(),
+    selfPid: process.pid,
+  });
+  if (role === 'degraded') {
+    // eslint-disable-next-line no-console
+    console.warn(
+      '[single-instance] 单实例锁不可用（受限令牌或残留锁），以单窗口模式继续启动',
+    );
+  }
+  return role;
+}
+
 // Single-instance lock: a second launch focuses the existing window instead of
 // opening another client.
-if (!app.requestSingleInstanceLock()) {
+if (singleInstanceRole() === 'secondary') {
   app.quit();
 } else {
   installCrashHandlers();

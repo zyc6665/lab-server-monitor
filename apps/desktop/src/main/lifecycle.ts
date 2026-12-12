@@ -266,3 +266,54 @@ export function applyLoginItem(
 ): void {
   app.setLoginItemSettings({ openAtLogin, args: buildLoginItemArgs(serverUrl) });
 }
+
+/**
+ * Roll of this process when taking the single-instance lock.
+ *
+ * - `primary`: we own the lock and behave normally.
+ * - `secondary`: another live instance owns it — focus it and exit.
+ * - `degraded`: the lock could not be taken although no live instance owns it.
+ */
+export type SingleInstanceRole = 'primary' | 'secondary' | 'degraded';
+
+/**
+ * Decide how to run given the outcome of `app.requestSingleInstanceLock()`.
+ *
+ * Electron backs the lock with a symlink under `userData` on Windows. A
+ * restricted token (sandbox, or an account without
+ * SeCreateSymbolicLinkPrivilege) cannot create symlinks, so the call returns
+ * `false` and Chromium logs "Lock file can not be created: Access is denied"
+ * even though this is the only instance — the client would then quit without
+ * ever showing a window. When the lock path names no live process we therefore
+ * fall back to `degraded` and start anyway.
+ */
+export function decideSingleInstance(input: {
+  lockAcquired: boolean;
+  lockPid: number | null;
+  selfPid: number;
+}): SingleInstanceRole {
+  if (input.lockAcquired) {
+    return 'primary';
+  }
+  const pid = input.lockPid;
+  if (pid !== null && Number.isInteger(pid) && pid > 0 && pid !== input.selfPid) {
+    return 'secondary';
+  }
+  return 'degraded';
+}
+
+/**
+ * Extract the pid from Chromium's `<hostname>-<pid>` lock symlink target.
+ * Returns `null` for anything unexpected so callers can fall back safely.
+ */
+export function parseLockTarget(target: string | null | undefined): number | null {
+  if (typeof target !== 'string') {
+    return null;
+  }
+  const match = /-(\d+)\s*$/.exec(target);
+  if (!match) {
+    return null;
+  }
+  const pid = Number.parseInt(match[1], 10);
+  return Number.isInteger(pid) && pid > 0 ? pid : null;
+}
