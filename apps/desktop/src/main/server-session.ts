@@ -8,6 +8,7 @@
  */
 import type { ApiResult, Identity } from '../shared/types';
 import { ApiError, CookieJar, httpRequest, type HttpRequestOptions, type TlsTrust } from './api-client';
+import { EventFeed, originOf, type EventFeedState, type FeedEvent } from './events';
 
 /** Login outcome and the identity resolved afterwards. */
 export interface LoginOutcome {
@@ -56,6 +57,28 @@ export class ServerSession {
   /** Last identity resolved from `/api/auth/me` (renderer boot fallback). */
   get identityCache(): Identity | null {
     return this.cached;
+  }
+
+  /**
+   * Opens the authenticated event stream for this session.
+   *
+   * The caller gets a stop function; the feed reconnects by itself. Without a
+   * login cookie the server refuses the stream, so this is only started once an
+   * identity exists.
+   */
+  events(handlers: {
+    onEvent: (event: FeedEvent) => void;
+    onState: (state: EventFeedState) => void;
+  }): () => void {
+    const feed = new EventFeed({
+      baseUrl: this.baseUrl,
+      cookieHeader: () => this.jar.header(),
+      fingerprint: this.trust?.fingerprintFor(originOf(this.baseUrl)) ?? null,
+      onEvent: handlers.onEvent,
+      onState: handlers.onState,
+    });
+    feed.start();
+    return () => feed.stop();
   }
 
   /** Points the session at another server and forgets every cookie. */

@@ -22,6 +22,11 @@ export interface DesktopBridge {
     trustedCertificates(): Promise<TrustedCertificateView[]>;
     forgetCertificate(origin: string): Promise<boolean>;
   };
+  events?: {
+    onEvent(callback: (payload: unknown) => void): () => void;
+    onState(callback: (payload: unknown) => void): () => void;
+    state?(): Promise<unknown>;
+  };
   checkForUpdate?(force?: boolean): Promise<unknown>;
   onUpdateStatus?(callback: (payload: unknown) => void): () => void;
 }

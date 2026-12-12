@@ -12,6 +12,8 @@ import {
   severityTone,
 } from '../src/renderer/nav';
 import { percentValue } from '../src/renderer/views/HostDetailView';
+import { feedStateLabel } from '../src/renderer/events';
+import { isOverdue } from '../src/renderer/views/OperationsView';
 
 function identity(overrides: Partial<Identity> = {}): Identity {
   return {
@@ -28,10 +30,21 @@ function identity(overrides: Partial<Identity> = {}): Identity {
 
 describe('navigation model', () => {
   it('gives administrators and operators the fleet screens', () => {
-    expect(navItems(identity()).map((item) => item.id)).toEqual(['home', 'alerts', 'hosts', 'tasks']);
+    expect(navItems(identity()).map((item) => item.id)).toEqual([
+      'home',
+      'alerts',
+      'hosts',
+      'tasks',
+      'operations',
+    ]);
     expect(navItems(identity({ role: 'admin' }))[0].label).toBe('待办总览');
     expect(navItems(identity({ role: 'operator' }))[0].label).toBe('集群状态');
     expect(isFleetWide(identity({ role: 'operator' }))).toBe(true);
+  });
+
+  it('offers the operation centre to administrators only', () => {
+    expect(navItems(identity({ role: 'operator' })).map((item) => item.id)).not.toContain('operations');
+    expect(navItems(identity({ role: 'admin' })).at(-1)).toEqual({ id: 'operations', label: '操作中心' });
   });
 
   it('limits self-scoped members to their own server and alerts', () => {
@@ -86,5 +99,23 @@ describe('percentValue', () => {
     expect(percentValue(41)).toBe(41);
     expect(percentValue('—')).toBeNull();
     expect(percentValue(null)).toBeNull();
+  });
+});
+
+describe('operations helpers', () => {
+  it('flags deadlines in the past', () => {
+    expect(isOverdue(null)).toBe(false);
+    expect(isOverdue(undefined)).toBe(false);
+    expect(isOverdue('not-a-date')).toBe(false);
+    expect(isOverdue(new Date(Date.now() + 60_000).toISOString())).toBe(false);
+    expect(isOverdue(new Date(Date.now() - 60_000).toISOString())).toBe(true);
+  });
+});
+
+describe('feed state label', () => {
+  it('describes every connection state', () => {
+    expect(feedStateLabel('open')).toBe('实时已连接');
+    expect(feedStateLabel('connecting')).toBe('正在连接');
+    expect(feedStateLabel('offline')).toBe('实时断开·轮询中');
   });
 });

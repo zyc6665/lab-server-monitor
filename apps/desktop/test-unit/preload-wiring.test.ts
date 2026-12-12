@@ -34,6 +34,17 @@ describe('renderer preload wiring', () => {
     expect(main).toContain('Notification.isSupported()');
   });
 
+  it('exposes the server event stream to the renderer', () => {
+    const preload = read('src/main/preload.ts');
+    expect(preload).toContain("subscribe('events:event'");
+    expect(preload).toContain("subscribe('events:state'");
+    expect(preload).toContain("ipcRenderer.invoke('events:state'");
+    const main = read('src/main/main.ts');
+    expect(main).toContain("broadcast('events:event'");
+    expect(main).toContain('startEventFeed()');
+    expect(main).toContain('stopEventFeed()');
+  });
+
   it('exposes the trusted-certificate settings channels', () => {
     const preload = read('src/main/preload.ts');
     expect(preload).toContain("ipcRenderer.invoke('trust:list'");

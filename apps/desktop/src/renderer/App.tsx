@@ -4,18 +4,30 @@ import type { Identity, LoginResult } from '../shared/types';
 import { bridge, hasBridge } from './bridge';
 import { ErrorBanner, Loading, Pill, TitleBar } from './components';
 import { homeFor, roleLabel } from './home';
-import { isFleetWide, navItems, type Screen } from './nav';
+import { feedStateLabel, useFeedEvents, useFeedState } from './events';
+import { isFleetWide, navItems, severityLabel, severityTone, type Screen } from './nav';
 import { AdminHome } from './views/AdminHome';
 import { AlertsView } from './views/AlertsView';
 import { HostDetailView } from './views/HostDetailView';
 import { HostsView } from './views/HostsView';
 import { LoginView } from './views/LoginView';
 import { MemberHome } from './views/MemberHome';
+import { OperationsView } from './views/OperationsView';
 import { OperatorHome } from './views/OperatorHome';
 import { SettingsView } from './views/SettingsView';
 import { TasksView } from './views/TasksView';
 
 type Phase = 'loading' | 'login' | 'ready' | 'broken';
+
+/** A transient in-app banner for stream events (alerts, task failures). */
+interface Toast {
+  id: number;
+  title: string;
+  text: string;
+  tone: 'danger' | 'warn' | 'muted';
+}
+
+let toastSeq = 0;
 
 export function App(): React.JSX.Element {
   const [phase, setPhase] = useState<Phase>(hasBridge() ? 'loading' : 'broken');
@@ -25,6 +37,28 @@ export function App(): React.JSX.Element {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [screen, setScreen] = useState<Screen>('home');
   const [hostName, setHostName] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const feedState = useFeedState();
+
+  // Alert and task events raise a short in-app banner; the OS notification is
+  // raised by the main process, so this only covers the focused window.
+  useFeedEvents((event) => {
+    if (event.type !== 'alert' && !(event.type === 'task' && event['ok'] === false)) return;
+    const host = typeof event['host'] === 'string' ? event['host'] : '';
+    const name = typeof event['name'] === 'string' ? event['name'] : '';
+    const title =
+      event.type === 'alert'
+        ? `${severityLabel(String(event['severity'] ?? 'info'))} · ${host || '告警'}`
+        : `任务失败 · ${name}`;
+    const text =
+      event.type === 'alert'
+        ? String(event['title'] ?? '')
+        : String(event['error'] ?? '定时任务执行失败');
+    const tone = event.type === 'alert' ? severityTone(String(event['severity'] ?? 'info')) : 'danger';
+    const id = ++toastSeq;
+    setToasts((current) => [...current.slice(-2), { id, title, text, tone }]);
+    setTimeout(() => setToasts((current) => current.filter((toast) => toast.id !== id)), 8_000);
+  });
 
   useEffect(() => {
     if (!hasBridge()) return;
@@ -102,6 +136,14 @@ export function App(): React.JSX.Element {
         >
           设置
         </button>
+        {ready ? (
+          <span
+            className={`feed-pill feed-${feedState}`}
+            title="中心服务事件流：断开时仍每 30 秒轮询，数据不会丢失"
+          >
+            {feedStateLabel(feedState)}
+          </span>
+        ) : null}
         {identity ? (
           <>
             <Pill text={roleLabel(identity)} tone="muted" />
@@ -150,6 +192,15 @@ export function App(): React.JSX.Element {
               <HostsView canManage onOpenHost={openHost} />
             ) : screen === 'tasks' && fleetWide ? (
               <TasksView />
+            ) : screen === 'operations' && identity.role === 'admin' ? (
+              <OperationsView
+                identity={identity}
+                onOpenHost={openHost}
+                onNavigate={(next) => {
+                  setHostName(null);
+                  setScreen(next);
+                }}
+              />
             ) : homeFor(identity) === 'member' ? (
               <MemberHome identity={identity} onOpenHost={openHost} />
             ) : homeFor(identity) === 'operator' ? (
@@ -164,6 +215,17 @@ export function App(): React.JSX.Element {
           ) : null}
         </div>
       </div>
+
+      {toasts.length > 0 ? (
+        <div className="toast-stack" aria-live="polite">
+          {toasts.map((toast) => (
+            <div key={toast.id} className={`toast toast-${toast.tone}`}>
+              <strong>{toast.title}</strong>
+              <span>{toast.text}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
 
       {settingsOpen ? (
         <SettingsView currentOrigin={originOf(serverUrl)} onClose={() => setSettingsOpen(false)} />

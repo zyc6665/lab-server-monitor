@@ -1,6 +1,7 @@
 /** A poll-with-refresh hook shared by every home screen. */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { REFRESH_MS, errorMessage, fetchJson } from './bridge';
+import { useFeedRevision } from './events';
 
 export interface PolledState<T> {
   data: T | null;
@@ -13,7 +14,9 @@ export interface PolledState<T> {
  * Loads `path` immediately, then every `intervalMs`.
  *
  * A failed refresh keeps the last good payload on screen so the operator still
- * sees the previous snapshot while the banner explains the outage.
+ * sees the previous snapshot while the banner explains the outage. The server
+ * event stream bumps a revision that triggers an early refresh, so alerts and
+ * task results appear without waiting for the next tick.
  */
 export function usePolled<T>(path: string, intervalMs = REFRESH_MS): PolledState<T> {
   const [data, setData] = useState<T | null>(null);
@@ -21,6 +24,7 @@ export function usePolled<T>(path: string, intervalMs = REFRESH_MS): PolledState
   const [loading, setLoading] = useState(true);
   const [tick, setTick] = useState(0);
   const alive = useRef(true);
+  const revision = useFeedRevision();
 
   useEffect(() => {
     alive.current = true;
@@ -50,7 +54,7 @@ export function usePolled<T>(path: string, intervalMs = REFRESH_MS): PolledState
       cancelled = true;
       clearInterval(timer);
     };
-  }, [path, intervalMs, tick]);
+  }, [path, intervalMs, tick, revision]);
 
   const reload = useCallback(() => setTick((value) => value + 1), []);
   return { data, error, loading, reload };

@@ -300,7 +300,7 @@ function AlertTableRow(props: {
   );
 }
 
-function AlertDialog(props: {
+export function AlertDialog(props: {
   alertId: number;
   identity: Identity;
   canManage: boolean;

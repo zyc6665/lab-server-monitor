@@ -22,6 +22,7 @@ export interface AlertRow {
   suppressed: number | boolean;
   suppressed_reason: string | null;
   escalated_at: string | null;
+  sla_due_at?: string | null;
   /** Present for self-scoped members only. */
   read_at?: string | null;
 }
@@ -246,4 +247,79 @@ export interface CollectionStatusResponse {
     string,
     { state: 'running' | 'ok' | 'error'; started_at?: string | null; finished_at?: string | null; error?: string | null }
   >;
+}
+
+/** `GET /api/operations` summary counters. */
+export interface OperationsSummary {
+  alerts_active: number;
+  alerts_unassigned: number;
+  alerts_overdue: number;
+  tasks_failed: number;
+  tasks_overdue: number;
+  links_conflict: number;
+  links_unmatched: number;
+  disk_warning: number;
+  disk_critical: number;
+  members_without_login: number;
+}
+
+/** One problem task row in the operation centre. */
+export interface OperationsTaskRow {
+  name: string;
+  schedule: string;
+  running: boolean;
+  last_ok: boolean | null;
+  last_error: string | null;
+  last_finished_at: string | null;
+  next_run_at: string | null;
+  failure_count: number;
+}
+
+/** One server-account link row (conflict / unmatched). */
+export interface OperationsLinkRow {
+  id: number;
+  host: string | null;
+  username: string | null;
+  member_id: number | null;
+  member_name: string | null;
+  status: string;
+  source: string | null;
+  updated_at: string | null;
+}
+
+/** One host with a disk warning or critical mount. */
+export interface OperationsDiskRow {
+  host: string;
+  status: string;
+  warning: number;
+  critical: number;
+  collected_at: string | null;
+}
+
+/** One audit entry in the operation centre's recent list. */
+export interface OperationsAuditRow {
+  id: number;
+  actor: string | null;
+  action: string;
+  target: string | null;
+  ip: string | null;
+  at: string | null;
+  result: string | null;
+}
+
+/** `GET /api/operations` payload. */
+export interface OperationsResponse {
+  generated_at: string;
+  summary: OperationsSummary;
+  alerts: { active_count: number; unassigned_count: number; overdue_count: number; items: AlertRow[] };
+  tasks: { failed_count: number; overdue_count: number; items: OperationsTaskRow[] };
+  accounts: {
+    conflict_count: number;
+    unmatched_count: number;
+    conflicts: OperationsLinkRow[];
+    unmatched: OperationsLinkRow[];
+    members_without_login: number;
+  };
+  disk: { warning: number; critical: number; hosts: OperationsDiskRow[] };
+  recent: { audit: OperationsAuditRow[]; user_operations: Array<Record<string, unknown>> };
 }

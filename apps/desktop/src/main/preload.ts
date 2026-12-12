@@ -56,4 +56,9 @@ contextBridge.exposeInMainWorld('desktopBridge', {
   cancelServerUrl: () => ipcRenderer.invoke('client-config:cancel'),
   api,
   update,
+  events: {
+    onEvent: (callback: (payload: unknown) => void) => subscribe('events:event', callback),
+    onState: (callback: (payload: unknown) => void) => subscribe('events:state', callback),
+    state: () => ipcRenderer.invoke('events:state'),
+  },
 });

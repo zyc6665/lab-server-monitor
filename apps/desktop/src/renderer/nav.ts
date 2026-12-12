@@ -9,7 +9,7 @@ import type { Identity } from '../shared/types';
 import { homeFor } from './home';
 
 /** Top-level screens in the desktop shell. */
-export type Screen = 'home' | 'alerts' | 'hosts' | 'tasks';
+export type Screen = 'home' | 'alerts' | 'hosts' | 'tasks' | 'operations';
 
 /** One item in the navigation rail. */
 export interface NavItem {
@@ -26,12 +26,16 @@ export function navItems(identity: Identity): NavItem[] {
       { id: 'alerts', label: '我的告警' },
     ];
   }
-  return [
+  const items: NavItem[] = [
     { id: 'home', label: kind === 'operator' ? '集群状态' : '待办总览' },
     { id: 'alerts', label: '告警' },
     { id: 'hosts', label: '主机' },
     { id: 'tasks', label: '任务' },
   ];
+  // `/api/operations` is admin-only on the server; operators get the same
+  // information split across the alert, host and task screens.
+  if (kind === 'admin') items.push({ id: 'operations', label: '操作中心' });
+  return items;
 }
 
 /** Whether the identity may see the fleet-wide screens. */

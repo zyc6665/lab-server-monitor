@@ -43,6 +43,7 @@ import { createUpdater, type AutoUpdaterLike, type UpdaterControl } from './upda
 import { loadAppIcon } from './icon';
 import { latestCrashLog, pruneCrashLogs, writeCrashLog, type CrashEntry } from './crash-log';
 import { ServerSession } from './server-session';
+import type { EventFeedState, FeedEvent } from './events';
 import {
   CookieJar,
   formatFingerprint,
@@ -68,6 +69,8 @@ let updater: UpdaterControl | null = null;
 let connectWin: BrowserWindow | null = null;
 let webWin: BrowserWindow | null = null;
 let session: ServerSession | null = null;
+let eventFeedStop: (() => void) | null = null;
+let eventFeedState: EventFeedState = 'offline';
 let quitting = false;
 let shuttingDown = false;
 let connecting = false;
@@ -505,6 +508,76 @@ function safeApiPath(value: unknown): string | null {
   return value;
 }
 
+/** Sends one IPC message to every renderer window. */
+function broadcast(channel: string, payload: unknown): void {
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (window.isDestroyed()) continue;
+    try {
+      window.webContents.send(channel, payload);
+    } catch {
+      // window closed mid-send
+    }
+  }
+}
+
+/**
+ * Desktop notification for an alert event.
+ *
+ * Only fires while the window is in the background; when the user is looking at
+ * the app the alert table updates in place.
+ */
+function notifyAlertEvent(event: FeedEvent): void {
+  if (!Notification.isSupported()) return;
+  if (win && !win.isDestroyed() && win.isFocused()) return;
+  const title = typeof event.title === 'string' ? event.title : '服务器告警';
+  const host = typeof event.host === 'string' ? event.host : '';
+  const severity = typeof event.severity === 'string' ? event.severity : '';
+  const prefix = severity === 'critical' ? '严重' : severity === 'warning' ? '警告' : '提示';
+  new Notification({
+    title: `${prefix}${host ? ` · ${host}` : ''}`,
+    body: title.slice(0, 200),
+  }).show();
+}
+
+/** Opens the event stream for the current session, replacing any old one. */
+function startEventFeed(): void {
+  stopEventFeed();
+  if (!session) return;
+  eventFeedState = 'connecting';
+  broadcast('events:state', { state: eventFeedState });
+  try {
+    eventFeedStop = session.events({
+      onEvent: (event) => {
+        broadcast('events:event', event);
+        if (event.type === 'alert') notifyAlertEvent(event);
+      },
+      onState: (state) => {
+        eventFeedState = state;
+        broadcast('events:state', { state });
+      },
+    });
+  } catch (error) {
+    // eslint-disable-next-line no-console
+    console.warn(`[events] 无法打开事件流：${String(error)}`);
+  }
+}
+
+/** Closes the event stream (logout, server switch, quit). */
+function stopEventFeed(): void {
+  if (eventFeedStop) {
+    try {
+      eventFeedStop();
+    } catch {
+      // already closed
+    }
+    eventFeedStop = null;
+  }
+  if (eventFeedState !== 'offline') {
+    eventFeedState = 'offline';
+    broadcast('events:state', { state: eventFeedState });
+  }
+}
+
 /** IPC surface used by the native renderer for auth and data access. */
 function registerRendererApi(): void {
   ipcMain.handle('server:info', (event) => {
@@ -518,7 +591,10 @@ function registerRendererApi(): void {
     if (!isRendererSender(event) || !session) {
       return null;
     }
-    return session.identity();
+    const identity = await session.identity();
+    if (identity && eventFeedStop === null) startEventFeed();
+    if (!identity) stopEventFeed();
+    return identity;
   });
 
   ipcMain.handle('auth:login', async (event, payload: unknown): Promise<LoginResult> => {
@@ -531,13 +607,16 @@ function registerRendererApi(): void {
     if (username === '' || secret === '' || username.length > 128 || secret.length > 512) {
       return { ok: false, error: '请输入用户名和密码' };
     }
-    return session.login(username, secret);
+    const result = await session.login(username, secret);
+    if (result.ok) startEventFeed();
+    return result;
   });
 
   ipcMain.handle('auth:logout', async (event): Promise<{ ok: boolean }> => {
     if (!isRendererSender(event) || !session) {
       return { ok: false };
     }
+    stopEventFeed();
     await session.logout();
     return { ok: true };
   });
@@ -574,6 +653,13 @@ function registerRendererApi(): void {
     }
     openWebPage(typeof pagePath === 'string' ? pagePath : '/');
     return true;
+  });
+
+  ipcMain.handle('events:state', (event): { state: EventFeedState } => {
+    if (!isTrustedSender(event)) {
+      return { state: 'offline' };
+    }
+    return { state: eventFeedState };
   });
 
   ipcMain.handle('trust:list', (event): TrustedCertificateView[] => {
@@ -834,6 +920,7 @@ async function switchServer(): Promise<void> {
     writeClientConfig(userDataDir, serverUrl);
     remoteServerUrl = serverUrl;
     currentUrl = serverUrl;
+    stopEventFeed();
     session?.setServerUrl(serverUrl);
     if (webWin && !webWin.isDestroyed()) {
       webWin.close();
@@ -900,6 +987,8 @@ async function main(): Promise<void> {
   initUpdater();
   session = new ServerSession(serverUrl, certificateTrust());
   registerRendererApi();
+  // The renderer resolves the stored identity on boot; the stream opens then.
+
   await loadRenderer();
 }
 
@@ -989,6 +1078,7 @@ if (singleInstanceRole() === 'secondary') {
       return;
     }
     shuttingDown = true;
+    stopEventFeed();
     // Remote-only client: no backend to drain. Force the exit so a page
     // `beforeunload` handler cannot cancel 退出/update-install.
     event.preventDefault();
