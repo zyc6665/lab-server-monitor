@@ -37,7 +37,7 @@ import {
 import { SshClient, type SshConnectConfig } from '../collect/ssh-client';
 import type { CommandResult } from '../collect/types';
 import { coerceHostCheckConfig, runHostChecks, type CheckRunner } from '../runtime/availability';
-import { collectHostsNow } from '../runtime/wiring';
+import { collectHostsDetailed } from '../runtime/wiring';
 import { getCollectionStatusRegistry, getCollectionDurations } from '../runtime/collection-status';
 import { createEventBus, type EventBus } from '../runtime/event-bus';
 import { getAllHostSnapshots } from '../storage/hosts';
@@ -463,9 +463,7 @@ export function buildDefaultDeps(db: SqliteDatabase, config: AppConfig): Composi
           timeoutMs: readSshSettings(db).commandTimeoutSec * 1000,
         }),
       prepareHostCheck: (payload: Record<string, unknown>) => coerceHostCheckConfig(payload),
-      collectHosts: async (names: string[]) => {
-        await collectHostsNow(db, config, names);
-      },
+      collectHosts: async (names: string[]) => collectHostsDetailed(db, config, names),
       collectionStatus: (names: string[] | null) =>
         getCollectionStatusRegistry(db).snapshot(names),
     },

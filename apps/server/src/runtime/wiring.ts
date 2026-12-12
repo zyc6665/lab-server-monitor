@@ -724,6 +724,21 @@ function selectServers(config: AppConfig, names: readonly string[] | null): Host
 }
 
 /**
+ * Hosts currently being collected. Guards the periodic `collect` task and the
+ * on-demand `collectHostsNow` path against overlapping cycles on the same host
+ * (which would otherwise clobber each other's {@link CollectionStatusRegistry}
+ * progress). Hosts already in flight are skipped rather than queued twice.
+ */
+const collectingHosts = new Set<string>();
+
+/** Detailed outcome of a collection cycle, used by the manual-collect routes. */
+export interface CollectCycleResult {
+  summary: string;
+  started: string[];
+  skipped: string[];
+}
+
+/**
  * Runs one collection cycle (optionally restricted to `names`) and records
  * per-host lifecycle state in the shared {@link CollectionStatusRegistry}.
  *
@@ -736,15 +751,29 @@ async function runCollectCycle(
   settings: Settings,
   deps: SchedulerWiringDeps,
   names: readonly string[] | null,
-): Promise<string> {
+): Promise<CollectCycleResult> {
   const monitoring = section(settings, 'monitoring');
   const collectHosts = deps.collectAllHosts ?? defaultCollectAllHosts;
   const persist = deps.persistReports ?? defaultPersistReports;
   const registry = getCollectionStatusRegistry(db);
   const cycleStartedAt = Date.now();
 
-  const servers = selectServers(config, names);
+  const requested = selectServers(config, names);
+  const servers = requested.filter((host) => !collectingHosts.has(host.name));
+  const skipped = requested
+    .filter((host) => collectingHosts.has(host.name))
+    .map((host) => host.name);
   const serverNames = servers.map((host) => host.name);
+  if (servers.length === 0) {
+    return {
+      summary: skipped.length > 0
+        ? `skipped ${skipped.length} host(s) already collecting`
+        : 'no hosts to collect',
+      started: [],
+      skipped,
+    };
+  }
+  for (const name of serverNames) collectingHosts.add(name);
   registry.markRunning(serverNames);
 
   try {
@@ -804,11 +833,17 @@ async function runCollectCycle(
     }
 
     await evaluateCollectAlerts(db, config, settings, deps, reports);
-    return `collected ${reports.length} host(s), ${failedReports.length} failed`;
+    return {
+      summary: `collected ${reports.length} host(s), ${failedReports.length} failed`,
+      started: serverNames,
+      skipped,
+    };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     registry.markError(serverNames, message);
     throw error;
+  } finally {
+    for (const name of serverNames) collectingHosts.delete(name);
   }
 }
 
@@ -824,6 +859,22 @@ export async function collectHostsNow(
   names: readonly string[] | null = null,
   deps: SchedulerWiringDeps = {},
 ): Promise<string> {
+  const settings = loadEffectiveSettings(db);
+  const result = await runCollectCycle(db, config, settings, deps, names);
+  return result.summary;
+}
+
+/**
+ * On-demand collection that also reports which hosts were skipped because a
+ * cycle was already collecting them. Used by the manual-collect routes so the
+ * UI can explain that a request merged into an in-flight run.
+ */
+export async function collectHostsDetailed(
+  db: SqliteDatabase,
+  config: AppConfig,
+  names: readonly string[] | null = null,
+  deps: SchedulerWiringDeps = {},
+): Promise<CollectCycleResult> {
   const settings = loadEffectiveSettings(db);
   return runCollectCycle(db, config, settings, deps, names);
 }
@@ -848,7 +899,7 @@ function buildCollectTask(
     get intervalSeconds() {
       return currentIntervalSeconds();
     },
-    run: async () => String(await runCollectCycle(db, config, loadEffectiveSettings(db), deps, null)),
+    run: async () => (await runCollectCycle(db, config, loadEffectiveSettings(db), deps, null)).summary,
   };
 }
 

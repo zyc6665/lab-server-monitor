@@ -137,8 +137,11 @@ export interface HostsRouteDeps {
   collectContainerStats?: (host: HostConfig) => unknown[] | Promise<unknown[]>;
   /** Collection-status provider (`COLLECTION_STATUS_PROVIDER`). */
   collectionStatus?: (names: string[] | null) => Record<string, unknown> | Promise<Record<string, unknown>>;
-  /** Immediate collection callback (`ON_HOSTS_IMPORTED`). */
-  collectHosts?: (names: string[]) => void | Promise<void>;
+  /** Immediate collection callback (`ON_HOSTS_IMPORTED`). May report skipped hosts. */
+  collectHosts?: (names: string[]) =>
+    | void
+    | { skipped?: string[] }
+    | Promise<void | { skipped?: string[] }>;
   /** Triggered after a sudo password is stored (`_request_user_refresh`). */
   requestUserRefresh?: (forceUsage?: boolean) => void;
   /** Reloads the runtime config after a mutation (`_refresh_config`). */
@@ -1207,13 +1210,18 @@ export function registerHostsRoutes(app: Express, deps: HostsRouteDeps): void {
       res.status(409).json({ error: 'collection_unavailable' });
       return;
     }
+    let result: void | { skipped?: string[] } = undefined;
     try {
-      await deps.collectHosts([name]);
+      result = await deps.collectHosts([name]);
     } catch {
       res.status(500).json({ error: 'collection_failed' });
       return;
     }
-    res.json({ ok: true });
+    const body: Record<string, unknown> = { ok: true };
+    if (result && Array.isArray(result.skipped) && result.skipped.length > 0) {
+      body['skipped'] = result.skipped;
+    }
+    res.json(body);
   }));
 
   app.post(routePath(ENDPOINTS.api_collect_saved_hosts), wrap(async (req: Request, res: Response) => {
@@ -1245,12 +1253,17 @@ export function registerHostsRoutes(app: Express, deps: HostsRouteDeps): void {
       res.status(409).json({ error: 'collection_unavailable' });
       return;
     }
+    let result: void | { skipped?: string[] } = undefined;
     try {
-      await deps.collectHosts(selected);
+      result = await deps.collectHosts(selected);
     } catch {
       res.status(500).json({ error: 'collection_failed' });
       return;
     }
-    res.json({ ok: true, count: selected.length });
+    const body: Record<string, unknown> = { ok: true, count: selected.length };
+    if (result && Array.isArray(result.skipped) && result.skipped.length > 0) {
+      body['skipped'] = result.skipped;
+    }
+    res.json(body);
   }));
 }

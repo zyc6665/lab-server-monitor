@@ -16,6 +16,7 @@ import { Scheduler } from '../../src/runtime/scheduler';
 import {
   buildCollectorConfig,
   buildScheduledTasks,
+  collectHostsNow,
   startSchedulerIfConfigured,
   toStorageReport,
   type SchedulerWiringDeps,
@@ -337,6 +338,33 @@ describe('buildScheduledTasks — collect task', () => {
       .prepare('SELECT COUNT(*) AS c FROM host_metrics_history')
       .get() as { c: number };
     expect(metricsCount.c).toBe(1);
+  });
+
+  it('skips hosts already being collected by an in-flight cycle', async () => {
+    const { db } = freshDb();
+    const config = makeConfig([makeHost()]);
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let calls = 0;
+    const deps = inertDeps({
+      collectAllHosts: async () => {
+        calls += 1;
+        await gate;
+        return [hostReport()];
+      },
+      persistReports: () => {},
+    });
+
+    const first = collectHostsNow(db, config, null, deps);
+    // The first cycle registers the host synchronously before its first await.
+    const second = await collectHostsNow(db, config, null, deps);
+    expect(second).toBe('skipped 1 host(s) already collecting');
+    release?.();
+    await expect(first).resolves.toBe('collected 1 host(s), 0 failed');
+    // The overlapping request never re-entered the collector.
+    expect(calls).toBe(1);
   });
 });
 
