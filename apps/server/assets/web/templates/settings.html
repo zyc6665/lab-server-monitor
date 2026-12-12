@@ -192,7 +192,7 @@
     </details>
 
     <div class="section-toolbar">
-      <button class="primary-button" id="wizard-open-button" {% if not settings.writable %}disabled{% endif %}>连接向导</button>
+      <button class="primary-button" id="wizard-open-button" {% if not settings.writable %}disabled{% endif %}>连接向导（推荐）</button>
       <button class="secondary-button" id="ssh-config-open-button" {% if not settings.writable %}disabled{% endif %}>从 SSH 配置读取</button>
       <button class="secondary-button" id="import-open-button" {% if not settings.writable %}disabled{% endif %}>批量导入</button>
       <button class="secondary-button" id="test-batch-button" {% if not settings.writable %}disabled{% endif %}>批量测试连接</button>
@@ -244,79 +244,104 @@
       </table>
     </div>
 
-    <button class="secondary-button" id="add-host-button" {% if not settings.writable %}disabled{% endif %}>新增主机</button>
+    <button class="secondary-button" id="add-host-button" {% if not settings.writable %}disabled{% endif %}>手动添加主机</button>
 
-    <form id="host-form" class="settings-form" hidden>
+    <form id="host-form" class="settings-form host-form" hidden>
       <h3 id="host-form-title">新增主机</h3>
-      <div class="settings-grid">
-        <label class="field"><span>名称（唯一）</span><input data-host-field="name" required></label>
-        <label class="field"><span>地址 / IP</span><input data-host-field="host" required></label>
-        <label class="field"><span>端口</span><input type="number" data-host-field="port" value="22" min="1" max="65535"></label>
-        <label class="field"><span>登录用户</span><input data-host-field="username" required></label>
-        <label class="field"><span>认证方式</span>
-          <select data-host-field="auth_type">
-            <option value="key">SSH 私钥</option>
-            <option value="password">密码</option>
-          </select>
-        </label>
-        <label class="field"><span>容量监控目录（逗号分隔）</span><input data-host-field="disk_mounts" value="/, /data"></label>
-        <label class="field key-only"><span>私钥路径（本机已有文件，可选）</span><input data-host-field="key_path" placeholder="C:/Users/你/.ssh/id_ed25519"></label>
-        <label class="field key-only"><span>私钥内容（粘贴，可选）</span><textarea data-host-field="private_key" rows="4" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea></label>
-        <label class="field key-only"><span>私钥口令（可选，留空表示不改）</span><input type="password" data-host-field="passphrase" autocomplete="new-password"></label>
-        <label class="field password-only"><span>SSH 密码（留空表示不改）</span><input type="password" data-host-field="password" autocomplete="new-password"></label>
-        <label class="field"><span>标签（逗号分隔，可选）</span><input data-host-field="tags"></label>
-        <label class="field"><span>分组（默认“未分组”）</span><input data-host-field="group" placeholder="未分组"></label>
-        <label class="field"><span>负责人（可选）</span><input data-host-field="owner"></label>
-        <label class="field"><span>位置（可选）</span><input data-host-field="location"></label>
-        <label class="field span-2"><span>备注（可选）</span><textarea data-host-field="notes" rows="2"></textarea></label>
-        <label class="field"><span>sudo 密码（留空表示不改）</span><input type="password" data-host-field="sudo_password" autocomplete="new-password"></label>
-        <div class="field"><span>sudo 密码状态</span><p class="hint" id="host-sudo-state">未配置</p></div>
-        <label class="check-row span-2"><input type="checkbox" data-host-field="clear_sudo_password"> 清除 sudo 密码</label>
-      </div>
+      <p class="form-subtitle">填地址、登录用户和凭据就能开始监控，其余项都可以留空。保存后会先跑一次采集，检查项和阈值可以之后在主机详情里补。</p>
 
-      <div class="checks-editor" id="host-checks">
-        <div class="checks-editor-header">
-          <h4>服务检查</h4>
-          <button type="button" class="secondary-button" id="add-check-button">添加检查</button>
+      <div class="form-section">
+        <h4 class="form-section-title">连接信息</h4>
+        <div class="settings-grid">
+          <label class="field"><span>地址 / IP</span><input data-host-field="host" required placeholder="10.0.0.10"></label>
+          <label class="field"><span>登录用户</span><input data-host-field="username" required placeholder="root"></label>
+          <label class="field"><span>名称（留空自动用地址）</span><input data-host-field="name" placeholder="可留空"></label>
+          <label class="field"><span>端口</span><input type="number" data-host-field="port" value="22" min="1" max="65535"></label>
+          <label class="field"><span>认证方式</span>
+            <select data-host-field="auth_type">
+              <option value="key">SSH 私钥</option>
+              <option value="password">密码</option>
+            </select>
+          </label>
+          <label class="field"><span>容量监控目录（逗号分隔）</span><input data-host-field="disk_mounts" value="/, /data"></label>
+          <label class="field key-only"><span>私钥路径（本机已有文件）</span><input data-host-field="key_path" placeholder="C:/Users/你/.ssh/id_ed25519"></label>
+          <label class="field key-only"><span>私钥口令（可选）</span><input type="password" data-host-field="passphrase" autocomplete="new-password"></label>
+          <label class="field key-only span-2"><span>或直接粘贴私钥内容</span><textarea data-host-field="private_key" rows="3" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea></label>
+          <label class="field password-only"><span>SSH 密码</span><input type="password" data-host-field="password" autocomplete="new-password"></label>
         </div>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr><th>名称</th><th>类型</th><th>目标</th><th>超时（秒）</th><th>期望值</th><th>启用</th><th>操作</th></tr>
-            </thead>
-            <tbody id="host-checks-body"></tbody>
-          </table>
+        <p class="hint key-only">已保存的密钥不会回显；编辑时留空表示沿用原凭据。</p>
+        <p class="hint password-only">已保存的密码不会回显；编辑时留空表示沿用原凭据。</p>
+      </div>
+
+      <details class="form-advanced" id="host-advanced">
+        <summary>
+          <span>高级设置（可选）</span>
+          <span class="advanced-hint muted small">分组、负责人、sudo、账号监控、告警阈值、服务检查</span>
+          <span class="advanced-count" id="host-advanced-count" hidden></span>
+        </summary>
+
+        <div class="form-section">
+          <h4 class="form-section-title">分组与备注</h4>
+          <div class="settings-grid">
+            <label class="field"><span>分组</span><input data-host-field="group" placeholder="未分组"></label>
+            <label class="field"><span>负责人</span><input data-host-field="owner"></label>
+            <label class="field"><span>位置</span><input data-host-field="location"></label>
+            <label class="field"><span>标签（逗号分隔）</span><input data-host-field="tags"></label>
+            <label class="field span-2"><span>备注</span><textarea data-host-field="notes" rows="2"></textarea></label>
+          </div>
         </div>
-        <p class="hint">类型支持 tcp / http / process / service；期望值为 HTTP 状态码（如 200 或 200-299），留空表示只要命令成功。</p>
-      </div>
-      <p class="form-status" id="host-checks-status"></p>
 
-      <h4>服务器用户监控</h4>
-      <div class="settings-grid">
-        <label class="field span-2"><span>用户监控（仅采集普通账号，只读）</span>
-          <select data-host-field="user_monitoring">
-            <option value="">继承全局设置</option>
-            <option value="true">启用</option>
-            <option value="false">停用</option>
-          </select>
-        </label>
-        <label class="check-row span-2"><input type="checkbox" data-host-field="allow_user_write">
-          允许在这台主机上执行账号写操作（新建账号 / 重置密码 / 加 docker 组 / 建 data 目录）</label>
-        <p class="hint span-2">需要同时满足：全局“允许账号写操作”已开启、本机此开关打开、且已保存 sudo 密码。</p>
-      </div>
+        <div class="form-section">
+          <h4 class="form-section-title">sudo 与账号监控</h4>
+          <div class="settings-grid">
+            <label class="field"><span>sudo 密码（留空表示不改）</span><input type="password" data-host-field="sudo_password" autocomplete="new-password"></label>
+            <div class="field"><span>sudo 密码状态</span><p class="hint" id="host-sudo-state">未配置</p></div>
+            <label class="field"><span>用户监控（只读采集普通账号）</span>
+              <select data-host-field="user_monitoring">
+                <option value="">继承全局设置</option>
+                <option value="true">启用</option>
+                <option value="false">停用</option>
+              </select>
+            </label>
+            <label class="check-row span-2"><input type="checkbox" data-host-field="clear_sudo_password"> 清除已保存的 sudo 密码</label>
+            <label class="check-row span-2"><input type="checkbox" data-host-field="allow_user_write">
+              允许在这台主机上执行账号写操作（新建账号 / 重置密码 / 加 docker 组 / 建 data 目录）</label>
+            <p class="hint span-2">账号写操作需要同时满足：全局开关已开启、本机此开关打开、且已保存 sudo 密码。</p>
+          </div>
+        </div>
 
-      <h4>告警规则（留空表示继承全局）</h4>
-      <div class="settings-grid">
-        <label class="field"><span>CPU 阈值 %</span><input type="number" min="1" max="100" step="0.1" data-host-field="alert_cpu_percent"></label>
-        <label class="field"><span>内存阈值 %</span><input type="number" min="1" max="100" step="0.1" data-host-field="alert_memory_percent"></label>
-        <label class="field"><span>磁盘阈值 %</span><input type="number" min="1" max="100" step="0.1" data-host-field="alert_disk_percent"></label>
-        <label class="field"><span>GPU 显存阈值 %</span><input type="number" min="1" max="100" step="0.1" data-host-field="alert_gpu_memory_percent"></label>
-        <label class="field"><span>磁盘温度阈值 ℃</span><input type="number" min="1" max="120" step="0.1" data-host-field="alert_disk_temperature_c"></label>
-        <label class="field"><span>连续异常周期数</span><input type="number" min="1" max="10" step="1" data-host-field="alert_consecutive_periods"></label>
-      </div>
+        <div class="form-section">
+          <h4 class="form-section-title">告警阈值（留空继承全局）</h4>
+          <div class="settings-grid">
+            <label class="field"><span>CPU %</span><input type="number" min="1" max="100" step="0.1" data-host-field="alert_cpu_percent"></label>
+            <label class="field"><span>内存 %</span><input type="number" min="1" max="100" step="0.1" data-host-field="alert_memory_percent"></label>
+            <label class="field"><span>磁盘 %</span><input type="number" min="1" max="100" step="0.1" data-host-field="alert_disk_percent"></label>
+            <label class="field"><span>GPU 显存 %</span><input type="number" min="1" max="100" step="0.1" data-host-field="alert_gpu_memory_percent"></label>
+            <label class="field"><span>磁盘温度 ℃</span><input type="number" min="1" max="120" step="0.1" data-host-field="alert_disk_temperature_c"></label>
+            <label class="field"><span>连续异常周期数</span><input type="number" min="1" max="10" step="1" data-host-field="alert_consecutive_periods"></label>
+          </div>
+        </div>
 
-      <p class="hint key-only">已配置的密钥不会显示原文；留空表示沿用已保存的凭据。</p>
-      <p class="hint password-only">已配置的密码不会显示原文；留空表示沿用已保存的凭据。</p>
+        <div class="form-section">
+          <h4 class="form-section-title">服务检查</h4>
+          <div class="checks-editor" id="host-checks">
+            <div class="checks-editor-header">
+              <span class="hint">tcp / http / process / service；期望值填 HTTP 状态码（如 200 或 200-299），留空表示命令成功即可。</span>
+              <button type="button" class="secondary-button" id="add-check-button">添加检查</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr><th>名称</th><th>类型</th><th>目标</th><th>超时（秒）</th><th>期望值</th><th>启用</th><th>操作</th></tr>
+                </thead>
+                <tbody id="host-checks-body"></tbody>
+              </table>
+            </div>
+          </div>
+          <p class="form-status" id="host-checks-status"></p>
+        </div>
+      </details>
+
       <div class="form-actions">
         <button type="button" class="primary-button" id="save-host-button" {% if not settings.writable %}disabled{% endif %}>保存主机</button>
         <button type="button" class="secondary-button" id="test-ssh-button" {% if not settings.writable %}disabled{% endif %}>测试 SSH 连接</button>

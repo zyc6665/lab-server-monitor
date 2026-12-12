@@ -720,6 +720,42 @@
     return hasValue ? rules : null;
   }
 
+  function deriveHostName(value) {
+    return String(value || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 64);
+  }
+
+  function advancedSummary(host) {
+    if (!host) return 0;
+    var count = 0;
+    if (host.group) count += 1;
+    if (host.owner) count += 1;
+    if (host.location) count += 1;
+    if (host.notes) count += 1;
+    if (host.tags && host.tags.length) count += 1;
+    if (host.sudo_configured) count += 1;
+    if (host.user_monitoring === true || host.user_monitoring === false) count += 1;
+    if (host.allow_user_write) count += 1;
+    if (host.alert_rules && Object.keys(host.alert_rules).length) count += 1;
+    if (host.checks && host.checks.length) count += 1;
+    return count;
+  }
+
+  function setAdvancedCount(count) {
+    var badge = qs("#host-advanced-count");
+    if (!badge) return;
+    if (count > 0) {
+      badge.textContent = "已配置 " + count + " 项";
+      badge.hidden = false;
+    } else {
+      badge.textContent = "";
+      badge.hidden = true;
+    }
+  }
+
   function openHostForm(host) {
     originalHostName = host ? host.name : null;
     qs("#host-form-title").textContent = host ? "编辑主机 " + host.name : "新增主机";
@@ -757,6 +793,10 @@
     hostField("alert_disk_temperature_c").value = numberOrBlank(rules.disk_temperature_c);
     hostField("alert_consecutive_periods").value = numberOrBlank(rules.consecutive_periods);
     resetCheckRows(host && host.checks ? host.checks : []);
+    var advancedCount = advancedSummary(host);
+    var advanced = qs("#host-advanced");
+    if (advanced) advanced.open = advancedCount > 0;
+    setAdvancedCount(advancedCount);
     status(hostStatus, "");
     updateAuthVisibility();
     hostForm.hidden = false;
@@ -858,6 +898,15 @@
     markField(nameInput, false);
     markField(hostInput, false);
     markField(portInput, false);
+    if (!hostInput.value.trim()) {
+      markField(hostInput, true);
+      hostInput.focus();
+      return "请填写服务器地址或 IP";
+    }
+    if (!nameInput.value.trim()) {
+      var derived = deriveHostName(hostInput.value.trim());
+      if (derived) nameInput.value = derived;
+    }
     if (!nameInput.value.trim()) {
       markField(nameInput, true);
       nameInput.focus();

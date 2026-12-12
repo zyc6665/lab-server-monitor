@@ -404,6 +404,56 @@ a:hover { text-decoration: underline; }
 }
 .row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .settings-form { margin-top: 16px; }
+/* -- host form: only the connection fields show up front ---------------- */
+.host-form .form-subtitle { margin: -6px 0 12px; color: var(--text-muted); font-size: 13px; line-height: 1.6; }
+.form-section { margin-bottom: 12px; }
+.form-section-title {
+  margin: 12px 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  color: var(--text);
+}
+.form-advanced {
+  margin: 10px 0 16px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-sunken);
+}
+.form-advanced > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 2px;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  list-style: none;
+}
+.form-advanced > summary::-webkit-details-marker { display: none; }
+.form-advanced > summary::before {
+  content: "▸";
+  display: inline-block;
+  color: var(--text-muted);
+  transition: transform .15s ease;
+}
+.form-advanced[open] > summary::before { transform: rotate(90deg); }
+.form-advanced .advanced-hint { font-weight: 400; }
+.form-advanced .advanced-count {
+  margin-left: auto;
+  padding: 1px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 500;
+}
+.form-advanced > .form-section:last-of-type { margin-bottom: 16px; }
+.form-advanced .form-section-title:first-child { margin-top: 6px; }
 .form-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .form-status { margin: 8px 0 0; font-size: 13px; color: var(--text-muted); min-height: 18px; }
 .form-status-ok { color: var(--accent); }
