@@ -452,12 +452,17 @@ export function assignAlert(
   void opts;
 }
 
-/** Moves an alert to `acknowledged`, recording who/when and optional metadata. */
+/**
+ * Moves an *active* alert to `acknowledged`, recording who/when and optional
+ * metadata. Returns `false` when the alert is missing or not active, so
+ * callers can distinguish a real transition from a no-op (e.g. an already
+ * resolved alert being acknowledged by a stale page).
+ */
 export function acknowledgeAlert(
   db: SqliteDatabase,
   alertId: number,
   opts: { by: string; assignee?: string | null; note?: string | null; now?: Date },
-): void {
+): boolean {
   const assignments = ['status = ?', 'ack_at = ?', 'acknowledged_by = ?'];
   const values: Array<string | number> = ['acknowledged', isoOrNow(opts.now), opts.by];
   if (opts.assignee !== undefined) {
@@ -469,15 +474,21 @@ export function acknowledgeAlert(
     values.push(opts.note);
   }
   values.push(alertId);
-  db.prepare(`UPDATE alerts SET ${assignments.join(', ')} WHERE id = ?`).run(...values);
+  const info = db
+    .prepare(`UPDATE alerts SET ${assignments.join(', ')} WHERE id = ? AND status = 'active'`)
+    .run(...values);
+  return Number(info.changes) > 0;
 }
 
-/** Moves an alert to `resolved`, recording when and an optional closing note. */
+/**
+ * Moves an unresolved alert to `resolved`, recording when and an optional
+ * closing note. Returns `false` when the alert is missing or already resolved.
+ */
 export function resolveAlert(
   db: SqliteDatabase,
   alertId: number,
   opts: { by?: string; note?: string | null; now?: Date } = {},
-): void {
+): boolean {
   const assignments = ['status = ?', 'resolved_at = ?'];
   const values: Array<string | number> = ['resolved', isoOrNow(opts.now)];
   if (opts.note !== undefined && opts.note !== null) {
@@ -485,7 +496,10 @@ export function resolveAlert(
     values.push(opts.note);
   }
   values.push(alertId);
-  db.prepare(`UPDATE alerts SET ${assignments.join(', ')} WHERE id = ?`).run(...values);
+  const info = db
+    .prepare(`UPDATE alerts SET ${assignments.join(', ')} WHERE id = ? AND status != 'resolved'`)
+    .run(...values);
+  return Number(info.changes) > 0;
 }
 
 /** Records a one-shot escalation, optionally taking ownership of the alert. */
@@ -507,6 +521,76 @@ export function markAlertEscalated(
 /** Replaces the free-form operator note on an alert. */
 export function setAlertNote(db: SqliteDatabase, alertId: number, note: string | null): void {
   db.prepare('UPDATE alerts SET note = ? WHERE id = ?').run(note, alertId);
+}
+
+/**
+ * Records that `username` has seen an alert (self-service "read" marker).
+ *
+ * This is intentionally separate from {@link acknowledgeAlert}: a member reading
+ * an alert must not take ownership of it or remove it from the escalation flow.
+ * Returns `false` when the alert does not exist.
+ */
+export function markAlertRead(
+  db: SqliteDatabase,
+  alertId: number,
+  username: string,
+  now?: Date,
+): boolean {
+  if (!getAlert(db, alertId)) {
+    return false;
+  }
+  db.prepare(
+    `INSERT INTO alert_reads (alert_id, username, read_at) VALUES (?, ?, ?)
+     ON CONFLICT(alert_id, username) DO UPDATE SET read_at = excluded.read_at`,
+  ).run(alertId, username, isoOrNow(now));
+  return true;
+}
+
+/** Returns when `username` last read `alertId`, or `null` when never read. */
+export function alertReadAt(db: SqliteDatabase, alertId: number, username: string): string | null {
+  try {
+    const row = db
+      .prepare('SELECT read_at FROM alert_reads WHERE alert_id = ? AND username = ?')
+      .get(alertId, username) as { read_at?: string } | undefined;
+    return row?.read_at ?? null;
+  } catch (err) {
+    if (isMissingTable(err)) {
+      return null;
+    }
+    throw err;
+  }
+}
+
+/**
+ * Returns the subset of `alertIds` that `username` has already read, as a
+ * `Map<alertId, readAt>` — used to decorate list/detail payloads for members.
+ */
+export function alertReadsFor(
+  db: SqliteDatabase,
+  username: string,
+  alertIds: readonly number[],
+): Map<number, string> {
+  const result = new Map<number, string>();
+  if (alertIds.length === 0) {
+    return result;
+  }
+  try {
+    const placeholders = alertIds.map(() => '?').join(', ');
+    const rows = db
+      .prepare(
+        `SELECT alert_id, read_at FROM alert_reads WHERE username = ? AND alert_id IN (${placeholders})`,
+      )
+      .all(username, ...alertIds) as Array<{ alert_id: number; read_at: string }>;
+    for (const row of rows) {
+      result.set(Number(row.alert_id), String(row.read_at));
+    }
+  } catch (err) {
+    if (isMissingTable(err)) {
+      return result;
+    }
+    throw err;
+  }
+  return result;
 }
 
 /** One derived workflow event for an alert. */

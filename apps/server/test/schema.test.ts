@@ -63,6 +63,7 @@ function tableInfo(db: SqliteDb, table: string): ColumnInfo[] {
 const EXPECTED_TABLES = [
   'alert_delivery_failures',
   'alert_delivery_retries',
+  'alert_reads',
   'alert_silences',
   'alerts',
   'api_tokens',
@@ -140,21 +141,21 @@ const EXPECTED_INDEXES = [
 ];
 
 describe('schema DDL constants', () => {
-  it('contains 34 CREATE TABLE and 30 CREATE INDEX statements (64 total)', () => {
+  it('contains 35 CREATE TABLE and 30 CREATE INDEX statements (65 total)', () => {
     const tables = CREATE_STATEMENTS.filter((sql) =>
       /^CREATE TABLE IF NOT EXISTS/i.test(sql.trim()),
     );
     const indexes = CREATE_STATEMENTS.filter((sql) =>
       /^CREATE INDEX IF NOT EXISTS/i.test(sql.trim()),
     );
-    expect(CREATE_STATEMENTS).toHaveLength(64);
-    expect(tables).toHaveLength(34);
+    expect(CREATE_STATEMENTS).toHaveLength(65);
+    expect(tables).toHaveLength(35);
     expect(indexes).toHaveLength(30);
   });
 });
 
 describe('initSchema on a fresh database', () => {
-  it('creates exactly the 34 expected tables', () => {
+  it('creates exactly the 35 expected tables', () => {
     const db = freshDb();
     initSchema(db);
     const rows = db

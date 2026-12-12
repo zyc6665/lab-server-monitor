@@ -2,11 +2,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import {
   acknowledgeAlert,
+  alertReadAt,
+  alertReadsFor,
   assignAlert,
   getAlert,
   insertAlert,
   listAlertTimeline,
   listAlerts,
+  markAlertRead,
   resolveAlert,
   setAlertNote,
 } from '../../src/storage/alerts';
@@ -104,5 +107,43 @@ describe('alert workflow storage', () => {
         until: '2026-01-03T00:00:00+00:00',
       }).map((row) => row.id),
     ).toEqual([second]);
+  });
+
+  it('only acknowledges active alerts and never reopens resolved ones', () => {
+    const { db } = freshDb();
+    const id = seed(db);
+    expect(acknowledgeAlert(db, id, { by: 'admin' })).toBe(true);
+    // A second acknowledge is a no-op (already acknowledged, not active).
+    expect(acknowledgeAlert(db, id, { by: 'admin' })).toBe(false);
+
+    resolveAlert(db, id, {});
+    expect(getAlert(db, id)?.status).toBe('resolved');
+    // A stale acknowledge must not flip a resolved alert back to acknowledged.
+    expect(acknowledgeAlert(db, id, { by: 'admin' })).toBe(false);
+    const row = getAlert(db, id);
+    expect(row?.status).toBe('resolved');
+    expect(row?.resolved_at).toBeTruthy();
+  });
+
+  it('resolveAlert is idempotent for already-resolved alerts', () => {
+    const { db } = freshDb();
+    const id = seed(db);
+    expect(resolveAlert(db, id, {})).toBe(true);
+    expect(resolveAlert(db, id, {})).toBe(false);
+  });
+
+  it('marks a member read without changing workflow state', () => {
+    const { db } = freshDb();
+    const id = seed(db);
+    expect(markAlertRead(db, id, 'zhangsan', new Date('2026-01-01T00:03:00.000Z'))).toBe(true);
+    const row = getAlert(db, id);
+    // Reading never acknowledges or escalates.
+    expect(row?.status).toBe('active');
+    expect(row?.ack_at).toBeNull();
+    expect(row?.acknowledged_by).toBeNull();
+    expect(alertReadAt(db, id, 'zhangsan')).toContain('2026-01-01T00:03:00');
+    expect(alertReadAt(db, id, 'other')).toBeNull();
+    expect(markAlertRead(db, 999, 'zhangsan')).toBe(false);
+    expect([...alertReadsFor(db, 'zhangsan', [id, 999]).keys()]).toEqual([id]);
   });
 });

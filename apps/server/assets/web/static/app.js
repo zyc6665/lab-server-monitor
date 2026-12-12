@@ -2056,7 +2056,10 @@ import {
     var params = [];
     if (!status || status === 'active') {
       params.push('status=active');
-    } else if (status !== 'all') {
+    } else {
+      // Send the explicit status (including "all") so the server does not fall
+      // back to its default "active" filter — otherwise the "全部" tab showed
+      // only the active subset while its badge counted every status.
       params.push('status=' + encodeURIComponent(status));
     }
     if (alertTimeRange) {
@@ -2340,6 +2343,21 @@ import {
     }, 220);
   }
 
+  function applyReadInPlace(button, alertId) {
+    var row = button.closest('tr');
+    if (row) {
+      row.setAttribute('data-read', 'true');
+    }
+    button.disabled = true;
+    button.textContent = '已读';
+    button.classList.add('is-read');
+    if (!button.getAttribute('data-read-at')) {
+      button.setAttribute('data-read-at', new Date().toISOString());
+    }
+    delete selectedAlertIds[alertId];
+    updateAlertSelectionSummary();
+  }
+
   function ackAlert(button) {
     var alertId = button.getAttribute('data-alert-id');
     if (!alertId) { return; }
@@ -2347,6 +2365,11 @@ import {
     fetchJson('/api/alerts/' + encodeURIComponent(alertId) + '/ack', { method: 'POST' })
       .then(function (result) {
         if (result === null) { return; }
+        if (result.read) {
+          showToast('已标记为已读', 'success');
+          applyReadInPlace(button, alertId);
+          return;
+        }
         showToast('告警已确认', 'success');
         applyAckInPlace(button, alertId);
       })

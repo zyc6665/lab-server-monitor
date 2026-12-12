@@ -190,6 +190,12 @@ export const CREATE_STATEMENTS: string[] = [
     last_run_at TEXT NOT NULL,
     last_result TEXT
 );`,
+  `CREATE TABLE IF NOT EXISTS alert_reads (
+    alert_id INTEGER NOT NULL,
+    username TEXT NOT NULL,
+    read_at TEXT NOT NULL,
+    PRIMARY KEY (alert_id, username)
+);`,
   `CREATE TABLE IF NOT EXISTS host_daily_summary (
     day TEXT NOT NULL,
     host_name TEXT NOT NULL,

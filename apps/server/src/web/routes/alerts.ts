@@ -51,14 +51,15 @@ import type { AlertEvent } from '../../alerts/rules';
 import type { SmtpConfig } from '../../alerts/mailer';
 import {
   acknowledgeAlert,
+  alertReadsFor,
   assignAlert,
   countAlertsByStatus,
   getAlert,
   listAlertTimeline,
   listAlerts,
+  markAlertRead,
   resolveAlert,
   setAlertNote,
-  updateAlert,
   type AlertRow,
 } from '../../storage/alerts';
 import { fetchAlertContext } from '../../storage/metrics-read';
@@ -373,7 +374,19 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
         host,
         hosts: scopedHosts,
       });
-      const alerts = localizeAlerts(rows, timeZone);
+      const alerts = localizeAlerts(rows, timeZone) as unknown as Obj[];
+      // For self-service members, annotate each alert with this member's own
+      // "read" marker so the UI can distinguish read from unread without ever
+      // changing the global workflow status.
+      if (!scope.all) {
+        const user = currentUser(req);
+        if (user) {
+          const reads = alertReadsFor(db, user, alerts.map((row) => Number(row['id'])));
+          for (const row of alerts) {
+            row['read_at'] = reads.get(Number(row['id'])) ?? null;
+          }
+        }
+      }
       res.json({
         alerts,
         counts: countAlertsByStatus(db, { since, hosts: scopedHosts }),
@@ -398,11 +411,42 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
         res.status(400).json({ error: 'invalid_payload' });
         return;
       }
-      const ackAt = nowIsoUtc();
+      const scope = requestHostScope(db, req);
+      const user = currentUser(req);
+      let acknowledged = 0;
+      let read = 0;
+      let skipped = 0;
       for (const alertId of ids) {
-        updateAlert(db, alertId, { status: 'acknowledged', ackAt });
+        const alert = getAlert(db, alertId);
+        if (!alert || !isHostVisible(scope, alert.host_name ?? '')) {
+          skipped += 1;
+          continue;
+        }
+        if (scope.all) {
+          // Operators acknowledge only *active* alerts; already-acknowledged or
+          // resolved alerts are left untouched (no stale page can reopen them).
+          if (acknowledgeAlert(db, alertId, { by: user ?? 'admin', now: new Date() })) {
+            acknowledged += 1;
+          } else {
+            skipped += 1;
+          }
+        } else if (user && markAlertRead(db, alertId, user)) {
+          // Members only mark their own visible alerts as read.
+          read += 1;
+        } else {
+          skipped += 1;
+        }
       }
-      res.json({ ok: true, acknowledged: ids.length });
+      const body: Obj = { ok: true };
+      if (scope.all) {
+        body['acknowledged'] = acknowledged;
+      } else {
+        body['read'] = read;
+      }
+      if (skipped > 0) {
+        body['skipped'] = skipped;
+      }
+      res.json(body);
     }),
   );
 
@@ -685,6 +729,10 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
         res.status(404).json({ error: 'not_found' });
         return;
       }
+      if (!requestHostScope(db, req).all) {
+        res.status(403).json({ error: 'forbidden', scope: 'self' });
+        return;
+      }
       const payload = jsonBody(req);
       if (!isPlainObject(payload)) {
         res.status(400).json({ error: 'invalid_payload' });
@@ -708,6 +756,10 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
       const alertId = intParam(req.params.alert_id);
       if (alertId === null || getAlert(db, alertId) === null) {
         res.status(404).json({ error: 'not_found' });
+        return;
+      }
+      if (!requestHostScope(db, req).all) {
+        res.status(403).json({ error: 'forbidden', scope: 'self' });
         return;
       }
       const payload = jsonBody(req);
@@ -755,19 +807,29 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
         res.status(404).json({ error: 'not_found' });
         return;
       }
+      let readOnly = false;
       if (alertId !== null) {
         const payload = jsonBody(req);
         const body = isPlainObject(payload) ? payload : {};
         const assignee = typeof body.assignee === 'string' ? body.assignee : undefined;
         const note = typeof body.note === 'string' ? body.note : undefined;
-        acknowledgeAlert(db, alertId, {
-          by: currentUser(req) ?? 'admin',
-          assignee,
-          note,
-          now: new Date(),
-        });
+        const user = currentUser(req);
+        const scope = requestHostScope(db, req);
+        if (!scope.all && user) {
+          // A member "acknowledging" an alert only records a personal read
+          // marker; ownership/escalation state stays operator-controlled.
+          markAlertRead(db, alertId, user);
+          readOnly = true;
+        } else {
+          acknowledgeAlert(db, alertId, {
+            by: user ?? 'admin',
+            assignee,
+            note,
+            now: new Date(),
+          });
+        }
       }
-      res.json({ ok: true });
+      res.json(readOnly ? { ok: true, read: true } : { ok: true });
     }),
   );
 
