@@ -35,7 +35,24 @@ function formatDate(value: string): string {
   return date.toLocaleDateString('zh-CN');
 }
 
+interface UpdateStatus {
+  status?: string;
+  version?: string;
+  percent?: number;
+  error?: string;
+}
+
+const UPDATE_TEXT: Record<string, string> = {
+  checking: '正在检查更新…',
+  available: '发现新版本',
+  'up-to-date': '已是最新版本',
+  downloading: '正在下载…',
+  downloaded: '下载完成，可以安装',
+  error: '检查更新失败',
+};
+
 export function SettingsView(props: {
+  currentUrl: string;
   currentOrigin: string;
   onClose(): void;
 }): React.JSX.Element {
@@ -44,6 +61,8 @@ export function SettingsView(props: {
   const [confirmed, setConfirmed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [update, setUpdate] = useState<UpdateStatus>({ status: '' });
+  const [switching, setSwitching] = useState(false);
 
   const load = useCallback(async (): Promise<void> => {
     try {
@@ -59,6 +78,32 @@ export function SettingsView(props: {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    const stop = bridge().onUpdateStatus?.((payload) => {
+      setUpdate((payload ?? {}) as UpdateStatus);
+    });
+    return () => stop?.();
+  }, []);
+
+  async function checkUpdate(): Promise<void> {
+    setUpdate({ status: 'checking' });
+    try {
+      const result = (await bridge().checkForUpdate?.(true)) ?? {};
+      setUpdate((current) => ({ ...(result as UpdateStatus), ...current }));
+    } catch (cause) {
+      setUpdate({ status: 'error', error: cause instanceof Error ? cause.message : '检查更新失败' });
+    }
+  }
+
+  async function switchServer(): Promise<void> {
+    setSwitching(true);
+    try {
+      await bridge().api.switchServer();
+    } finally {
+      setSwitching(false);
+    }
+  }
 
   async function forget(origin: string): Promise<void> {
     setBusy(true);
@@ -97,6 +142,52 @@ export function SettingsView(props: {
 
         {error ? <ErrorBanner message={error} onRetry={() => void load()} /> : null}
         {notice ? <p className="settings-notice" role="status">{notice}</p> : null}
+
+        <Card title="中心服务器" hint={props.currentUrl || '未连接'}>
+          <p className="settings-note">
+            客户端所有数据都来自这台中心服务器。切换后会重新校验连接与证书，并需要重新登录。
+          </p>
+          <div className="settings-actions">
+            <button type="button" className="btn-secondary" disabled={switching} onClick={() => void switchServer()}>
+              切换服务器地址
+            </button>
+          </div>
+        </Card>
+
+        <Card title="客户端更新">
+          <p className="settings-note">
+            更新包从 GitHub Releases 下载。检查、下载和安装都由你手动触发。
+            {update.status ? ` 当前状态：${UPDATE_TEXT[update.status] ?? update.status}` : ''}
+            {update.version ? `（${update.version}）` : ''}
+            {update.status === 'downloading' && typeof update.percent === 'number'
+              ? ` · ${update.percent.toFixed(0)}%`
+              : ''}
+            {update.status === 'error' && update.error ? `：${update.error}` : ''}
+          </p>
+          <div className="settings-actions">
+            <button type="button" className="btn-secondary" onClick={() => void checkUpdate()}>
+              检查更新
+            </button>
+            {update.status === 'available' ? (
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => void bridge().downloadUpdate?.()}
+              >
+                下载更新
+              </button>
+            ) : null}
+            {update.status === 'downloaded' ? (
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => void bridge().installUpdate?.()}
+              >
+                重启并安装
+              </button>
+            ) : null}
+          </div>
+        </Card>
 
         <Card title="已信任的服务器证书" hint={`${rows.length} 项`}>
           <p className="settings-note">

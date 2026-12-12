@@ -45,6 +45,16 @@ describe('renderer preload wiring', () => {
     expect(main).toContain('stopEventFeed()');
   });
 
+  it('lets the renderer open the switch-server dialog and drive updates', () => {
+    const preload = read('src/main/preload.ts');
+    expect(preload).toContain("ipcRenderer.invoke('server:switch'");
+    expect(preload).toContain("ipcRenderer.invoke('update:check'");
+    expect(preload).toContain("subscribe('update:status'");
+    const main = read('src/main/main.ts');
+    expect(main).toContain("ipcMain.handle('server:switch'");
+    expect(main).toContain('void switchServer()');
+  });
+
   it('exposes the trusted-certificate settings channels', () => {
     const preload = read('src/main/preload.ts');
     expect(preload).toContain("ipcRenderer.invoke('trust:list'");

@@ -1206,3 +1206,47 @@ p {
 .toast-muted {
   border-left-color: var(--border-strong);
 }
+
+.issue-list {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--warn);
+  font-size: 12.5px;
+}
+
+.account-usage {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.connection-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 0 0 14px;
+  padding: 9px 14px;
+  border-radius: var(--radius-sm);
+  border-left: 3px solid var(--warn);
+  background: rgba(217, 119, 6, 0.1);
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.connection-banner.is-error {
+  border-left-color: var(--danger);
+  background: rgba(220, 38, 38, 0.1);
+}
+
+.connection-banner span {
+  color: var(--text-muted);
+}
+
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 4px;
+}

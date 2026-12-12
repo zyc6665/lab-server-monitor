@@ -34,12 +34,18 @@ describe('navigation model', () => {
       'home',
       'alerts',
       'hosts',
+      'users',
       'tasks',
       'operations',
     ]);
     expect(navItems(identity({ role: 'admin' }))[0].label).toBe('待办总览');
     expect(navItems(identity({ role: 'operator' }))[0].label).toBe('集群状态');
     expect(isFleetWide(identity({ role: 'operator' }))).toBe(true);
+  });
+
+  it('gives operators the account list but not account writes', () => {
+    expect(navItems(identity({ role: 'operator' })).map((item) => item.id)).toContain('users');
+    expect(navItems(identity({ role: 'viewer' })).map((item) => item.id)).toEqual(['home', 'alerts']);
   });
 
   it('offers the operation centre to administrators only', () => {

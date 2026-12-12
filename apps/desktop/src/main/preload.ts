@@ -39,6 +39,7 @@ const api = {
   openWebPage: (pagePath: string) => ipcRenderer.invoke('web:open', pagePath),
   trustedCertificates: () => ipcRenderer.invoke('trust:list'),
   forgetCertificate: (origin: string) => ipcRenderer.invoke('trust:forget', origin),
+  switchServer: () => ipcRenderer.invoke('server:switch'),
 };
 
 

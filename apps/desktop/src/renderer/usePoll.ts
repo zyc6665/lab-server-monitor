@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { REFRESH_MS, errorMessage, fetchJson } from './bridge';
 import { useFeedRevision } from './events';
+import { noteSync } from './sync';
 
 export interface PolledState<T> {
   data: T | null;
@@ -18,7 +19,7 @@ export interface PolledState<T> {
  * event stream bumps a revision that triggers an early refresh, so alerts and
  * task results appear without waiting for the next tick.
  */
-export function usePolled<T>(path: string, intervalMs = REFRESH_MS): PolledState<T> {
+export function usePolled<T>(path: string, intervalMs = REFRESH_MS, enabled = true): PolledState<T> {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -34,6 +35,10 @@ export function usePolled<T>(path: string, intervalMs = REFRESH_MS): PolledState
   }, []);
 
   useEffect(() => {
+    if (!enabled) {
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
     async function load(): Promise<void> {
       try {
@@ -41,9 +46,11 @@ export function usePolled<T>(path: string, intervalMs = REFRESH_MS): PolledState
         if (cancelled || !alive.current) return;
         setData(payload);
         setError(null);
+        noteSync(true);
       } catch (cause) {
         if (cancelled || !alive.current) return;
         setError(cause instanceof Error ? cause.message : errorMessage(cause) ?? '请求失败');
+        noteSync(false);
       } finally {
         if (!cancelled && alive.current) setLoading(false);
       }
@@ -54,7 +61,7 @@ export function usePolled<T>(path: string, intervalMs = REFRESH_MS): PolledState
       cancelled = true;
       clearInterval(timer);
     };
-  }, [path, intervalMs, tick, revision]);
+  }, [path, intervalMs, tick, revision, enabled]);
 
   const reload = useCallback(() => setTick((value) => value + 1), []);
   return { data, error, loading, reload };

@@ -323,3 +323,77 @@ export interface OperationsResponse {
   disk: { warning: number; critical: number; hosts: OperationsDiskRow[] };
   recent: { audit: OperationsAuditRow[]; user_operations: Array<Record<string, unknown>> };
 }
+
+// ---------------------------------------------------------------- user accounts
+
+export interface UserAccountRow {
+  host_name: string;
+  username: string;
+  uid: number | null;
+  gid: number | null;
+  primary_group?: string | null;
+  gecos?: string | null;
+  home?: string | null;
+  shell?: string | null;
+  in_docker: boolean;
+  in_sudo: boolean;
+  home_exists: boolean;
+  home_owner?: string | null;
+  home_group?: string | null;
+  home_mode?: string | null;
+  home_size_bytes: number | null;
+  data_exists: boolean;
+  data_owner?: string | null;
+  data_group?: string | null;
+  data_mode?: string | null;
+  data_size_bytes: number | null;
+  data_supported?: boolean;
+  usage_stale?: boolean;
+  usage_readable?: boolean;
+  usage_collected_at?: string | null;
+  collected_at?: string | null;
+  groups?: string[];
+  state?: string | null;
+  issues?: string[];
+  usage_hint?: string | null;
+  gpu_memory_mb?: number | null;
+  gpu_process_count?: number | null;
+}
+
+export interface UserHostRow {
+  name: string;
+  address?: string | null;
+  status?: string | null;
+  monitored?: boolean;
+  last_scan_at?: string | null;
+  last_usage_at?: string | null;
+  last_error?: string | null;
+}
+
+export interface UsageScanState {
+  running?: boolean;
+  hosts_done?: number;
+  hosts_total?: number;
+  accounts_done?: number;
+  accounts_total?: number;
+  current_host?: string | null;
+  current_account?: string | null;
+  started_at?: string | null;
+}
+
+export interface UsersResponse {
+  accounts: UserAccountRow[];
+  hosts: UserHostRow[];
+  summary: {
+    total?: number;
+    present?: number;
+    missing?: number;
+    docker_issues?: number;
+    directory_issues?: number;
+    home_bytes?: number | null;
+    data_bytes?: number | null;
+  };
+  usage_hint?: string;
+  usage_scan?: UsageScanState;
+  write_enabled?: boolean;
+}

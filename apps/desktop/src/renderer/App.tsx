@@ -6,6 +6,7 @@ import { ErrorBanner, Loading, Pill, TitleBar } from './components';
 import { homeFor, roleLabel } from './home';
 import { feedStateLabel, useFeedEvents, useFeedState } from './events';
 import { isFleetWide, navItems, severityLabel, severityTone, type Screen } from './nav';
+import { lastSyncLabel, useSyncState } from './sync';
 import { AdminHome } from './views/AdminHome';
 import { AlertsView } from './views/AlertsView';
 import { HostDetailView } from './views/HostDetailView';
@@ -16,6 +17,7 @@ import { OperationsView } from './views/OperationsView';
 import { OperatorHome } from './views/OperatorHome';
 import { SettingsView } from './views/SettingsView';
 import { TasksView } from './views/TasksView';
+import { UsersView } from './views/UsersView';
 
 type Phase = 'loading' | 'login' | 'ready' | 'broken';
 
@@ -39,6 +41,8 @@ export function App(): React.JSX.Element {
   const [hostName, setHostName] = useState<string | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const feedState = useFeedState();
+  const sync = useSyncState();
+  const staleSince = lastSyncLabel(sync.lastOkAt);
 
   // Alert and task events raise a short in-app banner; the OS notification is
   // raised by the main process, so this only covers the focused window.
@@ -175,6 +179,17 @@ export function App(): React.JSX.Element {
         ) : null}
 
         <div className="app-body">
+          {ready && (sync.failing || feedState !== 'open') ? (
+            <div className={`connection-banner${sync.failing ? ' is-error' : ''}`} role="status">
+              <strong>{sync.failing ? '暂时无法从中心服务获取数据' : '实时事件流已断开'}</strong>
+              <span>
+                {sync.failing
+                  ? '正在自动重试，写入操作可能失败。'
+                  : '正在按 30 秒轮询兜底，告警和新采集结果可能稍晚出现。'}
+                {' '}最后同步 {staleSince}，当前显示的是当时的快照。
+              </span>
+            </div>
+          ) : null}
           {phase === 'loading' ? <Loading text="正在连接中心服务…" /> : null}
           {phase === 'login' ? (
             <LoginView serverUrl={serverUrl || '未连接'} reason={notice} onSignedIn={signedIn} />
@@ -190,6 +205,8 @@ export function App(): React.JSX.Element {
               <AlertsView identity={identity} canManage={fleetWide} onOpenHost={openHost} />
             ) : screen === 'hosts' && fleetWide ? (
               <HostsView canManage onOpenHost={openHost} />
+            ) : screen === 'users' && fleetWide ? (
+              <UsersView canRefresh={identity.role === 'admin'} />
             ) : screen === 'tasks' && fleetWide ? (
               <TasksView />
             ) : screen === 'operations' && identity.role === 'admin' ? (
@@ -228,7 +245,11 @@ export function App(): React.JSX.Element {
       ) : null}
 
       {settingsOpen ? (
-        <SettingsView currentOrigin={originOf(serverUrl)} onClose={() => setSettingsOpen(false)} />
+        <SettingsView
+          currentUrl={serverUrl}
+          currentOrigin={originOf(serverUrl)}
+          onClose={() => setSettingsOpen(false)}
+        />
       ) : null}
     </div>
   );

@@ -5,6 +5,7 @@
  * main process proxies with the session cookie. The renderer has no network
  * access of its own (CSP `connect-src 'none'`).
  */
+import { noteSync } from './sync';
 import type { ApiResult, Identity, LoginResult, TrustedCertificateView } from '../shared/types';
 
 /** The bridge exposed by `src/main/preload.ts`. */
@@ -21,6 +22,7 @@ export interface DesktopBridge {
     openWebPage(path: string): Promise<boolean>;
     trustedCertificates(): Promise<TrustedCertificateView[]>;
     forgetCertificate(origin: string): Promise<boolean>;
+    switchServer(): Promise<boolean>;
   };
   events?: {
     onEvent(callback: (payload: unknown) => void): () => void;
@@ -28,6 +30,8 @@ export interface DesktopBridge {
     state?(): Promise<unknown>;
   };
   checkForUpdate?(force?: boolean): Promise<unknown>;
+  downloadUpdate?(payload?: unknown): Promise<unknown>;
+  installUpdate?(payload?: unknown): Promise<unknown>;
   onUpdateStatus?(callback: (payload: unknown) => void): () => void;
 }
 
@@ -60,21 +64,37 @@ export const REFRESH_MS = 30_000;
  * automatically in the main process.
  */
 export async function postJson<T = unknown>(path: string, body: unknown = {}): Promise<T> {
-  const result = await bridge().api.request(path, { method: 'POST', body });
+  let result: ApiResult;
+  try {
+    result = await bridge().api.request(path, { method: 'POST', body });
+  } catch (cause) {
+    noteSync(false);
+    throw cause;
+  }
   if (result.status < 200 || result.status >= 300) {
+    noteSync(false);
     const message = errorMessage(result.json) ?? `请求失败（HTTP ${result.status}）`;
     throw new Error(message);
   }
+  noteSync(true);
   return result.json as T;
 }
 
 /** Fetches JSON from the server; throws with the server's message on failure. */
 export async function fetchJson<T>(path: string): Promise<T> {
-  const result = await bridge().api.request(path);
+  let result: ApiResult;
+  try {
+    result = await bridge().api.request(path);
+  } catch (cause) {
+    noteSync(false);
+    throw cause;
+  }
   if (result.status !== 200) {
+    noteSync(false);
     const message = errorMessage(result.json) ?? `请求失败（HTTP ${result.status}）`;
     throw new Error(message);
   }
+  noteSync(true);
   return result.json as T;
 }
 

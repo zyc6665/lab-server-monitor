@@ -678,6 +678,16 @@ function registerRendererApi(): void {
     const store = forgetCertificate(loadTrustStore(userDataDir), origin);
     return saveTrustStore(userDataDir, store);
   });
+
+  // Switching servers reuses the same connect dialog the tray uses; the renderer
+  // only asks for it, the main process owns the URL validation and reload.
+  ipcMain.handle('server:switch', (event): boolean => {
+    if (!isTrustedSender(event)) {
+      return false;
+    }
+    void switchServer();
+    return true;
+  });
 }
 
 /**
