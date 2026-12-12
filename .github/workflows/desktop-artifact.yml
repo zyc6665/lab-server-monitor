@@ -1,0 +1,87 @@
+name: desktop-artifact
+
+# Convenience build: every push to main produces a Windows installer that can
+# be downloaded straight from the run page. It never creates a tag or a
+# GitHub Release — publishing stays with release-windows.yml (tag `v*` or a
+# manual dispatch with an explicit version).
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-artifact-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "22"
+  PNPM_VERSION: "12.14.0"
+
+jobs:
+  package:
+    name: Windows installer (artifact only)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Enable pnpm
+        run: corepack enable && corepack prepare pnpm@${{ env.PNPM_VERSION }} --activate
+        shell: pwsh
+
+      - name: Read version
+        id: version
+        run: |
+          $version = (Get-Content -LiteralPath 'apps/desktop/package.json' -Raw | ConvertFrom-Json).version
+          if ([string]::IsNullOrWhiteSpace($version)) { throw "version missing in apps/desktop/package.json" }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Building ServerMonitor $version from ${{ github.sha }}"
+        shell: pwsh
+
+      - name: Install desktop dependencies
+        working-directory: apps/desktop
+        run: pnpm install --frozen-lockfile --config.strictDepBuilds=false
+        shell: pwsh
+
+      - name: Build main bundle
+        working-directory: apps/desktop
+        run: pnpm build:main
+        shell: pwsh
+
+      - name: Package NSIS installer (electron-builder)
+        working-directory: apps/desktop
+        env:
+          ELECTRON_MIRROR: https://npmmirror.com/mirrors/electron/
+          ELECTRON_BUILDER_BINARIES_MIRROR: https://npmmirror.com/mirrors/electron-builder-binaries/
+        run: pnpm exec electron-builder --win --publish never
+        shell: pwsh
+
+      - name: Verify installer
+        run: |
+          $dir = 'apps/desktop/release-electron'
+          $setup = Get-ChildItem -LiteralPath $dir -Filter "ServerMonitor-*-Setup.exe" | Select-Object -First 1
+          if (-not $setup) { throw "Setup.exe not found in $dir" }
+          if ($setup.Length -lt 50MB) { throw "Setup.exe looks truncated ($($setup.Length) bytes)" }
+          if (-not (Test-Path (Join-Path $dir 'latest.yml'))) { throw "latest.yml not found in $dir" }
+          Write-Host ("Setup: {0} ({1:N2} MB)" -f $setup.FullName, ($setup.Length / 1MB))
+        shell: pwsh
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ServerMonitor-${{ steps.version.outputs.version }}-${{ github.sha }}
+          path: |
+            apps/desktop/release-electron/ServerMonitor-*-Setup.exe
+            apps/desktop/release-electron/ServerMonitor-*-Setup.exe.blockmap
+            apps/desktop/release-electron/latest.yml
+          if-no-files-found: error
+          retention-days: 14
