@@ -7,16 +7,26 @@
 
 ```bash
 cd deploy
+./certs/gen-cert.sh .          # 仅在还没有证书时执行一次（自签名，825 天）
 docker compose build
 docker compose up -d
 docker compose logs -f servermonitor
 ```
 
+- 访问入口：`https://<服务器>:18443`。证书是自签名的，浏览器和桌面客户端首次
+  连接会提示不受信任，确认继续即可；换成正式证书的方法见下。
+- `http://<服务器>:18080` 只做 308 跳转到 `https://<服务器>:18443`。
+- 应用容器只发布到 `127.0.0.1:8080`，局域网不能直接访问明文端口；TLS 由
+  `nginx` 服务（`deploy/nginx/servermonitor.conf`）终结。不与其他组共用的
+  系统 nginx（占用 :443）冲突。
+- 证书放在 `deploy/certs/server.crt` 与 `deploy/certs/server.key`，已被
+  `.gitignore` 忽略。有 DNS 域名后改用正式证书（把证书放到同一路径即可），
+  并在 `servermonitor.conf` 中打开 HSTS。
 - 数据目录：`deploy/data`（SQLite、`secrets.key`、配置、备份）。
 - 首次初始化：默认只允许本机访问 `/setup`。在服务器上用 SSH 隧道访问
-  `http://127.0.0.1:8080/setup`，或在 `deploy/.env` 设置
+  `https://127.0.0.1:18443/setup`，或在 `deploy/.env` 设置
   `SERVERMONITOR_SETUP_TOKEN=<随机字符串>` 后访问
-  `http://<服务器>:8080/setup?token=<随机字符串>`。
+  `https://<服务器>:18443/setup?token=<随机字符串>`。
 - 健康检查：`/healthz` 只检查进程；`/readyz` 检查数据库、schema 和目录可写。
 - 升级前备份：
 

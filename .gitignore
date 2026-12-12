@@ -40,3 +40,6 @@ secrets.key
 .DS_Store
 .idea/
 .vscode/
+# TLS material is generated per host, never committed.
+deploy/certs/*
+!deploy/certs/gen-cert.sh
