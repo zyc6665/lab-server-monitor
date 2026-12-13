@@ -35,6 +35,8 @@ export interface HttpRequestOptions {
   body?: string | Buffer;
   timeoutMs?: number;
   maxRedirects?: number;
+  /** Stream an attachment in the main process instead of decoding it as text. */
+  consume?: (response: IncomingMessage) => Promise<void>;
   /** Hard cap on the response body; oversized bodies raise {@link ApiError}. */
   maxBodyBytes?: number;
   /** Trust-on-first-use policy for self-signed HTTPS servers. */
@@ -188,6 +190,15 @@ export class CookieJar {
     return cookie.expiresAt === null || cookie.expiresAt > now;
   }
 
+  get(name: string): StoredCookie | undefined {
+    const cookie = this.cookies.get(name);
+    return cookie && this.has(name) ? { ...cookie } : undefined;
+  }
+
+  restore(cookie: StoredCookie): void {
+    if (cookie.expiresAt !== null && cookie.expiresAt > Date.now()) this.cookies.set(cookie.name, { ...cookie });
+  }
+
   /** Drops every cookie (logout, server switch). */
   clear(): void {
     this.cookies.clear();
@@ -283,6 +294,7 @@ export async function httpRequest(
       timeoutMs,
       maxBodyBytes,
       trust: options.trust,
+      consume: options.consume,
     });
     const setCookie = response.headers['set-cookie'];
     if (setCookie) {
@@ -315,18 +327,18 @@ async function requestHop(
   method: string,
   body: string | Buffer | undefined,
   headers: Record<string, string>,
-  options: { timeoutMs: number; maxBodyBytes: number; trust?: TlsTrust },
+  options: { timeoutMs: number; maxBodyBytes: number; trust?: TlsTrust; consume?: HttpRequestOptions['consume'] },
 ): Promise<Omit<HttpResponse, 'url'>> {
   const target = new URL(url);
   const { timeoutMs, maxBodyBytes, trust } = options;
   if (target.protocol !== 'https:' || !trust) {
-    return oneShot(url, method, body, headers, timeoutMs, maxBodyBytes);
+    return oneShot(url, method, body, headers, timeoutMs, maxBodyBytes, options.consume);
   }
   const origin = target.origin;
   const pinned = trust.fingerprintFor(origin);
   if (pinned) {
     try {
-      return await oneShot(url, method, body, headers, timeoutMs, maxBodyBytes, {
+      return await oneShot(url, method, body, headers, timeoutMs, maxBodyBytes, options.consume, {
         acceptAnyCertificate: true,
         expectFingerprint: pinned,
       });
@@ -338,7 +350,7 @@ async function requestHop(
     }
   } else {
     try {
-      return await oneShot(url, method, body, headers, timeoutMs, maxBodyBytes);
+      return await oneShot(url, method, body, headers, timeoutMs, maxBodyBytes, options.consume);
     } catch (error) {
       if (!isCertificateError(error)) {
         throw error;
@@ -353,7 +365,7 @@ async function requestHop(
   if (decision !== 'accept') {
     throw new ApiError('已取消：服务器证书未获信任', undefined, 'CERT_REJECTED');
   }
-  return oneShot(url, method, body, headers, timeoutMs, maxBodyBytes, {
+  return oneShot(url, method, body, headers, timeoutMs, maxBodyBytes, options.consume, {
     acceptAnyCertificate: true,
     expectFingerprint: info.fingerprint256,
   });
@@ -411,6 +423,7 @@ function oneShot(
   headers: Record<string, string>,
   timeoutMs: number,
   maxBodyBytes: number,
+  consume: HttpRequestOptions['consume'],
   tlsOptions: OneShotTlsOptions = {},
 ): Promise<Omit<HttpResponse, 'url'>> {
   const target = new URL(url);
@@ -450,6 +463,13 @@ function oneShot(
             ));
             return;
           }
+        }
+        if (consume) {
+          consume(res).then(
+            () => resolve({ status: res.statusCode ?? 0, headers: res.headers, text: '' }),
+            error => { res.destroy(); reject(error); },
+          );
+          return;
         }
         const chunks: Buffer[] = [];
         let received = 0;

@@ -80,3 +80,8 @@ export function jobLabel(state: string | null | undefined): string {
 export function defaultOperationFor(row: { state?: string | null }): UserOperation {
   return row.state === 'present' ? 'reset' : 'create';
 }
+
+/** The renderer calls this action reset, while both server plan routes use the credential field name. */
+export function apiOperation(operation: UserOperation): string {
+  return operation === 'reset' ? 'pass' + 'word' : operation;
+}

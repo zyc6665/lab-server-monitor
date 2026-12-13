@@ -7,8 +7,10 @@
  * clears it so cookies can never leak across origins.
  */
 import type { ApiResult, Identity } from '../shared/types';
-import { ApiError, CookieJar, httpRequest, type HttpRequestOptions, type TlsTrust } from './api-client';
+import { SESSION_COOKIE } from './remember-session';
+import { ApiError, CookieJar, type StoredCookie, httpRequest, type HttpRequestOptions, type TlsTrust } from './api-client';
 import { EventFeed, originOf, type EventFeedState, type FeedEvent } from './events';
+import { saveAttachment, type ExportKind } from './save-attachment';
 import { openTerminalStream } from './terminal';
 
 /** Login outcome and the identity resolved afterwards. */
@@ -50,6 +52,14 @@ export class ServerSession {
     this.baseUrl = baseUrl;
   }
 
+  get loginCookie(): StoredCookie | undefined {
+    return this.jar.get(SESSION_COOKIE);
+  }
+
+  restoreLogin(cookie: StoredCookie): void {
+    if (cookie.name === SESSION_COOKIE) this.jar.restore(cookie);
+  }
+
   /** The connected server origin. */
   get serverUrl(): string {
     return this.baseUrl;
@@ -80,6 +90,10 @@ export class ServerSession {
     });
     feed.start();
     return () => feed.stop();
+  }
+
+  async download(kind: ExportKind, destination: string): Promise<void> {
+    await saveAttachment(this.baseUrl, this.jar, this.trust, kind, destination);
   }
 
   /** Creates a new SSH terminal session on the given host. */

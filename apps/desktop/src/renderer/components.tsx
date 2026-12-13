@@ -1,5 +1,6 @@
 /** Small presentational pieces shared by the home screens. */
 import type { ReactNode } from 'react';
+import { Mark } from './Brand';
 import { bridge } from './bridge';
 
 /** Custom title bar: drag region plus working window controls. */
@@ -7,17 +8,7 @@ export function TitleBar(props: { serverUrl: string; children?: ReactNode }): Re
   const api = bridge();
   return (
     <header className="titlebar">
-      <div className="titlebar-brand">
-        <span className="titlebar-logo" aria-hidden="true">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="3" y="4" width="18" height="7" rx="2" />
-            <rect x="3" y="13" width="18" height="7" rx="2" />
-            <path d="M7 7.5h.01M7 16.5h.01" />
-          </svg>
-        </span>
-        <span className="titlebar-title">服务器监控</span>
-        <span className="titlebar-server" title={props.serverUrl}>{props.serverUrl}</span>
-      </div>
+      <div className="ll-brand" title={props.serverUrl}><Mark mini />LiaoLab</div>
       <div className="titlebar-actions">{props.children}</div>
       <div className="window-controls no-drag">
         <button type="button" className="window-control" aria-label="最小化" title="最小化"

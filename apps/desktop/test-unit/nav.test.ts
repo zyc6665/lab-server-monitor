@@ -8,6 +8,7 @@ import {
   isFleetWide,
   isUnreadForMember,
   navItems,
+  navigationFor,
   severityLabel,
   severityTone,
 } from '../src/renderer/nav';
@@ -29,6 +30,18 @@ function identity(overrides: Partial<Identity> = {}): Identity {
 }
 
 describe('navigation model', () => {
+  it('groups every authorized page exactly once, even with restricted admin scope', () => {
+    for (const user of [identity(), identity({ role: 'operator' }), identity({ role: 'viewer' }),
+      identity({ scope: 'self' }), identity({ view_mode: 'user' })]) {
+      const groups = navigationFor(user);
+      expect(groups.every(group => group.items.length > 0)).toBe(true);
+      expect(groups.flatMap(group => group.items.map(item => item.id)).sort())
+        .toEqual(navItems(user).map(item => item.id).sort());
+    }
+    expect(navigationFor(identity()).map(group => group.label))
+      .toEqual(['工作台', '告警中心', '主机清单', '资源监控', '任务与报表', '系统管理']);
+  });
+
   it('gives administrators and operators the fleet screens', () => {
     expect(navItems(identity()).map((item) => item.id)).toEqual([
       'home',

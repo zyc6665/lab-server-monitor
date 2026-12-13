@@ -15,10 +15,12 @@ export interface DesktopBridge {
   notify(title: string, message: string): Promise<boolean>;
   api: {
     identity(): Promise<Identity | null>;
-    login(username: string, password: string): Promise<LoginResult>;
+    login(username: string, password: string, remember: boolean, serverUrl: string): Promise<LoginResult>;
+    probe(): Promise<boolean>;
     logout(): Promise<void>;
     request(path: string, init?: { method?: string; body?: unknown }): Promise<ApiResult>;
-    serverInfo(): Promise<{ url: string }>;
+    download(kind: 'backup' | 'config' | 'mine' | 'logs'): Promise<boolean>;
+    serverInfo(): Promise<{ url: string; canRemember?: boolean; resume?: boolean; notice?: string }>;
     openWebPage(path: string): Promise<boolean>;
     trustedCertificates(): Promise<TrustedCertificateView[]>;
     forgetCertificate(origin: string): Promise<boolean>;
@@ -75,6 +77,10 @@ export async function postJson<T = unknown>(path: string, body: unknown = {}): P
   return sendJson<T>('POST', path, body);
 }
 
+export class ApiRequestError extends Error {
+  constructor(message: string, readonly payload: unknown) { super(message); }
+}
+
 /** Sends a PATCH/PUT/DELETE request through the bridge with the same error handling. */
 export async function sendJson<T = unknown>(
   method: 'POST' | 'PATCH' | 'PUT' | 'DELETE',
@@ -89,9 +95,10 @@ export async function sendJson<T = unknown>(
     throw cause;
   }
   if (result.status < 200 || result.status >= 300) {
-    noteSync(false);
+    // A rejected form or missing record does not tell us the last snapshot is stale.
+    if (result.status === 0 || result.status >= 500) noteSync(false);
     const message = errorMessage(result.json) ?? `请求失败（HTTP ${result.status}）`;
-    throw new Error(message);
+    throw new ApiRequestError(message, result.json);
   }
   noteSync(true);
   return result.json as T;
@@ -107,7 +114,8 @@ export async function fetchJson<T>(path: string): Promise<T> {
     throw cause;
   }
   if (result.status !== 200) {
-    noteSync(false);
+    // A rejected form or missing record does not tell us the last snapshot is stale.
+    if (result.status === 0 || result.status >= 500) noteSync(false);
     const message = errorMessage(result.json) ?? `请求失败（HTTP ${result.status}）`;
     throw new Error(message);
   }
@@ -128,6 +136,7 @@ export function errorMessage(payload: unknown): string | null {
 
 /** Formats a number with a unit suffix, or an em dash when missing. */
 export function formatNumber(value: unknown, digits = 0): string {
+  if (value == null || value === '') return '—';
   const parsed = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(parsed)) return '—';
   return parsed.toLocaleString('zh-CN', {
@@ -138,6 +147,7 @@ export function formatNumber(value: unknown, digits = 0): string {
 
 /** Formats a percentage; returns an em dash when the value is missing. */
 export function formatPercent(value: unknown): string {
+  if (value == null || value === '') return '—';
   const parsed = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(parsed)) return '—';
   return `${parsed.toFixed(parsed >= 100 ? 0 : 1)}%`;
@@ -145,6 +155,7 @@ export function formatPercent(value: unknown): string {
 
 /** Formats bytes as GiB/TiB for the member storage cards. */
 export function formatBytes(value: unknown): string {
+  if (value == null || value === '') return '—';
   const parsed = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(parsed) || parsed <= 0) return '0 B';
   const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];

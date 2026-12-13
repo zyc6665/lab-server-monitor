@@ -1,7 +1,19 @@
 /** Member home: only this member's accounts, usage and account issues. */
-import { bridge, formatBytes, formatNumber, formatTime } from '../bridge';
-import { Card, EmptyRow, ErrorBanner, Loading, Pill, StatCard } from '../components';
+import { AlertTriangle, HardDrive, RefreshCw, Server } from 'lucide-react';
+import { ExportButton } from './ExportButton';
+import { formatBytes, formatNumber, formatTime } from '../bridge';
+import { LaunchProgress } from './LoginView';
+import { ErrorBanner } from '../components';
 import { usePolled } from '../usePoll';
+import {
+  DashBadge,
+  DashEmpty,
+  DashPanel,
+  DashRow,
+  DashSection,
+  DashStat,
+  type DashTone,
+} from './DashboardParts';
 
 interface MemberAccount {
   state: string;
@@ -42,8 +54,8 @@ const STATE_LABEL: Record<string, string> = {
   error: '异常',
 };
 
-/** Account state pill tone. */
-function stateTone(state: string, issues: string[]): 'ok' | 'warn' | 'danger' | 'muted' {
+/** Account state → dashboard tone. */
+function stateTone(state: string, issues: string[]): DashTone {
   if (state === 'present' && issues.length === 0) return 'ok';
   if (state === 'missing') return 'danger';
   if (state === 'present') return 'warn';
@@ -58,93 +70,113 @@ export function MemberHome(props: {
   const hosts = data?.hosts ?? [];
   const summary = data?.summary;
 
+  const openHost = (name: string): void => props.onOpenHost?.(name);
+  const reminders = hosts.filter(
+    (host) => host.account.state !== 'present' || (host.account.issues ?? []).length > 0,
+  );
+  const totalBytes = (summary?.home_bytes ?? 0) + (summary?.data_bytes ?? 0);
+
+  if (!data) return error
+    ? <ErrorBanner message={error} onRetry={reload} />
+    : <div className="ll-content"><LaunchProgress message="正在同步工作台…" /></div>;
+
   return (
-    <div className="home">
-      <div className="home-head">
+    <div className="ll-dash">
+      <header className="ll-dash-head">
         <div>
-          <h1>{data?.member ? `${data.member} 的服务器` : '我的服务器'}</h1>
-          <p className="home-sub">账号状态、目录占用与告警 · 每 30 秒刷新</p>
+          <h1>{data?.member ? `${data.member}的服务器` : '我的服务器'}</h1>
+          <p className="ll-dash-sub">账号状态与存储用量 · 每 30 秒刷新</p>
         </div>
-        <div className="home-head-actions">
-          <button type="button" className="btn-secondary" onClick={reload}>刷新</button>
-          <button type="button" className="btn-secondary" onClick={() => void bridge().api.openWebPage('/my')}>
-            在网页版打开
+        <div className="ll-dash-actions">
+          <ExportButton kind="mine" label="导出 CSV" />
+          <button type="button" className="ll-dash-btn primary" onClick={reload}>
+            <RefreshCw size={15} strokeWidth={2} />
+            刷新
           </button>
         </div>
-      </div>
+      </header>
 
       {error ? <ErrorBanner message={error} onRetry={reload} /> : null}
 
-      <div className="stat-grid">
-        <StatCard
+      <div className="ll-dash-stats">
+        <DashStat
+          icon={Server}
           label="我的主机"
           value={formatNumber(summary?.hosts)}
           foot={summary ? `正常 ${summary.present} · 缺失 ${summary.missing}` : undefined}
-          tone={(summary?.missing ?? 0) > 0 ? 'danger' : 'default'}
+          tone={(summary?.missing ?? 0) > 0 ? 'danger' : 'ok'}
         />
-        <StatCard
+        <DashStat
+          icon={AlertTriangle}
           label="账号异常"
           value={formatNumber(summary?.issues)}
           foot={summary ? `采集失败 ${summary.host_errors} 台` : undefined}
-          tone={(summary?.issues ?? 0) > 0 ? 'warn' : 'default'}
+          tone={(summary?.issues ?? 0) > 0 ? 'warn' : 'ok'}
         />
-        <StatCard label="家目录占用" value={formatBytes(summary?.home_bytes)} />
-        <StatCard label="/data 占用" value={formatBytes(summary?.data_bytes)} />
+        <DashStat
+          icon={HardDrive}
+          label="存储占用"
+          value={formatBytes(summary ? totalBytes : null)}
+          foot={summary ? `家目录 ${formatBytes(summary.home_bytes)} · /data ${formatBytes(summary.data_bytes)}` : undefined}
+          tone="accent"
+        />
       </div>
 
-      <Card title="账号与占用" hint={`${hosts.length} 台`}>
-        {loading && !data ? (
-          <Loading />
-        ) : (
-            <div className="table-scroll">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>主机</th>
-                    <th>账号</th>
-                    <th>问题</th>
-                    <th>家目录</th>
-                    <th>/data</th>
-                    <th>最后扫描</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {hosts.length === 0 ? (
-                    <EmptyRow colSpan={6} text="还没有为你的账号绑定主机，请联系管理员" />
-                  ) : (
-                    hosts.map((host) => {
-                      const issues = host.account.issues ?? [];
-                      return (
-                        <tr
-                          key={host.name}
-                          className={props.onOpenHost ? 'row-clickable' : undefined}
-                          onClick={props.onOpenHost ? () => props.onOpenHost?.(host.name) : undefined}
-                        >
-                          <td className="cell-strong">
-                            {host.name}
-                            <span className="cell-sub">{host.address ?? ''}</span>
-                          </td>
-                          <td>
-                            <Pill
-                              text={STATE_LABEL[host.account.state] ?? host.account.state ?? '未知'}
-                              tone={stateTone(host.account.state, issues)}
-                            />
-                          </td>
-                          <td className={issues.length > 0 ? 'cell-error' : 'cell-muted'}>
-                            {issues.length > 0 ? issues.join('、') : '—'}
-                          </td>
-                          <td className="cell-muted">{formatBytes(host.account.home_size_bytes)}</td>
-                          <td className="cell-muted">{formatBytes(host.account.data_size_bytes)}</td>
-                          <td className="cell-muted" title={host.last_error ?? ''}>{formatTime(host.last_scan_at)}</td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-      )}
-    </Card>
-  </div>
-);
+      <DashSection title="需要关注" hint={!loading && data ? `${reminders.length} 台` : undefined}>
+        <DashPanel>
+          {reminders.length === 0 ? (
+            <DashEmpty text="暂无账号异常" />
+          ) : (
+            reminders.map((host) => {
+              const issues = host.account.issues ?? [];
+              const tone = stateTone(host.account.state, issues);
+              const stateLabel = STATE_LABEL[host.account.state] ?? host.account.state ?? '未知';
+              return (
+                <DashRow
+                  key={`rem-${host.name}`}
+                  icon={AlertTriangle}
+                  tone={tone}
+                  title={host.name}
+                  subtitle={issues.length > 0 ? issues.join('、') : `账号状态：${stateLabel}`}
+                  subtitleError={issues.length > 0}
+                  meta={<DashBadge text={stateLabel} tone={tone} />}
+                  onClick={props.onOpenHost ? () => openHost(host.name) : undefined}
+                />
+              );
+            })
+          )}
+        </DashPanel>
+      </DashSection>
+
+      <DashSection title="我的主机" hint={`${hosts.length} 台`}>
+        <DashPanel>
+          {hosts.length === 0 ? (
+            <DashEmpty text="还没有为你的账号绑定主机，请联系管理员" tone="muted" icon={Server} />
+          ) : (
+            hosts.map((host) => {
+              const issues = host.account.issues ?? [];
+              const tone = stateTone(host.account.state, issues);
+              const stateLabel = STATE_LABEL[host.account.state] ?? host.account.state ?? '未知';
+              return (
+                <DashRow
+                  key={host.name}
+                  icon={Server}
+                  tone={tone}
+                  title={host.name}
+                  subtitle={`${host.address ?? '—'} · 家目录 ${formatBytes(host.account.home_size_bytes)} · /data ${formatBytes(host.account.data_size_bytes)}`}
+                  meta={
+                    <span className="ll-dash-member-meta">
+                      <DashBadge text={stateLabel} tone={tone} />
+                      <span className="ll-dash-row-end">{formatTime(host.last_scan_at)}</span>
+                    </span>
+                  }
+                  onClick={props.onOpenHost ? () => openHost(host.name) : undefined}
+                />
+              );
+            })
+          )}
+        </DashPanel>
+      </DashSection>
+    </div>
+  );
 }

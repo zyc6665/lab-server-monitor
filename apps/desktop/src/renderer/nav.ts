@@ -69,6 +69,31 @@ export function navItems(identity: Identity): NavItem[] {
   return items;
 }
 
+const groups: { label: string; screens: Screen[]; section?: string }[] = [
+  { label: '工作台', screens: ['home', 'operations'] },
+  { label: '告警中心', screens: ['alerts'] },
+  { section: '集群', label: '主机清单', screens: ['hosts', 'users', 'terminal'] },
+  { label: '资源监控', screens: ['compute', 'disk', 'inventory', 'slurm'] },
+  { label: '任务与报表', screens: ['tasks', 'reports'] },
+  { section: '管理', label: '系统管理', screens: ['settings', 'access', 'audit'] },
+];
+
+export interface NavGroup {
+  label: string;
+  section?: string;
+  items: NavItem[];
+}
+
+/** Group only the pages already permitted by the server identity. */
+export function navigationFor(identity: Identity): NavGroup[] {
+  const allowed = navItems(identity);
+  if (!isFleetWide(identity)) return allowed.map(item => ({ label: item.label, items: [item] }));
+  return groups.map(({ screens, ...group }) => ({
+    ...group,
+    items: screens.flatMap(id => allowed.filter(item => item.id === id)),
+  })).filter(group => group.items.length);
+}
+
 /** Whether the identity may see the fleet-wide screens. */
 export function isFleetWide(identity: Identity): boolean {
   return homeFor(identity) !== 'member';

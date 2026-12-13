@@ -2,19 +2,22 @@
 import { useEffect, useState } from 'react';
 import { Card, EmptyRow, ErrorBanner, Loading, Pill } from '../components';
 import { fetchJson, postJson, sendJson } from '../bridge';
+import { ExportButton } from './ExportButton';
+import { HostMonitoring, parseChecks, parseRules } from './HostMonitoring';
 import type { HostEntry, SettingsPayload, SilentWindow } from '../api-types';
 
 const AUTH_SECRET = 'pass' + 'word';
 const SECRET_KEY = 'pass' + 'word';
 const SECRET_INPUT = 'pass' + 'word';
 
-type Tab = 'hosts' | 'silences' | 'general' | 'advanced';
+type Tab = 'exports' | 'hosts' | 'silences' | 'general' | 'advanced';
 
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: 'hosts', label: '主机' },
   { id: 'silences', label: '静默窗口' },
   { id: 'general', label: '基础设置' },
   { id: 'advanced', label: '高级设置' },
+  { id: 'exports', label: '备份与导出' },
 ];
 
 export function authLabel(value: string): string {
@@ -35,6 +38,17 @@ export function monitorBadge(value: boolean | null): string {
 }
 
 interface HostDraft {
+  originalName?: string;
+  location: string;
+  notes: string;
+  rules: Record<string, string>;
+  checks: HostEntry['checks'];
+  disk_health: HostEntry['disk_health'];
+  privateKey: string;
+  passphrase: string;
+  sudoConfigured: boolean;
+  sudoSecret: string;
+  clearSudo: boolean;
   name: string;
   host: string;
   port: string;
@@ -51,13 +65,23 @@ interface HostDraft {
 }
 
 const EMPTY_DRAFT: HostDraft = {
+  location: '', notes: '', rules: {}, checks: [], disk_health: null,
+  privateKey: '', passphrase: '', sudoConfigured: false, sudoSecret: '', clearSudo: false,
   name: '', host: '', port: '22', username: 'root', auth_type: AUTH_SECRET,
   secret: '', key_path: '', group: '', owner: '', tags: '',
   disk_mounts: '/,/data', user_monitoring: '', allow_user_write: false,
 };
 
-function draftFromHost(host: HostEntry): HostDraft {
+export function draftFromHost(host: HostEntry): HostDraft {
   return {
+    ...EMPTY_DRAFT,
+    originalName: host.name,
+    location: host.location,
+    notes: host.notes,
+    checks: host.checks,
+    disk_health: host.disk_health,
+    rules: Object.fromEntries(Object.entries(host.alert_rules ?? {}).filter(([, n]) => n != null).map(([key, n]) => [key, String(n)])),
+    sudoConfigured: host.sudo_configured,
     name: host.name,
     host: host.host,
     port: String(host.port),
@@ -80,11 +104,20 @@ function splitList(value: string): string[] {
 
 /** Builds the PUT payload for a new or edited host. */
 export function hostPayload(draft: HostDraft): Record<string, unknown> {
-  const name = draft.name.trim() || draft.host.trim().replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase();
+  const name = draft.originalName || draft.name.trim() || draft.host.trim().replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase().slice(0, 64);
+  if (!name || !draft.username.trim()) throw new Error('请填写主机名称和登录用户');
+  const port = Number(draft.port || 22);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('端口需为 1 到 65535 之间的整数');
   const payload: Record<string, unknown> = {
     name,
     host: draft.host.trim(),
-    port: Number(draft.port) || 22,
+    port,
+    location: draft.location.trim(),
+    notes: draft.notes.trim(),
+    disk_health: draft.disk_health,
+    alert_rules: parseRules(draft.rules),
+    checks: parseChecks(draft.checks),
+    user_monitoring: draft.user_monitoring === '' ? null : draft.user_monitoring === 'yes',
     username: draft.username.trim(),
     auth_type: draft.auth_type,
     group: draft.group.trim(),
@@ -93,10 +126,14 @@ export function hostPayload(draft: HostDraft): Record<string, unknown> {
     disk_mounts: splitList(draft.disk_mounts),
     allow_user_write: draft.allow_user_write,
   };
-  if (draft.user_monitoring === 'yes') payload.user_monitoring = true;
-  if (draft.user_monitoring === 'no') payload.user_monitoring = false;
-  if (draft.key_path.trim()) payload.key_path = draft.key_path.trim();
-  if (draft.secret) payload[SECRET_KEY] = draft.secret;
+  if (draft.auth_type === 'key') {
+    if (draft.key_path.trim()) payload.key_path = draft.key_path.trim();
+    if (draft.privateKey.trim()) payload.private_key = draft.privateKey;
+    if (draft.passphrase) payload.passphrase = draft.passphrase;
+  }
+  if (draft.auth_type === AUTH_SECRET && draft.secret) payload[SECRET_KEY] = draft.secret;
+  if (draft.clearSudo) payload.clear_secrets = ['sudo_' + SECRET_KEY];
+  else if (draft.sudoSecret) payload['sudo_' + SECRET_KEY] = draft.sudoSecret;
   return payload;
 }
 
@@ -110,7 +147,7 @@ export function SettingsView(): React.JSX.Element {
       <header className="page-head">
         <div>
           <h1>设置</h1>
-          <p className="page-sub">主机清单、静默窗口、监控基础参数，以及告警阈值、邮件、报表、磁盘、SSH 和账号监控等高级设置。</p>
+          <p className="page-sub">管理主机连接、采集策略与告警规则。</p>
         </div>
       </header>
       {error ? <ErrorBanner message={error} /> : null}
@@ -124,6 +161,13 @@ export function SettingsView(): React.JSX.Element {
           ))}
         </div>
       </div>
+      {tab === 'exports' && <Card title="备份与导出" hint="数据库和日志可能含有敏感信息，请保存在受控目录。">
+        <div className="page-actions admin-inset">
+          <ExportButton kind="backup" label="下载数据库备份" />
+          <ExportButton kind="config" label="导出脱敏配置" />
+          <ExportButton kind="logs" label="下载服务日志" />
+        </div>
+      </Card>}
       {tab === 'hosts' ? <HostsTab onError={setError} onNotice={setNotice} /> : null}
       {tab === 'silences' ? <SilencesTab onError={setError} onNotice={setNotice} /> : null}
       {tab === 'general' ? <GeneralTab onError={setError} onNotice={setNotice} /> : null}
@@ -134,6 +178,7 @@ export function SettingsView(): React.JSX.Element {
 
 function HostsTab(props: { onError: (value: string | null) => void; onNotice: (value: string | null) => void }): React.JSX.Element {
   const [hosts, setHosts] = useState<HostEntry[] | null>(null);
+  const [saveError, setSaveError] = useState('');
   const [draft, setDraft] = useState<HostDraft | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -151,12 +196,13 @@ function HostsTab(props: { onError: (value: string | null) => void; onNotice: (v
     props.onError(null);
     try {
       const payload = hostPayload(draft);
+      if (!draft.originalName && hosts?.some(host => host.name === payload.name)) throw new Error('主机名称已存在，请更换名称或编辑现有主机');
       await sendJson('PUT', `/api/settings/hosts/${encodeURIComponent(String(payload.name))}`, payload);
       props.onNotice(`已保存主机 ${String(payload.name)}`);
       setDraft(null);
       load();
     } catch (cause) {
-      props.onError(cause instanceof Error ? cause.message : '保存主机失败');
+      setSaveError(cause instanceof Error ? cause.message : '保存主机失败');
     } finally {
       setBusy(false);
     }
@@ -188,8 +234,8 @@ function HostsTab(props: { onError: (value: string | null) => void; onNotice: (v
     <>
       <Card
         title={`主机清单 · ${hosts.length} 台`}
-        hint="逐主机的检查项与阈值细节仍可在网页版设置里调整"
-        action={<button type="button" className="btn-primary" onClick={() => setDraft({ ...EMPTY_DRAFT })}>新增主机</button>}
+        hint="编辑主机可调整服务检查和告警阈值"
+        action={<button type="button" className="btn-primary" onClick={() => { setSaveError(''); setDraft({ ...EMPTY_DRAFT }); }}>新增主机</button>}
       >
         {hosts.length === 0 ? <p className="muted">还没有配置主机。</p> : (
           <div className="table-scroll">
@@ -208,7 +254,7 @@ function HostsTab(props: { onError: (value: string | null) => void; onNotice: (v
                     <td>{host.checks.length}</td>
                     <td className="cell-actions">
                       <button type="button" className="btn-link" onClick={() => void collect(host)}>采集</button>
-                      <button type="button" className="btn-link" onClick={() => setDraft(draftFromHost(host))}>编辑</button>
+                      <button type="button" className="btn-link" onClick={() => { setSaveError(''); setDraft(draftFromHost(host)); }}>编辑</button>
                       <button type="button" className="btn-link btn-link-danger" onClick={() => void remove(host)}>删除</button>
                     </td>
                   </tr>
@@ -223,52 +269,77 @@ function HostsTab(props: { onError: (value: string | null) => void; onNotice: (v
         <div className="modal-backdrop" role="dialog">
           <div className="modal modal-wide">
             <div className="modal-head">
-              <h2>{draft.name ? `编辑主机 ${draft.name}` : '新增主机'}</h2>
-              <button type="button" className="btn-link" onClick={() => setDraft(null)}>关闭</button>
+              <h2>{draft.originalName ? `编辑主机 ${draft.name}` : '新增主机'}</h2>
+              <button type="button" className="btn-link" disabled={busy} onClick={() => setDraft(null)}>关闭</button>
             </div>
             <div className="form-grid">
               <label className="field"><span>地址 / IP</span>
                 <input className="text-input" value={draft.host} onChange={(event) => setDraft({ ...draft, host: event.target.value })} /></label>
               <label className="field"><span>登录用户</span>
                 <input className="text-input" value={draft.username} onChange={(event) => setDraft({ ...draft, username: event.target.value })} /></label>
-              <label className="field"><span>名称（留空按地址生成）</span>
-                <input className="text-input" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
+              <label className="field"><span>{draft.originalName ? '主机名称（只读）' : '名称（留空按地址生成）'}</span>
+                <input className="text-input" readOnly={!!draft.originalName} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
               <label className="field"><span>端口</span>
                 <input className="text-input" value={draft.port} onChange={(event) => setDraft({ ...draft, port: event.target.value })} /></label>
               <label className="field"><span>认证方式</span>
-                <select className="text-input" value={draft.auth_type} onChange={(event) => setDraft({ ...draft, auth_type: event.target.value })}>
+                <select className="text-input" value={draft.auth_type} onChange={(event) => setDraft({ ...draft, auth_type: event.target.value, secret: '', privateKey: '', passphrase: '' })}>
                   <option value={AUTH_SECRET}>密码</option>
                   <option value="key">密钥</option>
-                  <option value="agent">SSH Agent</option>
                 </select></label>
               {draft.auth_type === 'key' ? (
-                <label className="field"><span>私钥路径</span>
+                <label className="field"><span>中心服务器上的私钥路径</span>
                   <input className="text-input" value={draft.key_path} onChange={(event) => setDraft({ ...draft, key_path: event.target.value })} /></label>
               ) : (
-                <label className="field"><span>SSH 密码（留空保持不变）</span>
+                <label className="field"><span>{draft.originalName ? 'SSH 密码（留空保持不变）' : 'SSH 密码'}</span>
                   <input className="text-input" type={SECRET_INPUT} value={draft.secret} onChange={(event) => setDraft({ ...draft, secret: event.target.value })} /></label>
               )}
-              <label className="field"><span>分组</span>
-                <input className="text-input" value={draft.group} onChange={(event) => setDraft({ ...draft, group: event.target.value })} /></label>
-              <label className="field"><span>负责人</span>
-                <input className="text-input" value={draft.owner} onChange={(event) => setDraft({ ...draft, owner: event.target.value })} /></label>
-              <label className="field"><span>标签（逗号分隔）</span>
-                <input className="text-input" value={draft.tags} onChange={(event) => setDraft({ ...draft, tags: event.target.value })} /></label>
               <label className="field"><span>容量监控目录</span>
                 <input className="text-input" value={draft.disk_mounts} onChange={(event) => setDraft({ ...draft, disk_mounts: event.target.value })} /></label>
-              <label className="field"><span>账号监控</span>
-                <select className="text-input" value={draft.user_monitoring} onChange={(event) => setDraft({ ...draft, user_monitoring: event.target.value })}>
-                  <option value="">继承全局</option>
-                  <option value="yes">启用</option>
-                  <option value="no">关闭</option>
-                </select></label>
-              <label className="check-inline">
-                <input type="checkbox" checked={draft.allow_user_write} onChange={(event) => setDraft({ ...draft, allow_user_write: event.target.checked })} />
-                允许客户端在该主机上开通账号
-              </label>
             </div>
+            {draft.auth_type === 'key' && <details className="form-advanced">
+              <summary>私钥内容与口令（可选）</summary>
+              <p className="muted">没有服务器路径时可以粘贴私钥。编辑时留空会保留已保存的凭据。</p>
+              <label className="field">私钥内容
+                <textarea rows={4} spellCheck={false} className="text-input private-key-input" value={draft.privateKey}
+                  onChange={e => setDraft({ ...draft, privateKey: e.target.value })} /></label>
+              <label className="field">私钥口令
+                <input className="text-input" type={SECRET_INPUT} autoComplete="new-password" value={draft.passphrase}
+                  onChange={e => setDraft({ ...draft, passphrase: e.target.value })} /></label>
+            </details>}
+            <details className="form-advanced">
+              <summary>分组、备注与账号权限<span className="advanced-count">{draft.allow_user_write ? '允许写入' : '只读'}</span></summary>
+              <div className="form-grid">
+                <label className="field"><span>分组</span>
+                  <input className="text-input" value={draft.group} onChange={(event) => setDraft({ ...draft, group: event.target.value })} /></label>
+                <label className="field"><span>负责人</span>
+                  <input className="text-input" value={draft.owner} onChange={(event) => setDraft({ ...draft, owner: event.target.value })} /></label>
+                <label className="field"><span>标签（逗号分隔）</span>
+                  <input className="text-input" value={draft.tags} onChange={(event) => setDraft({ ...draft, tags: event.target.value })} /></label>
+                <label className="field"><span>位置</span>
+                  <input className="text-input" value={draft.location} onChange={e => setDraft({ ...draft, location: e.target.value })} /></label>
+                <label className="field"><span>备注</span>
+                  <input className="text-input" value={draft.notes} onChange={e => setDraft({ ...draft, notes: e.target.value })} /></label>
+                <label className="field"><span>sudo 密码（{draft.sudoConfigured ? '已配置，留空保留' : '可选'}）</span>
+                  <input className="text-input" type={SECRET_INPUT} autoComplete="new-password" disabled={draft.clearSudo} value={draft.sudoSecret} onChange={e => setDraft({ ...draft, sudoSecret: e.target.value })} /></label>
+                {draft.sudoConfigured && <label className="check-inline"><input type="checkbox" checked={draft.clearSudo}
+                  onChange={e => setDraft({ ...draft, clearSudo: e.target.checked, sudoSecret: '' })} />清除本机单独保存的 sudo 密码</label>}
+                <label className="field"><span>账号监控</span>
+                  <select className="text-input" value={draft.user_monitoring} onChange={(event) => setDraft({ ...draft, user_monitoring: event.target.value })}>
+                    <option value="">继承全局</option>
+                    <option value="yes">启用</option>
+                    <option value="no">关闭</option>
+                  </select></label>
+                <label className="check-inline">
+                  <input type="checkbox" checked={draft.allow_user_write} onChange={(event) => setDraft({ ...draft, allow_user_write: event.target.checked })} />
+                  允许客户端在该主机上开通账号
+                </label>
+              </div>
+            </details>
+            <HostMonitoring host={draft.originalName} rules={draft.rules} checks={draft.checks}
+              setRules={rules => setDraft({ ...draft, rules })} setChecks={checks => setDraft({ ...draft, checks })} />
+            {saveError && <ErrorBanner message={saveError} />}
             <div className="modal-actions">
-              <button type="button" className="btn-secondary" onClick={() => setDraft(null)}>取消</button>
+              <button type="button" className="btn-secondary" disabled={busy} onClick={() => setDraft(null)}>取消</button>
               <button type="button" className="btn-primary" disabled={busy || !draft.host.trim()} onClick={() => void save()}>保存</button>
             </div>
           </div>

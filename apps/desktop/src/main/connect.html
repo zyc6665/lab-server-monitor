@@ -104,14 +104,28 @@
           color: #fff;
         }
       }
+      body {
+        background: radial-gradient(ellipse at 95% 0%,light-dark(#e3deff,#24214e),transparent 70%),
+          linear-gradient(145deg, light-dark(#d8e8ff,#102853), light-dark(#f7fbff,#091221));
+        min-height: 100vh;
+        box-sizing: border-box;
+        color: light-dark(#122444,#eef5ff);
+      }
+      h1 {font-size:23px;letter-spacing:-.5px;}
+      h1::before {content:'LiaoLab';display:block;font-size:14px;color:light-dark(#1865e8,#8fc2ff);margin-bottom:12px;}
+      input,button {border-radius:12px;font:inherit;font-size:14px;}
+      input {padding:12px 14px;}
+      button.primary {background:linear-gradient(165deg,#347cf4,#155fdd);box-shadow:0 6px 14px #0e4caa26;}
+      button:hover {filter:brightness(1.06);}
+      .error {color:light-dark(#b42318,#ff8996);}
     </style>
   </head>
   <body>
     <h1>连接中心服务器</h1>
-    <p>本客户端不采集数据，只显示中心服务器统一采集的结果。请输入实验室中心服务器的地址。</p>
+    <p>输入实验室提供的地址，连接后请重新登录。</p>
     <label for="server-url">服务器地址</label>
-    <input id="server-url" type="url" spellcheck="false" placeholder="http://192.168.1.10:8080" />
-    <div class="hint">填写协议、主机和端口，例如 http://192.168.1.10:8080；不要带路径或查询参数。</div>
+    <input id="server-url" type="url" spellcheck="false" placeholder="https://lab.example.org:18443" />
+    <div class="hint">请包含协议和端口，省略路径及查询参数。</div>
     <div id="error" class="error" role="alert"></div>
     <div class="actions">
       <button id="cancel" type="button">取消</button>

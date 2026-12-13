@@ -21,6 +21,7 @@ describe('fleet settings helpers', () => {
     const payload = hostPayload({
       name: '', host: '10.2.3.4', port: '2222', username: 'root', auth_type: 'password',
       secret: '', key_path: '', group: '', owner: '', tags: 'a, b ,', disk_mounts: '/,/data',
+      privateKey: '', passphrase: '', rules: {}, checks: [], disk_health: null, location: '', notes: '', sudoConfigured: false, sudoSecret: '', clearSudo: false,
       user_monitoring: 'no', allow_user_write: true,
     });
     expect(payload.name).toBe('10.2.3.4');

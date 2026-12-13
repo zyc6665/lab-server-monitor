@@ -12,6 +12,7 @@ import { errorMessage, fetchJson, postJson } from '../bridge';
 import { Pill } from '../components';
 import {
   allowsExtras,
+  apiOperation,
   confirmMatches,
   hostWritable,
   jobLabel,
@@ -86,7 +87,7 @@ export function AccountAdminDialog(props: AccountAdminDialogProps): React.JSX.El
           setJob(next);
           if (next.state !== 'running' && !notified.current) {
             notified.current = true;
-            const label = USER_OPERATION_LABELS[next.operation as UserOperation] ?? next.operation;
+            const label = USER_OPERATION_LABELS[operation];
             props.onDone(
               next.ok === true
                 ? `${label}已完成：${next.host} / ${next.account}`
@@ -111,7 +112,7 @@ export function AccountAdminDialog(props: AccountAdminDialogProps): React.JSX.El
     setJob(null);
     setJobId('');
     try {
-      const body: Record<string, unknown> = { host, operation, account: account.trim() };
+      const body: Record<string, unknown> = { host, operation: apiOperation(operation), account: account.trim() };
       if (showPassword && newPassword !== '') body['password'] = newPassword;
       if (showExtras) {
         body['with_docker'] = withDocker;
@@ -165,7 +166,7 @@ export function AccountAdminDialog(props: AccountAdminDialogProps): React.JSX.El
         </div>
 
         {!props.writeEnabled ? (
-          <p className="plan-blocked">账号写操作总开关未开启，请先在网页版「设置 → 服务器用户监控」里开启。</p>
+          <p className="plan-blocked">账号写操作总开关未开启，请在「设置 → 高级设置 → 账号监控」中开启。</p>
         ) : null}
         {props.writeEnabled && !canWriteHere ? (
           <p className="plan-blocked">

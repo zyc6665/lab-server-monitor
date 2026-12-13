@@ -36,7 +36,7 @@ export function HostsView(props: {
   const summary = data?.summary ?? {};
 
   return (
-    <div className="home">
+    <div className="home ll-hosts-page">
       <div className="home-head">
         <div>
           <h1>{props.canManage ? '主机' : '我的服务器'}</h1>
@@ -62,7 +62,7 @@ export function HostsView(props: {
           <Loading />
         ) : (
           <div className="table-scroll">
-            <table className="data-table">
+            <table className="data-table ll-fleet">
               <thead>
                 <tr>
                   <th>主机</th>
@@ -84,7 +84,7 @@ export function HostsView(props: {
                   rows.map((row) => (
                     <tr key={row.name} className="row-clickable" onClick={() => props.onOpenHost(row.name)}>
                       <td>
-                        <span className="cell-strong">{row.name}</span>
+                        <button type="button" className="cell-strong ll-host-link" aria-label={'查看主机 ' + row.name}>{row.name}</button>
                         <span className="cell-sub">
                           {[row.host, row.group, row.owner].filter((part) => Boolean(part)).join(' · ') || '—'}
                         </span>

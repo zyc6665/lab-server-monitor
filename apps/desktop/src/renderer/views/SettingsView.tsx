@@ -5,7 +5,7 @@
  * row asks for a second click, and the panel spells out that the next connection
  * will prompt again.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { TrustedCertificateView } from '../../shared/types';
 import { bridge, formatTime } from '../bridge';
 import { Card, EmptyRow, ErrorBanner, Loading, Pill } from '../components';
@@ -127,15 +127,21 @@ export function SettingsView(props: {
     }
   }
 
+  const panel = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = panel.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
   const rows = certificates ?? [];
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="客户端设置">
+    <dialog ref={panel} className="ll-client" aria-label="客户端设置" onCancel={props.onClose}>
       <div className="modal">
         <div className="modal-head">
           <div>
             <h1>客户端设置</h1>
-            <p className="modal-sub">本机保存的连接与证书信任</p>
+            <p className="modal-sub">连接、更新与证书信任</p>
           </div>
           <button type="button" className="btn-secondary" onClick={props.onClose}>关闭</button>
         </div>
@@ -145,7 +151,7 @@ export function SettingsView(props: {
 
         <Card title="中心服务器" hint={props.currentUrl || '未连接'}>
           <p className="settings-note">
-            客户端所有数据都来自这台中心服务器。切换后会重新校验连接与证书，并需要重新登录。
+            切换后将重新校验证书并要求登录。
           </p>
           <div className="settings-actions">
             <button type="button" className="btn-secondary" disabled={switching} onClick={() => void switchServer()}>
@@ -156,7 +162,7 @@ export function SettingsView(props: {
 
         <Card title="客户端更新">
           <p className="settings-note">
-            更新包从 GitHub Releases 下载。检查、下载和安装都由你手动触发。
+            可从 GitHub Releases 获取最新的正式版本。
             {update.status ? ` 当前状态：${UPDATE_TEXT[update.status] ?? update.status}` : ''}
             {update.version ? `（${update.version}）` : ''}
             {update.status === 'downloading' && typeof update.percent === 'number'
@@ -191,8 +197,7 @@ export function SettingsView(props: {
 
         <Card title="已信任的服务器证书" hint={`${rows.length} 项`}>
           <p className="settings-note">
-            首次连接自签名 HTTPS 服务器时，客户端会显示证书指纹并请你确认；
-            确认后按指纹钉住。忘记后，下次连接该服务器会重新询问。
+            首次连接时请与管理员核对证书指纹。忘记证书后，下次连接时将重新询问。
           </p>
           {certificates === null ? (
             <Loading />
@@ -274,6 +279,6 @@ export function SettingsView(props: {
           如果你没有更换过服务器证书，却看到指纹变化，请先取消连接并检查网络或被中间人劫持的可能。
         </p>
       </div>
-    </div>
+    </dialog>
   );
 }

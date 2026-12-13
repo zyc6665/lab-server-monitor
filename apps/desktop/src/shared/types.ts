@@ -43,6 +43,7 @@ export interface TrustedCertificateView {
 
 /** Login outcome returned by the `auth:login` IPC channel. */
 export interface LoginResult {
+  notice?: string;
   ok: boolean;
   error?: string;
   identity?: Identity;

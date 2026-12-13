@@ -1,0 +1,492 @@
+/*
+ * Role dashboards (Admin / Operator / Member) — scoped under .ll-dash.
+ * Relies only on the global theme tokens from styles.css so it adapts to
+ * html[data-theme="dark"] automatically. No global selectors here.
+ */
+
+.ll-dash {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 22px 28px 34px;
+}
+
+/* ── Header ─────────────────────────────────────────────────────────── */
+.ll-dash-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.ll-dash-head h1 {
+  margin: 0;
+  font-size: 23px;
+  font-weight: 650;
+  letter-spacing: -0.4px;
+  color: var(--text);
+}
+.ll-dash-sub {
+  margin: 5px 0 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.ll-dash-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ── Buttons ────────────────────────────────────────────────────────── */
+.ll-dash-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text);
+  transition: background 0.18s ease, border-color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+}
+.ll-dash-btn:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--bg-subtle);
+}
+.ll-dash-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.ll-dash-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.ll-dash-btn.primary {
+  border: 1px solid transparent;
+  color: var(--bg-elevated);
+  background: var(--accent);
+  box-shadow: 0 6px 16px -8px color-mix(in srgb, var(--accent) 72%, transparent);
+}
+.ll-dash-btn.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+.ll-dash-btn.ghost {
+  height: 30px;
+  padding: 0 9px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+.ll-dash-btn.ghost:hover:not(:disabled) {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+
+/* Quiet text link used for "查看全部" and similar drill actions. */
+.ll-dash-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 7px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 550;
+  transition: background 0.16s ease;
+}
+.ll-dash-link:hover {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+
+/* ── Integrated 3-stat hero ─────────────────────────────────────────── */
+.ll-dash-stats {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background:
+    radial-gradient(130% 170% at 100% 0%, color-mix(in srgb, var(--accent) 13%, transparent), transparent 58%),
+    linear-gradient(118deg, color-mix(in srgb, var(--accent) 6%, var(--bg-elevated)), var(--bg-elevated) 60%);
+  box-shadow: var(--shadow);
+}
+.ll-dash-stats::after {
+  content: "";
+  position: absolute;
+  right: -12%;
+  top: -113%;
+  width: 38%;
+  aspect-ratio: 1;
+  border-radius: 30%;
+  transform: rotate(40deg);
+  box-shadow:
+    0 0 0 1px #ffffff66,
+    0 0 0 20px #ffffff1a,
+    0 0 0 21px #ffffff56,
+    0 0 0 44px #ffffff15,
+    0 0 0 45px #ffffff4a;
+  opacity: 0.65;
+  pointer-events: none;
+}
+
+.ll-dash-stat {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  padding: 17px 22px;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.ll-dash-stat + .ll-dash-stat {
+  border-left: 1px solid var(--border);
+}
+button.ll-dash-stat {
+  cursor: pointer;
+  transition: background 0.18s ease;
+}
+button.ll-dash-stat:hover {
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+.ll-dash-stat-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--text-muted);
+}
+.ll-dash-stat-label svg {
+  color: var(--text-faint);
+}
+.ll-dash-stat-value {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.9px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.ll-dash-stat-value .unit {
+  font-size: 16px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--text-faint);
+}
+.ll-dash-stat-foot {
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+.ll-dash-stat.tone-danger .ll-dash-stat-value {
+  color: var(--danger);
+}
+.ll-dash-stat.tone-warn .ll-dash-stat-value {
+  color: var(--warn);
+}
+.ll-dash-stat.tone-ok .ll-dash-stat-value {
+  color: var(--ok);
+}
+
+/* ── Section ────────────────────────────────────────────────────────── */
+.ll-dash-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ll-dash-section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.ll-dash-section-head h2 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 650;
+  letter-spacing: -0.2px;
+  color: var(--text);
+}
+.ll-dash-section-hint {
+  font-size: 12px;
+  color: var(--text-faint);
+}
+.ll-dash-section-action {
+  margin-left: auto;
+}
+
+/* ── Panel + rows ───────────────────────────────────────────────────── */
+.ll-dash-panel {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow);
+}
+
+.ll-dash-row {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  width: 100%;
+  min-width: 0;
+  padding: 13px 18px;
+  border: 0;
+  background: none;
+  text-align: left;
+  transition: background 0.16s ease;
+}
+.ll-dash-row + .ll-dash-row {
+  border-top: 1px solid var(--border);
+}
+.ll-dash-row:not(.is-static):hover {
+  background: var(--bg-subtle);
+}
+button.ll-dash-row {
+  cursor: pointer;
+}
+.ll-dash-row.is-static {
+  cursor: default;
+}
+
+.ll-dash-row-main {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.ll-dash-row-trail {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+
+.ll-dash-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  color: var(--accent);
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+.ll-dash-ico.tone-ok {
+  color: var(--ok);
+}
+.ll-dash-ico.tone-warn {
+  color: var(--warn);
+}
+.ll-dash-ico.tone-danger {
+  color: var(--danger);
+}
+.ll-dash-ico.tone-muted {
+  color: var(--text-muted);
+}
+
+.ll-dash-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+.ll-dash-row-text strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 550;
+  color: var(--text);
+}
+.ll-dash-row-text small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.ll-dash-row-text small.is-error {
+  color: var(--danger);
+}
+
+.ll-dash-row-meta {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.ll-dash-member-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+.ll-dash-chev {
+  flex: none;
+  margin-left: 2px;
+  color: var(--text-faint);
+}
+
+/* ── Badges ─────────────────────────────────────────────────────────── */
+.ll-dash-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ll-dash-badge.tone-ok {
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+.ll-dash-badge.tone-warn {
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+.ll-dash-badge.tone-danger {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+.ll-dash-badge.tone-muted {
+  color: var(--text-muted);
+  background: var(--bg-subtle);
+}
+.ll-dash-badge.tone-accent {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* ── Mini meters ────────────────────────────────────────────────────── */
+.ll-dash-minis {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: none;
+}
+.ll-dash-mini {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 62px;
+}
+.ll-dash-mini-label {
+  font-size: 10.5px;
+  letter-spacing: 0.2px;
+  color: var(--text-faint);
+}
+.ll-dash-mini-track {
+  height: 5px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--bg-subtle);
+}
+.ll-dash-mini-fill {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+}
+.ll-dash-mini-fill.tone-ok {
+  background: var(--ok);
+}
+.ll-dash-mini-fill.tone-warn {
+  background: var(--warn);
+}
+.ll-dash-mini-fill.tone-danger {
+  background: var(--danger);
+}
+.ll-dash-mini-fill.tone-muted {
+  background: var(--text-faint);
+}
+.ll-dash-mini-val {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Ack control ────────────────────────────────────────────────────── */
+.ll-dash-ack {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 550;
+  transition: color 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+}
+.ll-dash-ack:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.ll-dash-ack:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* ── Empty / loading ────────────────────────────────────────────────── */
+.ll-dash-empty-text {
+  font-weight: 500 !important;
+  color: var(--text-muted) !important;
+}
+.ll-dash-loading {
+  padding: 26px 18px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.ll-dash .error-banner {
+  margin: 0;
+}
+
+/* ── Responsive ─────────────────────────────────────────────────────── */
+@media (max-width: 1120px) {
+  .ll-dash {
+    padding: 18px 20px 30px;
+    gap: 16px;
+  }
+  .ll-dash-minis {
+    display: none;
+  }
+}
+@media (max-width: 720px) {
+  .ll-dash-stats {
+    grid-template-columns: 1fr;
+  }
+  .ll-dash-stat + .ll-dash-stat {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+  .ll-dash-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

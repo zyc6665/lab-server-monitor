@@ -446,6 +446,15 @@ export interface UserJob {
 
 // ------------------------------------------------------------------ settings
 
+export interface HostCheck {
+  name: string;
+  type: string;
+  target: string;
+  timeout_seconds: number;
+  expected: string | null;
+  enabled: boolean;
+}
+
 export interface HostEntry {
   name: string;
   host: string;
@@ -461,7 +470,9 @@ export interface HostEntry {
   notes: string;
   user_monitoring: boolean | null;
   allow_user_write: boolean;
-  checks: Array<{ name: string; type: string; enabled: boolean }>;
+  checks: HostCheck[];
+  alert_rules: Record<string, number> | null;
+  disk_health: Record<string, unknown> | null;
   credential_configured: boolean;
   key_configured: boolean;
   sudo_configured: boolean;

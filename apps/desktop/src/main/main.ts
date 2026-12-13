@@ -1,11 +1,8 @@
 /**
  * Electron main process for the remote-only client.
  *
- * The desktop app is a thin viewer for a central ServerMonitor instance. It
- * never starts a local backend and never creates a business database: on first
- * run it asks for the server address, stores it under Electron's `userData`,
- * then loads that origin in a BrowserWindow. A tray icon keeps the client
- * resident, and electron-updater handles client updates.
+ * The local shell opens immediately. Server verification is deferred until
+ * sign-in (or restoration of a remembered session).
  */
 import {
   app,
@@ -18,8 +15,11 @@ import {
   ipcMain,
   dialog,
   Notification,
+  safeStorage,
   session as electronSession,
 } from 'electron';
+import { release } from 'node:os';
+import { LAB_SERVER, RememberedSession } from './remember-session';
 import { mkdirSync, readlinkSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -42,6 +42,7 @@ import { showConnectWindow } from './connect-window';
 import { createUpdater, type AutoUpdaterLike, type UpdaterControl } from './updater';
 import { loadAppIcon } from './icon';
 import { latestCrashLog, pruneCrashLogs, writeCrashLog, type CrashEntry } from './crash-log';
+import { attachments, isExportKind } from './save-attachment';
 import { ServerSession } from './server-session';
 import type { EventFeedState, FeedEvent } from './events';
 import {
@@ -78,6 +79,8 @@ let connecting = false;
 let currentUrl = '';
 let remoteServerUrl: string | null = null;
 let userDataDir = '';
+let remembered: RememberedSession;
+let startupNotice = '';
 
 const START_HIDDEN = startHidden(process.argv);
 
@@ -176,10 +179,16 @@ function showWindow(): void {
 
 function createWindow(): BrowserWindow {
   const w = new BrowserWindow({
-    width: 1200,
-    height: 800,
+    width: 1280,
+    height: 840,
+    minWidth: 900,
+    minHeight: 640,
+    title: 'LiaoLab 服务器系统',
+    ...(process.platform === 'win32' && Number(release().split('.')[2]) >= 22621
+      ? { backgroundMaterial: 'mica' as const, backgroundColor: '#00000000' }
+      : { backgroundColor: '#edf4ff' }),
     show: false,
-    // The page renders its own title bar (servermanage base.html `#app-titlebar`)
+    // The local renderer provides the draggable title bar
     // with working window controls, so the OS frame must be off — otherwise the
     // user sees two stacked title bars and an extra default menu.
     frame: false,
@@ -360,7 +369,7 @@ function buildTray(): Tray {
     { type: 'separator' },
     { label: '退出', click: () => app.quit() },
   ]);
-  tray.setToolTip('实验室服务器轮询维护');
+  tray.setToolTip('LiaoLab 服务器系统');
   tray.setContextMenu(menu);
   tray.on('double-click', () => showWindow());
   return tray;
@@ -579,37 +588,88 @@ function stopEventFeed(): void {
   }
 }
 
+/** End the previous user's streams before installing a fresh connection. */
+function closeTerminals(previous: ServerSession): void {
+  for (const [id, stop] of terminalStops) {
+    stop();
+    void previous.terminalClose(id).catch(() => { /* best effort while disconnecting */ });
+  }
+  terminalStops.clear();
+}
+
 /** IPC surface used by the native renderer for auth and data access. */
 function registerRendererApi(): void {
   ipcMain.handle('server:info', (event) => {
     if (!isTrustedSender(event)) {
       return { url: '' };
     }
-    return { url: currentUrl };
+    return {
+      url: currentUrl, canRemember: remembered.available(currentUrl),
+      resume: !!session?.identityCache || !!session?.loginCookie,
+      notice: startupNotice,
+    };
+  });
+
+  ipcMain.handle('api:download', async (event, kind: unknown) => {
+    if (!isRendererSender(event) || !session || !isExportKind(kind)) throw new Error('无法导出');
+    const identity = session.identityCache;
+    if (!identity || (kind !== 'mine' && identity.role !== 'admin')) throw new Error('无权导出');
+    const url = session.serverUrl;
+    const spec = attachments[kind];
+    const choice = await dialog.showSaveDialog({
+      title: spec.title,
+      defaultPath: spec.name + '-' + new Date().toISOString().slice(0, 10) + '.' + spec.ext,
+      filters: [{ name: spec.title, extensions: [spec.ext] }],
+    });
+    if (choice.canceled || !choice.filePath) return false;
+    if (session.serverUrl !== url || session.identityCache !== identity) throw new Error('登录状态已改变，请重试');
+    await session.download(kind, choice.filePath);
+    return true;
   });
 
   ipcMain.handle('auth:identity', async (event): Promise<Identity | null> => {
     if (!isRendererSender(event) || !session) {
       return null;
     }
-    const identity = await session.identity();
+    const active = session;
+    const identity = await active.identity();
+    if (active !== session) return null;
     if (identity && eventFeedStop === null) startEventFeed();
-    if (!identity) stopEventFeed();
+    if (!identity) {
+      stopEventFeed();
+      active.clearCookies();
+      remembered.clear();
+    }
     return identity;
+  });
+
+  ipcMain.handle('server:probe', async (event) => {
+    if (!isRendererSender(event) || !currentUrl) return false;
+    const url = currentUrl;
+    return await probeBackend(url) && currentUrl === url;
   });
 
   ipcMain.handle('auth:login', async (event, payload: unknown): Promise<LoginResult> => {
     if (!isRendererSender(event) || !session) {
       return { ok: false, error: '桌面渲染层未初始化' };
     }
-    const data = (payload ?? {}) as { username?: unknown; secret?: unknown };
+    const data = (payload ?? {}) as { username?: unknown; secret?: unknown; remember?: unknown; serverUrl?: unknown };
     const username = typeof data.username === 'string' ? data.username.trim() : '';
     const secret = typeof data.secret === 'string' ? data.secret : '';
     if (username === '' || secret === '' || username.length > 128 || secret.length > 512) {
       return { ok: false, error: '请输入用户名和密码' };
     }
-    const result = await session.login(username, secret);
-    if (result.ok) startEventFeed();
+    if (data.serverUrl !== currentUrl || connecting) return { ok: false, error: '服务器地址已改变，请重新登录' };
+    const active = session;
+    if (!remembered.clear()) return { ok: false, error: '无法清除旧登录状态，请检查本机存储权限。' };
+    const result = await active.login(username, secret);
+    if (session !== active) return { ok: false, error: '服务器已切换，请重新登录' };
+    if (result.ok) {
+      startEventFeed();
+      if (data.remember === true && !remembered.save(currentUrl, active.loginCookie)) {
+        return { ...result, notice: '本机无法保存登录状态，下次启动需重新登录。' };
+      }
+    }
     return result;
   });
 
@@ -617,8 +677,14 @@ function registerRendererApi(): void {
     if (!isRendererSender(event) || !session) {
       return { ok: false };
     }
+    const previous = session;
+    session = new ServerSession(currentUrl, certificateTrust());
     stopEventFeed();
-    await session.logout();
+    closeTerminals(previous);
+    const cleared = remembered.clear();
+    if (webWin && !webWin.isDestroyed()) webWin.close();
+    await previous.logout();
+    if (!cleared) throw new Error('无法删除已保存的登录状态');
     return { ok: true };
   });
 
@@ -657,10 +723,15 @@ function registerRendererApi(): void {
     if (host === '') return { error: '请选择主机' };
     const cols = Number(data.cols);
     const rows = Number(data.rows);
-    const result = await session.terminalCreate(host, Number.isFinite(cols) ? cols : 100, Number.isFinite(rows) ? rows : 30);
+    const active = session;
+    const result = await active.terminalCreate(host, Number.isFinite(cols) ? cols : 100, Number.isFinite(rows) ? rows : 30);
     if (!result.sessionId) return result;
     const id = result.sessionId;
-    const stop = session.terminalStream(
+    if (session !== active) {
+      void active.terminalClose(id).catch(() => {});
+      return { error: '登录状态已改变' };
+    }
+    const stop = active.terminalStream(
       id,
       (chunk) => broadcast('term:data', { sessionId: id, data: chunk }),
       () => {
@@ -979,11 +1050,14 @@ async function switchServer(): Promise<void> {
     if (!serverUrl) {
       return;
     }
+    if (!remembered.clear()) throw new Error('无法清除旧登录状态，请检查本机存储权限。');
     writeClientConfig(userDataDir, serverUrl);
     remoteServerUrl = serverUrl;
     currentUrl = serverUrl;
     stopEventFeed();
-    session?.setServerUrl(serverUrl);
+    if (session) closeTerminals(session);
+    startupNotice = '';
+    session = new ServerSession(serverUrl, certificateTrust());
     if (webWin && !webWin.isDestroyed()) {
       webWin.close();
     }
@@ -1012,21 +1086,13 @@ async function main(): Promise<void> {
   }
 
   const saved = readSavedServer();
-  const initialUrl = cli.url ?? saved.url;
-  const initialError = saved.error || (initialUrl ? '' : '尚未配置中心服务器。');
-  const serverUrl = await ensureServer(initialUrl, initialError);
-  if (!serverUrl) {
-    app.quit();
-    return;
+  const serverUrl = cli.url ?? saved.url ?? LAB_SERVER;
+  startupNotice = cli.url ? '' : saved.error;
+  remembered = new RememberedSession(userDataDir, safeStorage);
+  if (cli.url) {
+    try { writeClientConfig(userDataDir, serverUrl); }
+    catch { startupNotice = '无法保存中心服务器地址，请检查本机配置目录。'; }
   }
-
-  try {
-    writeClientConfig(userDataDir, serverUrl);
-  } catch (error) {
-    // eslint-disable-next-line no-console
-    console.warn(`[client-config] 保存失败（忽略）：${String(error)}`);
-  }
-
   currentUrl = serverUrl;
   remoteServerUrl = serverUrl;
   migrateLoginItem(serverUrl);
@@ -1048,6 +1114,8 @@ async function main(): Promise<void> {
   createTray();
   initUpdater();
   session = new ServerSession(serverUrl, certificateTrust());
+  const cookie = remembered.restore(serverUrl);
+  if (cookie && !startupNotice) session.restoreLogin(cookie);
   registerRendererApi();
   // The renderer resolves the stored identity on boot; the stream opens then.
 

@@ -3,13 +3,16 @@ import { useEffect, useState } from 'react';
 import { Card, EmptyRow, ErrorBanner, Loading, Pill } from '../components';
 import { fetchJson, postJson, sendJson } from '../bridge';
 import type { AccountLinkRow, ApiTokenRow, LifecycleRow, MemberRow, WebUserRow } from '../api-types';
+import { memberLabel, MembersTab } from './AccessMembers';
+import { BulkAccounts } from './BulkAccounts';
 
-type Tab = 'accounts' | 'members' | 'links' | 'lifecycle' | 'tokens';
+type Tab = 'bulk' | 'accounts' | 'members' | 'links' | 'lifecycle' | 'tokens';
 
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: 'accounts', label: '平台账号' },
   { id: 'members', label: '实验室成员' },
   { id: 'links', label: '账号匹配' },
+  { id: 'bulk', label: '批量账号' },
   { id: 'lifecycle', label: '账号生命周期' },
   { id: 'tokens', label: 'API 令牌' },
 ];
@@ -37,35 +40,56 @@ export function AccessView(): React.JSX.Element {
       <header className="page-head">
         <div>
           <h1>用户与权限</h1>
-          <p className="page-sub">平台账号、成员档案、服务器账号匹配和只读 API 令牌。</p>
+          <p className="page-sub">管理平台登录、成员档案、服务器账号关联与只读 API 令牌。</p>
         </div>
       </header>
       {error ? <ErrorBanner message={error} /> : null}
       {notice ? <p className="notice-line">{notice}</p> : null}
       <div className="filter-bar">
-        <div className="tabs">
+        <div className="tabs access-tabs">
           {TABS.map((item) => (
-            <button key={item.id} type="button" className={`tab ${tab === item.id ? 'is-active' : ''}`} onClick={() => setTab(item.id)}>
+            <button key={item.id} type="button" className={`tab ${tab === item.id ? 'is-active' : ''}`} onClick={() => { setTab(item.id); setNotice(null); setError(null); }}>
               {item.label}
             </button>
           ))}
         </div>
       </div>
       {tab === 'accounts' ? <AccountsTab onError={setError} onNotice={setNotice} /> : null}
-      {tab === 'members' ? <MembersTab onError={setError} onNotice={setNotice} /> : null}
+      {tab === 'members' ? <MembersTab onNotice={setNotice} /> : null}
       {tab === 'links' ? <LinksTab onError={setError} onNotice={setNotice} /> : null}
-      {tab === 'lifecycle' ? <LifecycleTab onError={setError} /> : null}
+      {tab === 'bulk' ? <BulkAccounts /> : null}
+      {tab === 'lifecycle' ? <LifecycleTab onError={setError} onNotice={setNotice} /> : null}
       {tab === 'tokens' ? <TokensTab onError={setError} onNotice={setNotice} /> : null}
     </div>
   );
 }
 
+function useMembers(onError: (message: string) => void): MemberRow[] {
+  const [members, setMembers] = useState<MemberRow[]>([]);
+  useEffect(() => {
+    let current = true;
+    fetchJson<{ members: MemberRow[] }>('/api/access/members')
+      .then(data => { if (current) setMembers(data.members); })
+      .catch(cause => { if (current) onError(cause.message); });
+    return () => { current = false; };
+  }, [onError]);
+  return members;
+}
+
 function AccountsTab(props: { onError: (v: string | null) => void; onNotice: (v: string | null) => void }): React.JSX.Element {
   const [rows, setRows] = useState<WebUserRow[] | null>(null);
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<WebUserRow | null>(null);
+  const [disabled, setDisabled] = useState(false);
   const [username, setUsername] = useState('');
   const [secret, setSecret] = useState('');
   const [role, setRole] = useState('viewer');
+  const [scope, setScope] = useState('self');
+  const [member, setMember] = useState('');
+  const [expires, setExpires] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const members = useMembers(props.onError);
 
   const load = (): void => {
     fetchJson<{ users: WebUserRow[] }>('/api/access/users')
@@ -74,17 +98,34 @@ function AccountsTab(props: { onError: (v: string | null) => void; onNotice: (v:
   };
   useEffect(load, []);
 
-  async function create(): Promise<void> {
+  function edit(row: WebUserRow | null): void {
+    setEditing(row);
+    setUsername(row?.username ?? '');
+    setSecret('');
+    setRole(row?.role ?? 'viewer');
+    setScope(row?.scope ?? 'self');
+    setMember(row?.member_id ? String(row.member_id) : '');
+    setExpires(row?.expires_at ?? '');
+    setDisabled(Boolean(row?.disabled));
+    setError('');
+    setOpen(true);
+  }
+
+  async function save(): Promise<void> {
+    setBusy(true);
+    setError('');
     props.onError(null);
     try {
-      const body: Record<string, unknown> = { username: username.trim(), role };
-      body['pass' + 'word'] = secret;
-      await postJson('/api/access/users', body);
-      props.onNotice(`已创建账号 ${username.trim()}`);
-      setOpen(false); setUsername(''); setSecret(''); load();
-    } catch (cause) {
-      props.onError(cause instanceof Error ? cause.message : '创建账号失败');
-    }
+      const body: Record<string, unknown> = { role, scope, expires_at: expires || null, member_id: member ? Number(member) : null };
+      if (secret) body['pass' + 'word'] = secret;
+      if (editing) {
+        await sendJson('PATCH', '/api/access/users/' + editing.id, { ...body, disabled });
+      } else {
+        await postJson('/api/access/users', { ...body, username: username.trim() });
+      }
+      props.onNotice('已保存平台账号 ' + username.trim());
+      setOpen(false); setSecret(''); load();
+    } catch (cause) { setError((cause as Error).message); } finally { setBusy(false); }
   }
 
   async function remove(row: WebUserRow): Promise<void> {
@@ -101,20 +142,20 @@ function AccountsTab(props: { onError: (v: string | null) => void; onNotice: (v:
   return (
     <>
       <Card title={`平台账号 · ${rows.length} 个`}
-        action={<button type="button" className="btn-primary" onClick={() => setOpen(true)}>新建账号</button>}>
+        action={<button type="button" className="btn-primary" onClick={() => edit(null)}>新建账号</button>}>
         <div className="table-scroll">
           <table className="data-table">
             <thead><tr><th>账号</th><th>角色</th><th>范围</th><th>成员</th><th>状态</th><th>最后登录</th><th>操作</th></tr></thead>
             <tbody>
               {rows.map((row) => (
                 <tr key={row.id}>
-                  <td>{row.username}</td>
+                  <td>{row.username}{row.expires_at && <span className="cell-note">{row.expires_at} 到期</span>}</td>
                   <td>{roleLabel(row.role)}</td>
                   <td>{row.scope === 'self' ? '本人主机' : '全部'}</td>
-                  <td>{row.member_id ?? '—'}</td>
+                  <td>{members.find(m => m.id === row.member_id)?.display_name ?? row.member_id ?? '—'}</td>
                   <td>{row.disabled ? <Pill text="已停用" tone="danger" /> : <Pill text="正常" tone="ok" />}</td>
                   <td>{row.last_login_at ?? '—'}</td>
-                  <td className="cell-actions"><button type="button" className="btn-link btn-link-danger" onClick={() => void remove(row)}>删除</button></td>
+                  <td className="cell-actions"><button className="btn-link" onClick={() => edit(row)}>编辑</button><button type="button" className="btn-link btn-link-danger" onClick={() => void remove(row)}>删除</button></td>
                 </tr>
               ))}
             </tbody>
@@ -124,85 +165,31 @@ function AccountsTab(props: { onError: (v: string | null) => void; onNotice: (v:
       {open ? (
         <div className="modal-backdrop" role="dialog">
           <div className="modal">
-            <div className="modal-head"><h2>新建平台账号</h2><button type="button" className="btn-link" onClick={() => setOpen(false)}>关闭</button></div>
+            <div className="modal-head"><h2>{editing ? '编辑平台账号' : '新建平台账号'}</h2><button type="button" className="btn-link" disabled={busy} onClick={() => { setOpen(false); setSecret(''); }}>关闭</button></div>
             <div className="form-grid">
-              <label className="field"><span>账号名</span><input className="text-input" value={username} onChange={(e) => setUsername(e.target.value)} /></label>
-              <label className="field"><span>初始密码</span><input className="text-input" type={'pass' + 'word'} value={secret} onChange={(e) => setSecret(e.target.value)} /></label>
+              <label className="field"><span>账号名</span><input className="text-input" readOnly={!!editing} value={username} onChange={(e) => setUsername(e.target.value)} /></label>
+              <label className="field"><span>{editing ? '新密码（留空保留）' : '初始密码'}</span><input className="text-input" type={'pass' + 'word'} value={secret} onChange={(e) => setSecret(e.target.value)} /></label>
               <label className="field"><span>角色</span>
-                <select className="text-input" value={role} onChange={(e) => setRole(e.target.value)}>
+                <select className="text-input" value={role} onChange={e => { setRole(e.target.value); setScope(e.target.value === 'viewer' ? 'self' : 'all'); }}>
                   <option value="viewer">成员</option><option value="operator">运维</option><option value="admin">管理员</option>
                 </select></label>
+              <label className="field">可见范围<select value={scope} disabled={role === 'viewer'} onChange={e => setScope(e.target.value)}>
+                <option value="self">本人主机</option><option value="all">全部主机</option>
+              </select></label>
+              <label className="field">到期日（可选）<input className="text-input" type="date" value={expires} onChange={e => setExpires(e.target.value)} /></label>
+              <label className="field">绑定成员<select value={member} onChange={e => setMember(e.target.value)}>
+                <option value="">{editing ? '解除绑定' : '自动创建新成员'}</option>
+                {members.filter(m => m.id === editing?.member_id || (!m.login_username && m.status === 'active')).map(m =>
+                  <option key={m.id} value={m.id}>{memberLabel(m)}</option>)}
+              </select></label>
+              {editing && <label className="check-inline"><input type="checkbox" checked={disabled} onChange={e => setDisabled(e.target.checked)} />停用平台登录</label>}
             </div>
+            {error && <ErrorBanner message={error} />}
             <div className="modal-actions">
-              <button type="button" className="btn-secondary" onClick={() => setOpen(false)}>取消</button>
-              <button type="button" className="btn-primary" disabled={!username.trim() || !secret} onClick={() => void create()}>创建</button>
+              <button className="btn-secondary" disabled={busy} onClick={() => { setOpen(false); setSecret(''); }}>取消</button>
+              <button className="btn-primary" disabled={busy || !username.trim() || (!editing && !secret)} onClick={() => void save()}>保存</button>
             </div>
-            <p className="muted small">新账号首次登录需要修改密码。</p>
-          </div>
-        </div>
-      ) : null}
-    </>
-  );
-}
-
-function MembersTab(props: { onError: (v: string | null) => void; onNotice: (v: string | null) => void }): React.JSX.Element {
-  const [rows, setRows] = useState<MemberRow[] | null>(null);
-  const [open, setOpen] = useState(false);
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [group, setGroup] = useState('');
-
-  const load = (): void => {
-    fetchJson<{ members: MemberRow[] }>('/api/access/members')
-      .then((payload) => setRows(payload.members))
-      .catch((cause: unknown) => props.onError(cause instanceof Error ? cause.message : '读取成员失败'));
-  };
-  useEffect(load, []);
-
-  async function create(): Promise<void> {
-    props.onError(null);
-    try {
-      await postJson('/api/access/members', { display_name: name.trim(), email: email.trim(), research_group: group.trim() });
-      props.onNotice(`已新增成员 ${name.trim()}`);
-      setOpen(false); setName(''); setEmail(''); setGroup(''); load();
-    } catch (cause) {
-      props.onError(cause instanceof Error ? cause.message : '新增成员失败');
-    }
-  }
-
-  if (rows === null) return <Loading text="正在读取成员…" />;
-  return (
-    <>
-      <Card title={`实验室成员 · ${rows.length} 人`}
-        action={<button type="button" className="btn-primary" onClick={() => setOpen(true)}>新增成员</button>}>
-        <div className="table-scroll">
-          <table className="data-table">
-            <thead><tr><th>姓名</th><th>登录账号</th><th>课题组</th><th>邮箱</th><th>服务器账号</th><th>状态</th></tr></thead>
-            <tbody>
-              {rows.length === 0 ? <EmptyRow colSpan={6} text="还没有成员档案" /> : rows.map((row) => (
-                <tr key={row.id}>
-                  <td>{row.display_name}</td><td>{row.login_username ?? '—'}</td><td>{row.research_group ?? '—'}</td>
-                  <td>{row.email ?? '—'}</td><td>{row.account_count ?? 0}</td>
-                  <td>{row.status === 'disabled' ? <Pill text="已停用" tone="muted" /> : <Pill text="正常" tone="ok" />}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Card>
-      {open ? (
-        <div className="modal-backdrop" role="dialog">
-          <div className="modal">
-            <div className="modal-head"><h2>新增成员</h2><button type="button" className="btn-link" onClick={() => setOpen(false)}>关闭</button></div>
-            <div className="form-grid">
-              <label className="field"><span>姓名</span><input className="text-input" value={name} onChange={(e) => setName(e.target.value)} /></label>
-              <label className="field"><span>邮箱</span><input className="text-input" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
-              <label className="field"><span>课题组</span><input className="text-input" value={group} onChange={(e) => setGroup(e.target.value)} /></label>
-            </div>
-            <div className="modal-actions">
-              <button type="button" className="btn-secondary" onClick={() => setOpen(false)}>取消</button>
-              <button type="button" className="btn-primary" disabled={!name.trim()} onClick={() => void create()}>创建</button>
-            </div>
+            {!editing && <p className="muted small">新账号首次登录需要修改密码。</p>}
           </div>
         </div>
       ) : null}
@@ -213,6 +200,22 @@ function MembersTab(props: { onError: (v: string | null) => void; onNotice: (v: 
 function LinksTab(props: { onError: (v: string | null) => void; onNotice: (v: string | null) => void }): React.JSX.Element {
   const [rows, setRows] = useState<AccountLinkRow[] | null>(null);
   const [status, setStatus] = useState('all');
+  const [target, setTarget] = useState<AccountLinkRow | null>(null);
+  const members = useMembers(props.onError).filter(row => row.status === 'active');
+  const [memberId, setMemberId] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [bindError, setBindError] = useState('');
+
+  async function bind(): Promise<void> {
+    if (!target || !memberId) return;
+    setBusy(true);
+    try {
+      await postJson('/api/access/links', { host_name: target.host_name, username: target.username, member_id: Number(memberId) });
+      setTarget(null);
+      props.onNotice('已绑定 ' + target.host_name + ' / ' + target.username);
+      load();
+    } catch (e) { setBindError((e as Error).message); } finally { setBusy(false); }
+  }
 
   const load = (): void => {
     fetchJson<{ links: AccountLinkRow[] }>(`/api/access/links?status=${encodeURIComponent(status)}`)
@@ -259,6 +262,7 @@ function LinksTab(props: { onError: (v: string | null) => void; onNotice: (v: st
                   <td><Pill text={linkStatusLabel(row.status)} tone={linkStatusTone(row.status)} /></td>
                   <td>{row.source ?? '—'}</td><td>{row.last_seen_at ?? '—'}</td>
                   <td className="cell-actions">
+                    <button className="btn-link" onClick={() => { setTarget(row); setMemberId(''); setBindError(''); }}>绑定成员</button>
                     {row.status !== 'ignored' ? <button type="button" className="btn-link" onClick={() => void act('/api/access/links/ignore', row, '已忽略')}>忽略</button> : null}
                     {row.status !== 'unmatched' ? <button type="button" className="btn-link" onClick={() => void act('/api/access/links/unlink', row, '已解除')}>解除</button> : null}
                   </td>
@@ -268,36 +272,83 @@ function LinksTab(props: { onError: (v: string | null) => void; onNotice: (v: st
           </table>
         </div>
       )}
+      {target && <div className="modal-backdrop" role="dialog"><div className="modal">
+        <div className="modal-head"><h2>绑定成员 · {target.host_name} / {target.username}</h2></div>
+        <p className="muted">绑定将替换当前关联（{target.display_name || target.member_id || '无'}），并影响成员可见的主机和账号数据。</p>
+        <label className="field">成员<select value={memberId} onChange={e => setMemberId(e.target.value)}>
+          <option value="">请选择启用的成员</option>
+          {members.map(row => <option key={row.id} value={row.id}>{memberLabel(row)}</option>)}
+        </select></label>
+        {bindError && <ErrorBanner message={bindError} />}
+        <div className="modal-actions">
+          <button className="btn-secondary" disabled={busy} onClick={() => setTarget(null)}>取消</button>
+          <button className="btn-primary" disabled={!memberId || busy} onClick={() => void bind()}>确认绑定</button>
+        </div>
+      </div></div>}
     </Card>
   );
 }
 
-function LifecycleTab(props: { onError: (v: string | null) => void }): React.JSX.Element {
-  const [rows, setRows] = useState<LifecycleRow[] | null>(null);
+const filters = {
+  all: '全部', expired: '已到期', expiring: '即将到期', disabled: '已停用', orphaned: '孤立账号', stale: '长期未出现', dormant: '休眠',
+};
+type LifecycleData = { accounts: LifecycleRow[]; summary: Record<string, number> };
+
+function LifecycleTab(props: { onError: (v: string | null) => void; onNotice: (v: string | null) => void }): React.JSX.Element {
+  const [status, setStatus] = useState('all');
+  const [refresh, setRefresh] = useState(0);
+  const [data, setData] = useState<LifecycleData | null>(null);
+  const [busy, setBusy] = useState(false);
   useEffect(() => {
-    fetchJson<{ accounts?: LifecycleRow[]; rows?: LifecycleRow[] }>('/api/access/lifecycle?status=all')
-      .then((payload) => setRows(payload.accounts ?? payload.rows ?? []))
-      .catch((cause: unknown) => props.onError(cause instanceof Error ? cause.message : '读取生命周期失败'));
-  }, []);
-  if (rows === null) return <Loading text="正在读取账号生命周期…" />;
-  return (
-    <Card title={`账号生命周期 · ${rows.length} 条`} hint="孤儿、过期、休眠账号概览">
-      <div className="table-scroll">
-        <table className="data-table">
-          <thead><tr><th>主机</th><th>账号</th><th>成员</th><th>状态</th><th>到期</th><th>最后出现</th><th>停用时间</th></tr></thead>
-          <tbody>
-            {rows.length === 0 ? <EmptyRow colSpan={7} text="没有需要处理的账号" /> : rows.map((row) => (
-              <tr key={`${row.host_name}/${row.username}`}>
-                <td>{row.host_name}</td><td>{row.username}</td><td>{row.display_name ?? '—'}</td>
-                <td>{linkStatusLabel(row.status)}</td><td>{row.expires_at ?? '—'}</td>
-                <td>{row.last_seen_at ?? '—'}</td><td>{row.disabled_at ?? '—'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </Card>
-  );
+    let current = true;
+    setData(null);
+    props.onError(null);
+    fetchJson<LifecycleData>('/api/access/lifecycle?status=' + status)
+      .then(payload => { if (current) setData(payload); })
+      .catch(e => { if (current) props.onError(e.message); });
+    return () => { current = false; };
+  }, [status, refresh]);
+
+  async function apply(row?: LifecycleRow): Promise<void> {
+    const label = row?.disabled_at ? '恢复关联' : '停用关联';
+    const target = row ? row.host_name + ' / ' + row.username : '';
+    if (!window.confirm(row ? target + ' · 确认' + label + '？仅更改平台关联，不修改主机登录权限。'
+      : '处理全部已到期账号？此操作不受当前筛选限制。所有到期的平台账号将停用，已到期的服务器账号关联将被忽略。主机上的账号和文件会保留。')) return;
+    setBusy(true);
+    props.onNotice(null);
+    try {
+      if (row) {
+        await postJson('/api/access/links/' + (row.disabled_at ? 'enable' : 'disable'), { host_name: row.host_name, username: row.username });
+        props.onNotice('已' + label + ' · ' + target);
+      } else {
+        const result = await postJson<{ platform: number; accounts: number }>('/api/access/lifecycle/expire');
+        props.onNotice('已停用 ' + result.platform + ' 个平台账号，忽略 ' + result.accounts + ' 条服务器账号关联。');
+      }
+      setRefresh(n => n + 1);
+    } catch (error) { props.onError((error as Error).message); } finally { setBusy(false); }
+  }
+
+  const summary = data?.summary;
+  return <Card title="账号生命周期" hint="关联状态只影响平台内的匹配与可见范围"
+    action={<div className="page-actions">
+      <select className="text-input" value={status} disabled={busy} onChange={e => setStatus(e.target.value)}>
+        {Object.entries(filters).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+      </select>
+      <button className="btn-secondary" disabled={busy} onClick={() => setRefresh(n => n + 1)}>刷新</button>
+      <button className="btn-secondary" disabled={busy || !data} onClick={() => void apply()}>处理全部到期账号</button>
+    </div>}>
+    {summary && <p className="muted admin-inset">全局统计 · 平台账号已到期 {summary.platform_expired}，即将到期 {summary.platform_expiring} · 服务器账号已到期 {summary.account_expired}，即将到期 {summary.account_expiring}，已停用 {summary.account_disabled}，孤立 {summary.orphaned}，长期未出现 {summary.stale}，休眠 {summary.dormant}</p>}
+    {data && <div className="table-scroll"><table className="data-table">
+      <thead><tr><th>主机</th><th>账号</th><th>成员</th><th>关联状态</th><th>到期</th><th>最后出现</th><th>停用时间</th><th>操作</th></tr></thead>
+      <tbody>{!data.accounts.length ? <EmptyRow colSpan={8} text="没有符合条件的账号" /> : data.accounts.map(row =>
+        <tr key={row.host_name + '/' + row.username}>
+          <td>{row.host_name}</td><td>{row.username}</td><td>{row.display_name ?? '—'}</td>
+          <td>{row.disabled_at ? '已停用' : linkStatusLabel(row.status)}</td><td>{row.expires_at ?? '—'}</td>
+          <td>{row.last_seen_at ?? '—'}</td><td>{row.disabled_at ?? '—'}</td>
+          <td><button className="btn-link" disabled={busy} onClick={() => void apply(row)}>{row.disabled_at ? '恢复关联' : '停用关联'}</button></td>
+        </tr>)}</tbody>
+    </table></div>}
+  </Card>;
 }
 
 function TokensTab(props: { onError: (v: string | null) => void; onNotice: (v: string | null) => void }): React.JSX.Element {
@@ -305,6 +356,12 @@ function TokensTab(props: { onError: (v: string | null) => void; onNotice: (v: s
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
   const [role, setRole] = useState('viewer');
+  const [scope, setScope] = useState('self');
+  const [member, setMember] = useState('');
+  const [expires, setExpires] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const members = useMembers(props.onError);
   const [created, setCreated] = useState<string | null>(null);
 
   const load = (): void => {
@@ -316,14 +373,18 @@ function TokensTab(props: { onError: (v: string | null) => void; onNotice: (v: s
 
   async function create(): Promise<void> {
     props.onError(null);
+    setBusy(true);
+    setError('');
     try {
-      const result = await postJson<{ token?: string }>('/api/access/tokens', { name: name.trim(), role });
+      const result = await postJson<{ token: string }>('/api/access/tokens', {
+        name: name.trim(), role, scope, member_id: scope === 'self' ? Number(member) : null, expires_at: expires || null,
+      });
       setCreated(result.token ?? null);
       props.onNotice('令牌已创建，仅显示这一次');
       setName(''); setOpen(false); load();
     } catch (cause) {
-      props.onError(cause instanceof Error ? cause.message : '创建令牌失败');
-    }
+      setError(cause instanceof Error ? cause.message : '创建令牌失败');
+    } finally { setBusy(false); }
   }
 
   async function revoke(row: ApiTokenRow): Promise<void> {
@@ -339,9 +400,12 @@ function TokensTab(props: { onError: (v: string | null) => void; onNotice: (v: s
   if (rows === null) return <Loading text="正在读取 API 令牌…" />;
   return (
     <>
-      {created ? <p className="notice-line">新令牌：<code>{created}</code>（请立即保存）</p> : null}
+      {created ? <p className="notice-line">新令牌 <code>{created}</code>（请立即保存）
+        <button className="btn-link" onClick={() => setCreated(null)}>隐藏</button></p> : null}
       <Card title={`API 令牌 · ${rows.length} 个`} hint="只读访问用，创建后仅显示一次"
-        action={<button type="button" className="btn-primary" onClick={() => setOpen(true)}>新建令牌</button>}>
+        action={<button type="button" className="btn-primary" onClick={() => {
+          setError(''); setMember(''); setName(''); setRole('viewer'); setScope('self'); setExpires(''); setOpen(true);
+        }}>新建令牌</button>}>
         <div className="table-scroll">
           <table className="data-table">
             <thead><tr><th>名称</th><th>角色</th><th>范围</th><th>成员</th><th>到期</th><th>最后使用</th><th>操作</th></tr></thead>
@@ -361,17 +425,26 @@ function TokensTab(props: { onError: (v: string | null) => void; onNotice: (v: s
       {open ? (
         <div className="modal-backdrop" role="dialog">
           <div className="modal">
-            <div className="modal-head"><h2>新建 API 令牌</h2><button type="button" className="btn-link" onClick={() => setOpen(false)}>关闭</button></div>
+            <div className="modal-head"><h2>新建 API 令牌</h2><button type="button" className="btn-link" disabled={busy} onClick={() => setOpen(false)}>关闭</button></div>
             <div className="form-grid">
               <label className="field"><span>名称</span><input className="text-input" value={name} onChange={(e) => setName(e.target.value)} /></label>
               <label className="field"><span>角色</span>
-                <select className="text-input" value={role} onChange={(e) => setRole(e.target.value)}>
+                <select className="text-input" value={role} onChange={e => { setRole(e.target.value); setScope(e.target.value === 'viewer' ? 'self' : 'all'); }}>
                   <option value="viewer">成员（只读）</option><option value="operator">运维（只读）</option><option value="admin">管理员</option>
                 </select></label>
+              <label className="field">可见范围<select value={scope} disabled={role === 'viewer'} onChange={e => setScope(e.target.value)}>
+                <option value="self">本人主机</option><option value="all">全部主机</option>
+              </select></label>
+              <label className="field">到期日（可选）<input className="text-input" type="date" value={expires} onChange={e => setExpires(e.target.value)} /></label>
+              {scope === 'self' && <label className="field">关联成员<select value={member} onChange={e => setMember(e.target.value)}>
+                <option value="">请选择成员</option>
+                {members.filter(m => m.status === 'active').map(m => <option key={m.id} value={m.id}>{memberLabel(m)}</option>)}
+              </select></label>}
             </div>
+            {error && <ErrorBanner message={error} />}
             <div className="modal-actions">
-              <button type="button" className="btn-secondary" onClick={() => setOpen(false)}>取消</button>
-              <button type="button" className="btn-primary" disabled={!name.trim()} onClick={() => void create()}>创建</button>
+              <button type="button" className="btn-secondary" disabled={busy} onClick={() => setOpen(false)}>取消</button>
+              <button type="button" className="btn-primary" disabled={busy || !name.trim() || (scope === 'self' && !member)} onClick={() => void create()}>创建</button>
             </div>
           </div>
         </div>

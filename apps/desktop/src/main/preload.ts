@@ -30,11 +30,13 @@ const update = {
  */
 const api = {
   identity: () => ipcRenderer.invoke('auth:identity'),
-  login: (username: string, secret: string) =>
-    ipcRenderer.invoke('auth:login', { username, secret }),
+  login: (username: string, secret: string, remember: boolean, serverUrl: string) =>
+    ipcRenderer.invoke('auth:login', { username, secret, remember, serverUrl }),
+  probe: () => ipcRenderer.invoke('server:probe'),
   logout: () => ipcRenderer.invoke('auth:logout'),
   request: (requestPath: string, init?: { method?: string; body?: unknown }) =>
     ipcRenderer.invoke('api:request', { path: requestPath, ...(init ?? {}) }),
+  download: (kind: string) => ipcRenderer.invoke('api:download', kind),
   serverInfo: () => ipcRenderer.invoke('server:info'),
   openWebPage: (pagePath: string) => ipcRenderer.invoke('web:open', pagePath),
   terminal: {
@@ -66,6 +68,7 @@ contextBridge.exposeInMainWorld('desktopBridge', {
   saveServerUrl: (url: string) => ipcRenderer.invoke('client-config:save', url),
   cancelServerUrl: () => ipcRenderer.invoke('client-config:cancel'),
   api,
+  terminal: api.terminal,
   update,
   events: {
     onEvent: (callback: (payload: unknown) => void) => subscribe('events:event', callback),
