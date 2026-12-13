@@ -1512,6 +1512,14 @@ html[data-theme="dark"] .capacity-risk-warning .capacity-trend { color: var(--wa
 .user-admin-hint p { margin: 0; }
 .user-admin-fields :disabled { opacity: 0.6; cursor: not-allowed; }
 .user-admin-actions { display: flex; align-items: center; gap: 12px; }
+.user-admin-opline { margin: 0; font-size: 13px; color: var(--text-muted); line-height: 1.5; }
+.user-admin-fields label[hidden] { display: none; }
+.user-admin-dialog .form-advanced { margin: 0; }
+.user-admin-dialog .form-advanced > summary { font-size: 13px; font-weight: 500; }
+.user-admin-dialog .form-advanced .field-hint { margin: 8px 0 12px; }
+.user-admin-confirm-hint strong { color: var(--text); }
+.user-admin-plan[hidden], .user-admin-result[hidden], .user-admin-confirm[hidden] { display: none; }
+.user-admin-hint[hidden], .user-admin-blocked[hidden], .user-admin-warnings[hidden] { display: none; }
 .user-admin-error { color: var(--danger, #dc2626); }
 .user-admin-plan { border-top: 1px dashed var(--border, #e2e8f0); padding-top: 12px; display: grid; gap: 8px; }
 .user-admin-plan h3, .user-admin-result h3 { font-size: 15px; margin: 0; }

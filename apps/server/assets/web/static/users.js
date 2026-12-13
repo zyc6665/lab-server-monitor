@@ -1396,7 +1396,7 @@
   }
 
   function canWriteHost(host) {
-    return Boolean(host && payloadWriteEnabled() && host.allow_user_write && host.sudo_configured);
+    return Boolean(host && payloadWriteEnabled() && host.allow_user_write && sudoReady(host));
   }
 
   function payloadWriteEnabled() {
@@ -1412,6 +1412,14 @@
     node.className = isError ? 'muted user-admin-error' : 'muted';
   }
 
+  // The users payload reports `sudo_ok`; older pages and the settings API use
+  // `sudo_configured`. Accept either so the dialog unlocks as soon as the
+  // password is stored.
+  function sudoReady(host) {
+    if (!host) { return false; }
+    return Boolean(host.sudo_configured || host.sudo_ok);
+  }
+
   function writeBlocker(host) {
     if (!payloadWriteEnabled()) {
       return {
@@ -1425,13 +1433,55 @@
         href: '/settings#hosts'
       };
     }
-    if (!host.sudo_configured) {
+    if (!sudoReady(host)) {
       return {
         text: '这台主机还没有配置 sudo 密码，写操作需要提权才能执行。',
         href: '/settings#hosts'
       };
     }
     return null;
+  }
+
+  var OP_HINTS = {
+    create: '在当前主机上新建一个普通账号，自动建家目录；可选的 docker 组与 /data 目录在下面「更多选项」里。',
+    reset: '重置这个账号的登录密码，不影响它的家目录与数据。',
+    docker: '把这个账号加入 docker 组，让它可以直接使用 docker。',
+    data: '为这个账号创建 /data/<账号> 目录并设好属主。',
+    disable: '锁定账号并立即过期，家目录与数据都会保留，之后可以恢复。',
+    enable: '解除锁定并取消过期。'
+  };
+
+  function syncAdminFields() {
+    var select = adminEl('user-admin-operation');
+    if (!select) { return; }
+    var op = select.value;
+    var needsPassword = op === 'create' || op === 'reset';
+    var isCreate = op === 'create';
+    var passwordField = adminEl('user-admin-password-field');
+    if (passwordField) { passwordField.hidden = !needsPassword; }
+    var passwordLabel = adminEl('user-admin-password-label');
+    if (passwordLabel) {
+      passwordLabel.textContent = op === 'reset'
+        ? '新密码（留空自动生成 16 位随机密码）'
+        : '初始密码（留空自动生成 16 位随机密码）';
+    }
+    var extra = adminEl('user-admin-extra');
+    if (extra) {
+      extra.hidden = !isCreate;
+      if (!isCreate) { extra.open = false; }
+    }
+    setText('user-admin-opline', OP_HINTS[op] || '');
+    updateExtraCount();
+  }
+
+  function updateExtraCount() {
+    var badge = adminEl('user-admin-extra-count');
+    if (!badge) { return; }
+    var docker = adminEl('user-admin-with-docker');
+    var data = adminEl('user-admin-with-data');
+    var count = (docker && docker.checked ? 1 : 0) + (data && data.checked ? 1 : 0);
+    badge.textContent = count > 0 ? String(count) + ' 项已启用' : '';
+    badge.hidden = count === 0;
   }
 
   function openAdminDialog(defaults) {
@@ -1459,6 +1509,8 @@
       var node = adminEl(id);
       if (node) { node.disabled = Boolean(blocker); }
     });
+    var extra = adminEl('user-admin-extra');
+    if (extra) { extra.open = false; }
     var previewButton = adminEl('user-admin-preview');
     if (previewButton) { previewButton.disabled = Boolean(blocker); }
     adminEl('user-admin-account').value = options.account || '';
@@ -1466,11 +1518,11 @@
     adminEl('user-admin-operation').value = options.operation || 'create';
     adminEl('user-admin-with-docker').checked = true;
     adminEl('user-admin-with-data').checked = true;
+    syncAdminFields();
     adminEl('user-admin-plan').hidden = true;
     adminEl('user-admin-result').hidden = true;
     adminEl('user-admin-blocked').hidden = true;
     adminEl('user-admin-warnings').hidden = true;
-    adminEl('user-admin-confirm-host').value = '';
     adminEl('user-admin-confirm-account').value = '';
     adminEl('user-admin-execute').disabled = true;
     setAdminStatus('');
@@ -1535,15 +1587,21 @@
   function previewPlan() {
     var host = adminHost();
     if (!canWriteHost(host)) { return; }
+    var operation = adminEl('user-admin-operation').value;
+    var isCreate = operation === 'create';
     var payload = {
       host: host.name,
-      operation: adminEl('user-admin-operation').value,
+      operation: operation,
       account: adminEl('user-admin-account').value,
-      with_docker: adminEl('user-admin-with-docker').checked,
-      with_data: adminEl('user-admin-with-data').checked
+      with_docker: isCreate ? adminEl('user-admin-with-docker').checked : false,
+      with_data: isCreate ? adminEl('user-admin-with-data').checked : false
     };
     var password = adminEl('user-admin-password').value;
-    if (password) { payload.password = password; }
+    var needsPassword = operation === 'create' || operation === 'reset';
+    var passwordInput = adminEl('user-admin-password-field');
+    if (needsPassword && !(passwordInput && passwordInput.hidden) && password) {
+      payload.password = password;
+    }
     setAdminStatus('正在生成执行计划…');
     adminPost('/api/users/plan', payload).then(function (result) {
       if (result.status === 401) { redirectToLogin(); return; }
@@ -1592,24 +1650,23 @@
 
     var confirm = adminEl('user-admin-confirm');
     confirm.hidden = Boolean(plan.blocked);
-    adminEl('user-admin-confirm-host').value = '';
+    var target = adminEl('user-admin-confirm-target');
+    if (target) { target.textContent = plan.host + '（' + plan.account + '）'; }
     adminEl('user-admin-confirm-account').value = '';
     adminEl('user-admin-execute').disabled = true;
     if (plan.blocked) {
       setAdminStatus('这个计划不能执行，请按上面的原因处理后重新预览', true);
       return;
     }
-    setAdminStatus('计划已生成，请核对命令后输入确认文本');
-    adminEl('user-admin-confirm-host').placeholder = host.name;
+    setAdminStatus('计划已生成，请核对命令后输入账号名确认');
     adminEl('user-admin-confirm-account').placeholder = plan.account;
-    adminEl('user-admin-confirm-host').focus();
+    adminEl('user-admin-confirm-account').focus();
   }
 
   function updateExecuteState() {
     if (!currentPlan || currentPlan.blocked) { return; }
-    var hostOk = adminEl('user-admin-confirm-host').value.trim() === currentPlan.host;
     var accountOk = adminEl('user-admin-confirm-account').value.trim() === currentPlan.account;
-    adminEl('user-admin-execute').disabled = !(hostOk && accountOk);
+    adminEl('user-admin-execute').disabled = !accountOk;
   }
 
   // v0.1.230：账号操作改为后台任务。提交后轮询状态接口，
@@ -1621,7 +1678,7 @@
     setAdminStatus('已提交，正在服务器上执行…');
     adminPost('/api/users/execute', {
       plan_hash: currentPlan.plan_hash,
-      confirm_host: adminEl('user-admin-confirm-host').value.trim(),
+      confirm_host: currentPlan.host,
       confirm_account: adminEl('user-admin-confirm-account').value.trim()
     }).then(function (result) {
       if (result.status === 401) { redirectToLogin(); return; }
@@ -1699,10 +1756,14 @@
     adminEl('user-admin-close').addEventListener('click', closeAdminDialog);
     adminEl('user-admin-preview').addEventListener('click', previewPlan);
     adminEl('user-admin-execute').addEventListener('click', executePlan);
-    var hostInput = adminEl('user-admin-confirm-host');
     var accountInput = adminEl('user-admin-confirm-account');
-    hostInput.addEventListener('input', updateExecuteState);
     accountInput.addEventListener('input', updateExecuteState);
+    var operationSelect = adminEl('user-admin-operation');
+    if (operationSelect) { operationSelect.addEventListener('change', syncAdminFields); }
+    ['user-admin-with-docker', 'user-admin-with-data'].forEach(function (id) {
+      var node = adminEl(id);
+      if (node) { node.addEventListener('change', updateExtraCount); }
+    });
     document.addEventListener('click', function (event) {
       var target = event.target;
       if (!target || !target.closest) { return; }

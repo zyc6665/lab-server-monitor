@@ -154,28 +154,35 @@
         <p><a class="btn-link" id="user-admin-hint-link" href="/settings#user-monitoring">去设置里开启</a></p>
       </div>
 
+      <p class="user-admin-opline" id="user-admin-opline"></p>
+
       <div class="user-admin-fields">
         <label>操作
           <select id="user-admin-operation">
-            <option value="create">新建账号（建号 + 初始密码 + 可选 docker / data）</option>
-            <option value="password">重置密码</option>
+            <option value="create">新建账号</option>
+            <option value="reset">重置密码</option>
             <option value="docker">加入 docker 组</option>
             <option value="data">创建 /data 目录</option>
-            <option value="disable">停用账号（锁定并立即过期，保留数据）</option>
-            <option value="enable">恢复账号（解锁并取消过期）</option>
+            <option value="disable">停用账号</option>
+            <option value="enable">恢复账号</option>
           </select>
         </label>
         <label>账号名
           <input type="text" id="user-admin-account" placeholder="例如 zhangsan" autocomplete="off" spellcheck="false" />
         </label>
-        <label>密码（留空自动生成 16 位随机密码）
+        <label id="user-admin-password-field"><span id="user-admin-password-label">初始密码（留空自动生成 16 位随机密码）</span>
           <input type="password" id="user-admin-password" autocomplete="new-password" spellcheck="false" />
         </label>
+      </div>
+
+      <details class="form-advanced" id="user-admin-extra">
+        <summary>更多选项（可选）<span class="advanced-count" id="user-admin-extra-count" hidden></span></summary>
         <div class="user-admin-flags" id="user-admin-flags">
           <label><input type="checkbox" id="user-admin-with-docker" checked /> 同时加入 docker 组</label>
           <label><input type="checkbox" id="user-admin-with-data" checked /> 同时创建 /data 目录</label>
         </div>
-      </div>
+        <p class="field-hint muted">只在「新建账号」时生效；取消勾选就只建账号本身。</p>
+      </details>
 
       <div class="user-admin-actions">
         <button type="button" class="secondary-button" id="user-admin-preview">预览执行计划</button>
@@ -191,10 +198,7 @@
         <p class="user-admin-rollback muted" id="user-admin-rollback"></p>
 
         <div class="user-admin-confirm" id="user-admin-confirm">
-          <p class="user-admin-confirm-hint">确认执行请在下面分别输入主机名与账号名：</p>
-          <label>主机名
-            <input type="text" id="user-admin-confirm-host" autocomplete="off" spellcheck="false" />
-          </label>
+          <p class="user-admin-confirm-hint">即将在 <strong id="user-admin-confirm-target">—</strong> 上执行上面的命令。请输入账号名确认：</p>
           <label>账号名
             <input type="text" id="user-admin-confirm-account" autocomplete="off" spellcheck="false" />
           </label>
