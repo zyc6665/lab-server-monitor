@@ -58,9 +58,11 @@ import {
   forgetCertificate,
   listCertificates,
   loadTrustStore,
+  mergeSessionTrust,
   rememberCertificate,
   saveTrustStore,
   trustedFingerprint,
+  type TrustedCertificate,
 } from './cert-trust';
 import type { Identity, LoginResult, TrustedCertificateView } from '../shared/types';
 
@@ -789,7 +791,9 @@ function registerRendererApi(): void {
     if (!isTrustedSender(event)) {
       return [];
     }
-    return listCertificates(loadTrustStore(userDataDir));
+    // Certificates accepted this run show up even when the save was rejected,
+    // so the settings page matches what the client is actually trusting.
+    return listCertificates(mergeSessionTrust(loadTrustStore(userDataDir), sessionCertificates));
   });
 
   // Forgetting a certificate is always safe: the next connection to that server
@@ -799,6 +803,8 @@ function registerRendererApi(): void {
       return false;
     }
     const store = forgetCertificate(loadTrustStore(userDataDir), origin);
+    sessionCertificates.delete(origin);
+    trustSaveWarnings.delete(origin);
     return saveTrustStore(userDataDir, store);
   });
 
@@ -837,6 +843,53 @@ async function probeBackend(url: string): Promise<boolean> {
 const pendingCertificatePrompts = new Map<string, Promise<boolean>>();
 
 /**
+ * Certificates accepted while the data directory rejects writes.
+ *
+ * Without this the user accepts the dialog, the save fails silently, and every
+ * following request asks again. Keeping the decision in memory at least holds
+ * for the rest of the run; the notice below says it will not survive a restart.
+ */
+const sessionCertificates = new Map<string, TrustedCertificate>();
+
+/** Origins already told about a failed save, so the notice shows once. */
+const trustSaveWarnings = new Set<string>();
+
+/** Fingerprint trusted for `origin`, including this run's in-memory ones. */
+function pinnedFingerprint(origin: string): string | null {
+  const session = sessionCertificates.get(origin);
+  if (session) {
+    return session.fingerprint256;
+  }
+  return trustedFingerprint(loadTrustStore(userDataDir), origin);
+}
+
+/** Persists an accepted certificate, downgrading to in-memory when it cannot. */
+function rememberAcceptedCertificate(origin: string, info: PeerCertificateInfo): void {
+  const store = rememberCertificate(loadTrustStore(userDataDir), origin, info);
+  if (saveTrustStore(userDataDir, store)) {
+    sessionCertificates.delete(origin);
+    return;
+  }
+  const entry = store.origins[origin];
+  if (entry) {
+    sessionCertificates.set(origin, entry);
+  }
+  if (trustSaveWarnings.has(origin)) {
+    return;
+  }
+  trustSaveWarnings.add(origin);
+  void dialog.showMessageBox({
+    type: 'warning',
+    buttons: ['知道了'],
+    defaultId: 0,
+    noLink: true,
+    title: '证书信任未能保存',
+    message: '已信任本次连接，但无法写入客户端配置目录。',
+    detail: `重启客户端后会再次询问该证书。\n目录：${userDataDir}`,
+  });
+}
+
+/**
  * Trust-on-first-use policy handed to the transport.
  *
  * The fingerprint is persisted per origin, so accepting a self-signed
@@ -844,12 +897,13 @@ const pendingCertificatePrompts = new Map<string, Promise<boolean>>();
  */
 function certificateTrust(): TlsTrust {
   return {
-    fingerprintFor: (origin) => trustedFingerprint(loadTrustStore(userDataDir), origin),
+    fingerprintFor: (origin) => pinnedFingerprint(origin),
     confirm: async (origin, info, previous) => {
       const accepted = await promptForCertificate(origin, info, previous);
       if (accepted) {
-        const store = rememberCertificate(loadTrustStore(userDataDir), origin, info);
-        saveTrustStore(userDataDir, store);
+        // A certificate that could not be written to disk is still honoured for
+        // this run, so the same dialog does not reappear on every request.
+        rememberAcceptedCertificate(origin, info);
       }
       return accepted ? 'accept' : 'reject';
     },
@@ -942,7 +996,7 @@ function installCertificateVerifyProc(): void {
         callback(-3);
         return;
       }
-      const pinned = trustedFingerprint(loadTrustStore(userDataDir), origin);
+      const pinned = pinnedFingerprint(origin);
       if (pinned !== null && pinned === fingerprint) {
         callback(0);
         return;
@@ -962,8 +1016,7 @@ function installCertificateVerifyProc(): void {
             callback(-2);
             return;
           }
-          const store = rememberCertificate(loadTrustStore(userDataDir), origin, info);
-          saveTrustStore(userDataDir, store);
+          rememberAcceptedCertificate(origin, info);
           callback(0);
         })
         .catch(() => callback(-2));

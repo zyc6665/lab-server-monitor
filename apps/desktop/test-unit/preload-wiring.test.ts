@@ -64,8 +64,10 @@ describe('renderer preload wiring', () => {
     const main = read('src/main/main.ts');
     expect(main).toContain("ipcMain.handle('trust:list'");
     expect(main).toContain("ipcMain.handle('trust:forget'");
-    expect(main).toContain('listCertificates(loadTrustStore(userDataDir))');
+    expect(main).toContain('mergeSessionTrust(loadTrustStore(userDataDir), sessionCertificates)');
     expect(main).toContain('forgetCertificate(loadTrustStore(userDataDir), origin)');
+    // A rejected save must still be surfaced, not silently dropped.
+    expect(main).toContain('证书信任未能保存');
   });
 
   it('preload exposes the desktopBridge updater API used by settings-update.js', () => {

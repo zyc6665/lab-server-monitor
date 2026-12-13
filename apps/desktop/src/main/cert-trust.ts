@@ -150,6 +150,23 @@ export function forgetCertificate(store: TrustStore, origin: string): TrustStore
 }
 
 /**
+ * Overlays certificates accepted during this run onto the persisted store.
+ *
+ * The data directory can reject writes (read-only profile, restrictive
+ * permissions). The client still honours those decisions until it exits, so the
+ * settings list must show them too instead of reporting zero entries.
+ */
+export function mergeSessionTrust(
+  store: TrustStore,
+  session: ReadonlyMap<string, TrustedCertificate>,
+): TrustStore {
+  if (session.size === 0) {
+    return store;
+  }
+  return { version: 1, origins: { ...store.origins, ...Object.fromEntries(session) } };
+}
+
+/**
  * SHA-256 fingerprint of a PEM certificate, matching node's `fingerprint256`.
  *
  * Electron's `certificate-error` / `setCertificateVerifyProc` hand out PEM data

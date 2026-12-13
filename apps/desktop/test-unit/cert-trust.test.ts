@@ -15,11 +15,13 @@ import {
   forgetCertificate,
   listCertificates,
   loadTrustStore,
+  mergeSessionTrust,
   rememberCertificate,
   saveTrustStore,
   trustFilePath,
   trustedFingerprint,
 } from '../src/main/cert-trust';
+import type { TrustedCertificate } from '../src/main/cert-trust';
 
 const CERT_PATH = path.join(__dirname, 'fixtures', 'self-signed.crt');
 
@@ -112,5 +114,32 @@ describe('trust store', () => {
     expect(loadTrustStore(dir).origins).toEqual({});
     writeFileSync(trustFilePath(dir), JSON.stringify({ version: 1, origins: { 'x': { fingerprint256: 42 } } }), 'utf8');
     expect(loadTrustStore(dir).origins).toEqual({});
+  });
+
+  it('shows certificates accepted while the store rejects writes', () => {
+    const session = new Map<string, TrustedCertificate>();
+    const accepted = rememberCertificate(emptyTrustStore(), 'https://lab:18443', info());
+    session.set('https://lab:18443', accepted.origins['https://lab:18443']!);
+
+    const merged = mergeSessionTrust(emptyTrustStore(), session);
+    expect(trustedFingerprint(merged, 'https://lab:18443')).toBe('aa'.repeat(32));
+    expect(listCertificates(merged).map((row) => row.origin)).toEqual(['https://lab:18443']);
+    // The in-memory copy never leaks into the persisted store.
+    expect(loadTrustStore(dir).origins).toEqual({});
+  });
+
+  it('prefers this run\'s decision over a stale persisted fingerprint', () => {
+    const persisted = rememberCertificate(
+      emptyTrustStore(),
+      'https://lab:18443',
+      info({ fingerprint256: '11'.repeat(32) }),
+    );
+    const session = new Map<string, TrustedCertificate>([
+      ['https://lab:18443', rememberCertificate(emptyTrustStore(), 'https://lab:18443', info()).origins['https://lab:18443']!],
+    ]);
+    expect(trustedFingerprint(mergeSessionTrust(persisted, session), 'https://lab:18443')).toBe(
+      'aa'.repeat(32),
+    );
+    expect(mergeSessionTrust(persisted, new Map())).toBe(persisted);
   });
 });
