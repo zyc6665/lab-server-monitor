@@ -151,6 +151,15 @@ describe('disk-health route — page', () => {
     expect(res.text).toContain('未分组');
   });
 
+  it('serves the same aggregation as JSON for the desktop client', async () => {
+    const { app, cookie } = setup({ authenticate: true, seed: true });
+    const res = await request(app).get('/api/disk-health/summary').set('Cookie', cookie);
+    expect(res.status).toBe(200);
+    expect(res.body.totals).toEqual({ healthy: 1, warning: 1, critical: 1, drives: 3 });
+    expect(res.body.hosts.map((row: { name: string }) => row.name)).toEqual(['beta', 'alpha', 'delta', 'gamma']);
+    expect(res.body.hosts[0].drives.length).toBeGreaterThan(0);
+  });
+
   it('renders an empty page (200) when there is no disk-health data', async () => {
     const { app, cookie } = setup({ authenticate: true, seed: false });
     const res = await request(app).get('/disk-health').set('Cookie', cookie);

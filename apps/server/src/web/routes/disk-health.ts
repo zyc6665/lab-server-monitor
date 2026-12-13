@@ -349,6 +349,12 @@ export function registerDiskHealthRoutes(app: Express, deps: DiskHealthRouteDeps
     });
   });
 
+  app.get(ENDPOINTS.api_disk_health, (_req, res) => {
+    const context = buildDiskHealthContext(db, config);
+    res.setHeader('Cache-Control', 'private, max-age=15');
+    res.json(context);
+  });
+
   app.get(ENDPOINTS.api_disk_health_history, (req, res) => {
     const rawHost = typeof req.query.host === 'string' ? req.query.host.trim() : '';
     if (!rawHost) {
