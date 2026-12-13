@@ -2,14 +2,16 @@
  * Server accounts across the fleet: who exists on which host, how much space
  * their home and /data take, and what the last scan complained about.
  *
- * Read-only on purpose: provisioning (create/reset/remove) stays on the web UI
- * until its plan/execute flow can be reviewed properly in the desktop shell.
+ * Administrators can also provision accounts here: the dialog previews the
+ * server-built plan and confirms by typing the account name.
  */
 import { useMemo, useState } from 'react';
 import type { UsageScanState, UserAccountRow, UsersResponse } from '../api-types';
 import { formatBytes, formatNumber, formatTime, postJson } from '../bridge';
 import { Card, EmptyRow, ErrorBanner, Loading, Pill, StatCard } from '../components';
 import { usePolled } from '../usePoll';
+import { AccountAdminDialog } from './AccountAdminDialog';
+import { hostWritable, type UserOperation } from '../users-admin';
 
 interface RefreshStatus {
   running?: boolean;
@@ -44,7 +46,7 @@ function scanSummary(scan: UsageScanState | RefreshStatus | null | undefined): s
   return `正在扫描占用统计 ${done}${where}`;
 }
 
-export function UsersView(props: { canRefresh: boolean }): React.JSX.Element {
+export function UsersView(props: { canRefresh: boolean; canWrite?: boolean }): React.JSX.Element {
   const { data, error, loading, reload } = usePolled<UsersResponse>('/api/users', 30_000);
   const scan = usePolled<RefreshStatus>('/api/users/refresh-status', 4_000, props.canRefresh);
   const [host, setHost] = useState('');
@@ -53,6 +55,7 @@ export function UsersView(props: { canRefresh: boolean }): React.JSX.Element {
   const [selected, setSelected] = useState<UserAccountRow | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [admin, setAdmin] = useState<{ host: string; account: string; operation: UserOperation } | null>(null);
 
   const accounts = useMemo(() => data?.accounts ?? [], [data]);
   const hosts = useMemo(() => data?.hosts ?? [], [data]);
@@ -102,6 +105,17 @@ export function UsersView(props: { canRefresh: boolean }): React.JSX.Element {
         </div>
         <div className="home-head-actions">
           {running ? <Pill text="扫描中" tone="warn" /> : null}
+          {props.canWrite ? (
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={(data?.hosts ?? []).every((row) => !hostWritable(row, data?.write_enabled))}
+              title="新建账号，或对已有账号重置密码 / 停用 / 恢复"
+              onClick={() => setAdmin({ host: '', account: '', operation: 'create' })}
+            >
+              开通账号
+            </button>
+          ) : null}
           {props.canRefresh ? (
             <>
               <button
@@ -218,13 +232,40 @@ export function UsersView(props: { canRefresh: boolean }): React.JSX.Element {
       </Card>
 
       {selected ? (
-        <AccountDialog row={selected} onClose={() => setSelected(null)} />
+        <AccountDialog
+          row={selected}
+          canWrite={props.canWrite === true}
+          onClose={() => setSelected(null)}
+          onOperate={(operation) => {
+            setAdmin({ host: selected.host_name, account: selected.username, operation });
+          }}
+        />
+      ) : null}
+
+      {admin ? (
+        <AccountAdminDialog
+          hosts={data?.hosts ?? []}
+          writeEnabled={data?.write_enabled === true}
+          initialHost={admin.host === '' ? undefined : admin.host}
+          initialAccount={admin.account}
+          initialOperation={admin.operation}
+          onClose={() => setAdmin(null)}
+          onDone={(message) => {
+            setNotice(message);
+            reload();
+          }}
+        />
       ) : null}
     </section>
   );
 }
 
-function AccountDialog(props: { row: UserAccountRow; onClose(): void }): React.JSX.Element {
+function AccountDialog(props: {
+  row: UserAccountRow;
+  canWrite: boolean;
+  onClose(): void;
+  onOperate(operation: UserOperation): void;
+}): React.JSX.Element {
   const row = props.row;
   const issues = row.issues ?? [];
   return (
@@ -258,6 +299,28 @@ function AccountDialog(props: { row: UserAccountRow; onClose(): void }): React.J
             ))}
           </ul>
         )}
+        {props.canWrite ? (
+          <div className="modal-actions">
+            <button type="button" className="btn-secondary" onClick={() => props.onOperate('reset')}>
+              重置密码
+            </button>
+            {row.state === 'present' ? (
+              <button type="button" className="btn-secondary" onClick={() => props.onOperate('disable')}>
+                停用账号
+              </button>
+            ) : (
+              <button type="button" className="btn-secondary" onClick={() => props.onOperate('enable')}>
+                恢复账号
+              </button>
+            )}
+            <button type="button" className="btn-secondary" onClick={() => props.onOperate('docker')}>
+              加入 docker 组
+            </button>
+            <button type="button" className="btn-secondary" onClick={() => props.onOperate('data')}>
+              开通 /data 目录
+            </button>
+          </div>
+        ) : null}
         <p className="settings-note">
           账号采集于 {row.collected_at ?? '—'}
           {row.usage_collected_at ? `，占用统计于 ${row.usage_collected_at}` : ''}

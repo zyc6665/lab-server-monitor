@@ -206,7 +206,7 @@ export function App(): React.JSX.Element {
             ) : screen === 'hosts' && fleetWide ? (
               <HostsView canManage onOpenHost={openHost} />
             ) : screen === 'users' && fleetWide ? (
-              <UsersView canRefresh={identity.role === 'admin'} />
+              <UsersView canRefresh={identity.role === 'admin'} canWrite={identity.role === 'admin'} />
             ) : screen === 'tasks' && fleetWide ? (
               <TasksView />
             ) : screen === 'operations' && identity.role === 'admin' ? (

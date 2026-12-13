@@ -368,6 +368,11 @@ export interface UserHostRow {
   last_scan_at?: string | null;
   last_usage_at?: string | null;
   last_error?: string | null;
+  accounts?: number;
+  allow_user_write?: boolean;
+  sudo_ok?: boolean;
+  /** Settings API spelling of the same flag. */
+  sudo_configured?: boolean;
 }
 
 export interface UsageScanState {
@@ -396,4 +401,45 @@ export interface UsersResponse {
   usage_hint?: string;
   usage_scan?: UsageScanState;
   write_enabled?: boolean;
+}
+
+// ---------------------------------------------------------------- account writes
+
+export interface UserPlanStep {
+  id: string;
+  title: string;
+  command: string;
+  elevated?: boolean;
+  stdin_label?: string | null;
+  has_stdin?: boolean;
+  skipped_reason?: string | null;
+}
+
+export interface UserPlan {
+  operation: string;
+  operation_label?: string;
+  host: string;
+  account: string;
+  created_at?: string;
+  expires_at?: string;
+  plan_hash: string;
+  steps: UserPlanStep[];
+  warnings?: string[];
+  blocked?: boolean;
+  blocked_reasons?: string[];
+  rollback_hint?: string;
+}
+
+export interface UserJob {
+  id: string;
+  host: string;
+  account: string;
+  operation: string;
+  actor?: string;
+  state: string;
+  ok?: boolean | null;
+  error?: string | null;
+  steps?: UserPlanStep[];
+  started_at?: string | null;
+  finished_at?: string | null;
 }
