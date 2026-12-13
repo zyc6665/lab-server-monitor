@@ -70,6 +70,7 @@ let connectWin: BrowserWindow | null = null;
 let webWin: BrowserWindow | null = null;
 let session: ServerSession | null = null;
 let eventFeedStop: (() => void) | null = null;
+const terminalStops = new Map<string, () => void>();
 let eventFeedState: EventFeedState = 'offline';
 let quitting = false;
 let shuttingDown = false;
@@ -646,6 +647,57 @@ function registerRendererApi(): void {
       }
     },
   );
+
+  ipcMain.handle('term:create', async (event, payload: unknown): Promise<{ sessionId?: string; error?: string }> => {
+    if (!isRendererSender(event) || !session) {
+      return { error: '桌面渲染层未初始化' };
+    }
+    const data = (payload ?? {}) as { host?: unknown; cols?: unknown; rows?: unknown };
+    const host = typeof data.host === 'string' ? data.host.trim() : '';
+    if (host === '') return { error: '请选择主机' };
+    const cols = Number(data.cols);
+    const rows = Number(data.rows);
+    const result = await session.terminalCreate(host, Number.isFinite(cols) ? cols : 100, Number.isFinite(rows) ? rows : 30);
+    if (!result.sessionId) return result;
+    const id = result.sessionId;
+    const stop = session.terminalStream(
+      id,
+      (chunk) => broadcast('term:data', { sessionId: id, data: chunk }),
+      () => {
+        terminalStops.delete(id);
+        broadcast('term:end', { sessionId: id });
+      },
+    );
+    terminalStops.set(id, stop);
+    return { sessionId: id };
+  });
+
+  ipcMain.handle('term:input', async (event, payload: unknown): Promise<boolean> => {
+    if (!isRendererSender(event) || !session) return false;
+    const data = (payload ?? {}) as { sessionId?: unknown; data?: unknown };
+    if (typeof data.sessionId !== 'string' || typeof data.data !== 'string') return false;
+    return session.terminalInput(data.sessionId, data.data);
+  });
+
+  ipcMain.handle('term:resize', async (event, payload: unknown): Promise<boolean> => {
+    if (!isRendererSender(event) || !session) return false;
+    const data = (payload ?? {}) as { sessionId?: unknown; cols?: unknown; rows?: unknown };
+    if (typeof data.sessionId !== 'string') return false;
+    return session.terminalResize(data.sessionId, Number(data.cols) || 100, Number(data.rows) || 30);
+  });
+
+  ipcMain.handle('term:close', async (event, payload: unknown): Promise<boolean> => {
+    if (!isRendererSender(event) || !session) return false;
+    const data = (payload ?? {}) as { sessionId?: unknown };
+    if (typeof data.sessionId !== 'string') return false;
+    const stop = terminalStops.get(data.sessionId);
+    if (stop) {
+      stop();
+      terminalStops.delete(data.sessionId);
+    }
+    await session.terminalClose(data.sessionId);
+    return true;
+  });
 
   ipcMain.handle('web:open', (event, pagePath: unknown): boolean => {
     if (!isTrustedSender(event)) {

@@ -1,3 +1,4 @@
+import '@xterm/xterm/css/xterm.css';
 /** Renderer entry point. */
 import { createRoot } from 'react-dom/client';
 import { App } from './App';

@@ -1609,3 +1609,17 @@ p {
 .pager-note {
   margin: 8px 0 0;
 }
+
+/* SSH terminal */
+.terminal-box {
+  height: calc(100vh - 260px);
+  min-height: 320px;
+  padding: 10px;
+  border-radius: 12px;
+  background: #0f1720;
+  overflow: hidden;
+}
+.empty-note { color: var(--muted); margin: 12px 0; }
+
+.advanced-grid { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); align-items: end; }
+.advanced-grid .cell-note { font-style: normal; }

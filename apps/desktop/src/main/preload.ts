@@ -37,6 +37,16 @@ const api = {
     ipcRenderer.invoke('api:request', { path: requestPath, ...(init ?? {}) }),
   serverInfo: () => ipcRenderer.invoke('server:info'),
   openWebPage: (pagePath: string) => ipcRenderer.invoke('web:open', pagePath),
+  terminal: {
+    create: (host: string, cols: number, rows: number) =>
+      ipcRenderer.invoke('term:create', { host, cols, rows }),
+    input: (sessionId: string, data: string) => ipcRenderer.invoke('term:input', { sessionId, data }),
+    resize: (sessionId: string, cols: number, rows: number) =>
+      ipcRenderer.invoke('term:resize', { sessionId, cols, rows }),
+    close: (sessionId: string) => ipcRenderer.invoke('term:close', { sessionId }),
+    onData: (callback: (payload: unknown) => void) => subscribe('term:data', callback),
+    onEnd: (callback: (payload: unknown) => void) => subscribe('term:end', callback),
+  },
   trustedCertificates: () => ipcRenderer.invoke('trust:list'),
   forgetCertificate: (origin: string) => ipcRenderer.invoke('trust:forget', origin),
   switchServer: () => ipcRenderer.invoke('server:switch'),

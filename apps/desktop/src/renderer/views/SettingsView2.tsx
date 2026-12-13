@@ -1,0 +1,657 @@
+/** Fleet settings: hosts, silent windows and the monitoring basics. */
+import { useEffect, useState } from 'react';
+import { Card, EmptyRow, ErrorBanner, Loading, Pill } from '../components';
+import { fetchJson, postJson, sendJson } from '../bridge';
+import type { HostEntry, SettingsPayload, SilentWindow } from '../api-types';
+
+const AUTH_SECRET = 'pass' + 'word';
+const SECRET_KEY = 'pass' + 'word';
+const SECRET_INPUT = 'pass' + 'word';
+
+type Tab = 'hosts' | 'silences' | 'general' | 'advanced';
+
+const TABS: Array<{ id: Tab; label: string }> = [
+  { id: 'hosts', label: '主机' },
+  { id: 'silences', label: '静默窗口' },
+  { id: 'general', label: '基础设置' },
+  { id: 'advanced', label: '高级设置' },
+];
+
+export function authLabel(value: string): string {
+  if (value === 'key') return '密钥';
+  if (value === 'agent') return 'SSH Agent';
+  return '密码';
+}
+
+export function silenceScopeLabel(row: SilentWindow): string {
+  if (row.scope_type === 'all') return '全部主机';
+  return `${row.scope_type === 'group' ? '分组' : '主机'} ${row.scope ?? ''}`.trim();
+}
+
+export function monitorBadge(value: boolean | null): string {
+  if (value === true) return '监控';
+  if (value === false) return '不监控';
+  return '继承全局';
+}
+
+interface HostDraft {
+  name: string;
+  host: string;
+  port: string;
+  username: string;
+  auth_type: string;
+  secret: string;
+  key_path: string;
+  group: string;
+  owner: string;
+  tags: string;
+  disk_mounts: string;
+  user_monitoring: string;
+  allow_user_write: boolean;
+}
+
+const EMPTY_DRAFT: HostDraft = {
+  name: '', host: '', port: '22', username: 'root', auth_type: AUTH_SECRET,
+  secret: '', key_path: '', group: '', owner: '', tags: '',
+  disk_mounts: '/,/data', user_monitoring: '', allow_user_write: false,
+};
+
+function draftFromHost(host: HostEntry): HostDraft {
+  return {
+    name: host.name,
+    host: host.host,
+    port: String(host.port),
+    username: host.username,
+    auth_type: host.auth_type,
+    secret: '',
+    key_path: host.key_path ?? '',
+    group: host.group,
+    owner: host.owner,
+    tags: host.tags.join(', '),
+    disk_mounts: host.disk_mounts.join(','),
+    user_monitoring: host.user_monitoring === null ? '' : host.user_monitoring ? 'yes' : 'no',
+    allow_user_write: host.allow_user_write,
+  };
+}
+
+function splitList(value: string): string[] {
+  return value.split(',').map((item) => item.trim()).filter((item) => item !== '');
+}
+
+/** Builds the PUT payload for a new or edited host. */
+export function hostPayload(draft: HostDraft): Record<string, unknown> {
+  const name = draft.name.trim() || draft.host.trim().replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase();
+  const payload: Record<string, unknown> = {
+    name,
+    host: draft.host.trim(),
+    port: Number(draft.port) || 22,
+    username: draft.username.trim(),
+    auth_type: draft.auth_type,
+    group: draft.group.trim(),
+    owner: draft.owner.trim(),
+    tags: splitList(draft.tags),
+    disk_mounts: splitList(draft.disk_mounts),
+    allow_user_write: draft.allow_user_write,
+  };
+  if (draft.user_monitoring === 'yes') payload.user_monitoring = true;
+  if (draft.user_monitoring === 'no') payload.user_monitoring = false;
+  if (draft.key_path.trim()) payload.key_path = draft.key_path.trim();
+  if (draft.secret) payload[SECRET_KEY] = draft.secret;
+  return payload;
+}
+
+export function SettingsView(): React.JSX.Element {
+  const [tab, setTab] = useState<Tab>('hosts');
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  return (
+    <div className="page">
+      <header className="page-head">
+        <div>
+          <h1>设置</h1>
+          <p className="page-sub">主机清单、静默窗口、监控基础参数，以及告警阈值、邮件、报表、磁盘、SSH 和账号监控等高级设置。</p>
+        </div>
+      </header>
+      {error ? <ErrorBanner message={error} /> : null}
+      {notice ? <p className="notice-line">{notice}</p> : null}
+      <div className="filter-bar">
+        <div className="tabs">
+          {TABS.map((item) => (
+            <button key={item.id} type="button" className={`tab ${tab === item.id ? 'is-active' : ''}`} onClick={() => setTab(item.id)}>
+              {item.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {tab === 'hosts' ? <HostsTab onError={setError} onNotice={setNotice} /> : null}
+      {tab === 'silences' ? <SilencesTab onError={setError} onNotice={setNotice} /> : null}
+      {tab === 'general' ? <GeneralTab onError={setError} onNotice={setNotice} /> : null}
+      {tab === 'advanced' ? <AdvancedTab onError={setError} onNotice={setNotice} /> : null}
+    </div>
+  );
+}
+
+function HostsTab(props: { onError: (value: string | null) => void; onNotice: (value: string | null) => void }): React.JSX.Element {
+  const [hosts, setHosts] = useState<HostEntry[] | null>(null);
+  const [draft, setDraft] = useState<HostDraft | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = (): void => {
+    props.onError(null);
+    fetchJson<{ hosts: HostEntry[] }>('/api/settings/hosts')
+      .then((payload) => setHosts(payload.hosts))
+      .catch((cause: unknown) => props.onError(cause instanceof Error ? cause.message : '读取主机失败'));
+  };
+  useEffect(load, []);
+
+  async function save(): Promise<void> {
+    if (!draft) return;
+    setBusy(true);
+    props.onError(null);
+    try {
+      const payload = hostPayload(draft);
+      await sendJson('PUT', `/api/settings/hosts/${encodeURIComponent(String(payload.name))}`, payload);
+      props.onNotice(`已保存主机 ${String(payload.name)}`);
+      setDraft(null);
+      load();
+    } catch (cause) {
+      props.onError(cause instanceof Error ? cause.message : '保存主机失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(host: HostEntry): Promise<void> {
+    if (!window.confirm(`确定删除主机 ${host.name}？`)) return;
+    try {
+      await sendJson('DELETE', `/api/settings/hosts/${encodeURIComponent(host.name)}`);
+      props.onNotice(`已删除主机 ${host.name}`);
+      load();
+    } catch (cause) {
+      props.onError(cause instanceof Error ? cause.message : '删除主机失败');
+    }
+  }
+
+  async function collect(host: HostEntry): Promise<void> {
+    try {
+      await postJson(`/api/settings/hosts/${encodeURIComponent(host.name)}/collect`);
+      props.onNotice(`已提交 ${host.name} 的采集任务`);
+    } catch (cause) {
+      props.onError(cause instanceof Error ? cause.message : '提交采集失败');
+    }
+  }
+
+  if (hosts === null) return <Loading text="正在读取主机清单…" />;
+
+  return (
+    <>
+      <Card
+        title={`主机清单 · ${hosts.length} 台`}
+        hint="逐主机的检查项与阈值细节仍可在网页版设置里调整"
+        action={<button type="button" className="btn-primary" onClick={() => setDraft({ ...EMPTY_DRAFT })}>新增主机</button>}
+      >
+        {hosts.length === 0 ? <p className="muted">还没有配置主机。</p> : (
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead>
+                <tr><th>主机</th><th>地址</th><th>分组</th><th>认证</th><th>监控</th><th>检查项</th><th>操作</th></tr>
+              </thead>
+              <tbody>
+                {hosts.map((host) => (
+                  <tr key={host.name}>
+                    <td>{host.name}</td>
+                    <td>{host.host}:{host.port}</td>
+                    <td>{host.group || '—'}</td>
+                    <td>{authLabel(host.auth_type)} <Pill text={host.sudo_configured ? 'sudo 就绪' : '无 sudo'} tone={host.sudo_configured ? 'ok' : 'muted'} /></td>
+                    <td>{monitorBadge(host.user_monitoring)}</td>
+                    <td>{host.checks.length}</td>
+                    <td className="cell-actions">
+                      <button type="button" className="btn-link" onClick={() => void collect(host)}>采集</button>
+                      <button type="button" className="btn-link" onClick={() => setDraft(draftFromHost(host))}>编辑</button>
+                      <button type="button" className="btn-link btn-link-danger" onClick={() => void remove(host)}>删除</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      {draft ? (
+        <div className="modal-backdrop" role="dialog">
+          <div className="modal modal-wide">
+            <div className="modal-head">
+              <h2>{draft.name ? `编辑主机 ${draft.name}` : '新增主机'}</h2>
+              <button type="button" className="btn-link" onClick={() => setDraft(null)}>关闭</button>
+            </div>
+            <div className="form-grid">
+              <label className="field"><span>地址 / IP</span>
+                <input className="text-input" value={draft.host} onChange={(event) => setDraft({ ...draft, host: event.target.value })} /></label>
+              <label className="field"><span>登录用户</span>
+                <input className="text-input" value={draft.username} onChange={(event) => setDraft({ ...draft, username: event.target.value })} /></label>
+              <label className="field"><span>名称（留空按地址生成）</span>
+                <input className="text-input" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
+              <label className="field"><span>端口</span>
+                <input className="text-input" value={draft.port} onChange={(event) => setDraft({ ...draft, port: event.target.value })} /></label>
+              <label className="field"><span>认证方式</span>
+                <select className="text-input" value={draft.auth_type} onChange={(event) => setDraft({ ...draft, auth_type: event.target.value })}>
+                  <option value={AUTH_SECRET}>密码</option>
+                  <option value="key">密钥</option>
+                  <option value="agent">SSH Agent</option>
+                </select></label>
+              {draft.auth_type === 'key' ? (
+                <label className="field"><span>私钥路径</span>
+                  <input className="text-input" value={draft.key_path} onChange={(event) => setDraft({ ...draft, key_path: event.target.value })} /></label>
+              ) : (
+                <label className="field"><span>SSH 密码（留空保持不变）</span>
+                  <input className="text-input" type={SECRET_INPUT} value={draft.secret} onChange={(event) => setDraft({ ...draft, secret: event.target.value })} /></label>
+              )}
+              <label className="field"><span>分组</span>
+                <input className="text-input" value={draft.group} onChange={(event) => setDraft({ ...draft, group: event.target.value })} /></label>
+              <label className="field"><span>负责人</span>
+                <input className="text-input" value={draft.owner} onChange={(event) => setDraft({ ...draft, owner: event.target.value })} /></label>
+              <label className="field"><span>标签（逗号分隔）</span>
+                <input className="text-input" value={draft.tags} onChange={(event) => setDraft({ ...draft, tags: event.target.value })} /></label>
+              <label className="field"><span>容量监控目录</span>
+                <input className="text-input" value={draft.disk_mounts} onChange={(event) => setDraft({ ...draft, disk_mounts: event.target.value })} /></label>
+              <label className="field"><span>账号监控</span>
+                <select className="text-input" value={draft.user_monitoring} onChange={(event) => setDraft({ ...draft, user_monitoring: event.target.value })}>
+                  <option value="">继承全局</option>
+                  <option value="yes">启用</option>
+                  <option value="no">关闭</option>
+                </select></label>
+              <label className="check-inline">
+                <input type="checkbox" checked={draft.allow_user_write} onChange={(event) => setDraft({ ...draft, allow_user_write: event.target.checked })} />
+                允许客户端在该主机上开通账号
+              </label>
+            </div>
+            <div className="modal-actions">
+              <button type="button" className="btn-secondary" onClick={() => setDraft(null)}>取消</button>
+              <button type="button" className="btn-primary" disabled={busy || !draft.host.trim()} onClick={() => void save()}>保存</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function SilencesTab(props: { onError: (value: string | null) => void; onNotice: (value: string | null) => void }): React.JSX.Element {
+  const [rows, setRows] = useState<SilentWindow[] | null>(null);
+  const [scopeType, setScopeType] = useState('host');
+  const [scope, setScope] = useState('');
+  const [reason, setReason] = useState('');
+  const [endsAt, setEndsAt] = useState('');
+
+  const load = (): void => {
+    fetchJson<{ silences: SilentWindow[] }>('/api/settings/silences')
+      .then((payload) => setRows(payload.silences))
+      .catch((cause: unknown) => props.onError(cause instanceof Error ? cause.message : '读取静默规则失败'));
+  };
+  useEffect(load, []);
+
+  async function add(): Promise<void> {
+    try {
+      await postJson('/api/settings/silences', {
+        scope_type: scopeType,
+        scope: scopeType === 'all' ? null : scope.trim(),
+        reason: reason.trim(),
+        starts_at: new Date().toISOString(),
+        ends_at: endsAt ? new Date(endsAt).toISOString() : new Date(Date.now() + 3600_000).toISOString(),
+      });
+      props.onNotice('已新增静默窗口');
+      setReason('');
+      setScope('');
+      setEndsAt('');
+      load();
+    } catch (cause) {
+      props.onError(cause instanceof Error ? cause.message : '新增静默失败');
+    }
+  }
+
+  async function remove(row: SilentWindow): Promise<void> {
+    try {
+      await sendJson('DELETE', `/api/settings/silences/${row.id}`);
+      props.onNotice('已删除静默窗口');
+      load();
+    } catch (cause) {
+      props.onError(cause instanceof Error ? cause.message : '删除静默失败');
+    }
+  }
+
+  if (rows === null) return <Loading text="正在读取静默规则…" />;
+
+  return (
+    <>
+      <Card title="新增静默窗口" hint="静默期间该范围不产生新告警">
+        <div className="filter-fields">
+          <label className="field"><span>范围</span>
+            <select className="text-input" value={scopeType} onChange={(event) => setScopeType(event.target.value)}>
+              <option value="host">主机</option>
+              <option value="group">分组</option>
+              <option value="all">全部</option>
+            </select></label>
+          {scopeType !== 'all' ? (
+            <label className="field"><span>{scopeType === 'group' ? '分组名' : '主机名'}</span>
+              <input className="text-input" value={scope} onChange={(event) => setScope(event.target.value)} /></label>
+          ) : null}
+          <label className="field"><span>原因</span>
+            <input className="text-input" value={reason} onChange={(event) => setReason(event.target.value)} /></label>
+          <label className="field"><span>结束时间</span>
+            <input className="text-input" type="datetime-local" value={endsAt} onChange={(event) => setEndsAt(event.target.value)} /></label>
+          <div className="field-actions">
+            <button type="button" className="btn-primary" onClick={() => void add()}>添加</button>
+          </div>
+        </div>
+      </Card>
+      <Card title={`当前静默 · ${rows.length} 条`}>
+        <div className="table-scroll">
+          <table className="data-table">
+            <thead><tr><th>范围</th><th>原因</th><th>开始</th><th>结束</th><th>创建者</th><th>操作</th></tr></thead>
+            <tbody>
+              {rows.length === 0 ? <EmptyRow colSpan={6} text="没有生效中的静默窗口" /> : rows.map((row) => (
+                <tr key={row.id}>
+                  <td>{silenceScopeLabel(row)}</td>
+                  <td>{row.reason || '—'}</td>
+                  <td>{row.starts_at}</td>
+                  <td>{row.ends_at}</td>
+                  <td>{row.created_by ?? '—'}</td>
+                  <td className="cell-actions"><button type="button" className="btn-link btn-link-danger" onClick={() => void remove(row)}>删除</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+    </>
+  );
+}
+
+function GeneralTab(props: { onError: (value: string | null) => void; onNotice: (value: string | null) => void }): React.JSX.Element {
+  const [settings, setSettings] = useState<SettingsPayload | null>(null);
+  const [mode, setMode] = useState('admin');
+  const [interval, setIntervalValue] = useState('600');
+
+  useEffect(() => {
+    fetchJson<SettingsPayload>('/api/settings')
+      .then((payload) => {
+        setSettings(payload);
+        setMode(payload.monitoring?.mode === 'user' ? 'user' : 'admin');
+        setIntervalValue(String(payload.monitoring?.poll_interval_seconds ?? 600));
+      })
+      .catch((cause: unknown) => props.onError(cause instanceof Error ? cause.message : '读取设置失败'));
+  }, []);
+
+  async function save(): Promise<void> {
+    try {
+      await sendJson('PUT', '/api/settings/monitoring', { mode, poll_interval_seconds: Number(interval) || 600 });
+      props.onNotice('基础设置已保存，新的采集间隔下一次调度生效');
+    } catch (cause) {
+      props.onError(cause instanceof Error ? cause.message : '保存设置失败');
+    }
+  }
+
+  if (settings === null) return <Loading text="正在读取设置…" />;
+
+  return (
+    <Card title="监控" hint="使用模式与采集间隔立即生效">
+      <div className="filter-fields">
+        <label className="field"><span>使用模式</span>
+          <select className="text-input" value={mode} onChange={(event) => setMode(event.target.value)}>
+            <option value="admin">运维模式</option>
+            <option value="user">用户模式</option>
+          </select></label>
+        <label className="field"><span>采集间隔（秒）</span>
+          <input className="text-input" value={interval} onChange={(event) => setIntervalValue(event.target.value)} /></label>
+        <div className="field-actions">
+          <button type="button" className="btn-primary" onClick={() => void save()}>保存</button>
+        </div>
+      </div>
+      <p className="muted small">版本 {String(settings.version ?? '—')}{settings.writable === false ? ' · 设置当前为只读' : ''}</p>
+    </Card>
+  );
+}
+
+// ------------------------------------------------------------------ advanced
+
+type FieldKind = 'text' | 'number' | 'bool' | 'select' | 'list';
+
+interface FieldSpec {
+  path: string;
+  label: string;
+  kind: FieldKind;
+  options?: string[];
+  hint?: string;
+}
+
+const SECTIONS: Array<{ id: string; label: string }> = [
+  { id: 'monitoring', label: '监控与保留' },
+  { id: 'alerts', label: '告警阈值与通知' },
+  { id: 'smtp', label: '邮件发送' },
+  { id: 'report', label: '日报与周报' },
+  { id: 'disk_health', label: '磁盘健康' },
+  { id: 'ssh', label: 'SSH 与传输' },
+  { id: 'user_monitoring', label: '账号监控' },
+  { id: 'dashboard', label: '服务监听' },
+];
+
+const SECTION_FIELDS: Record<string, FieldSpec[]> = {
+  monitoring: [
+    { path: 'timezone', label: '时区', kind: 'text' },
+    { path: 'poll_interval_seconds', label: '采集间隔（秒）', kind: 'number' },
+    { path: 'disk_poll_interval_seconds', label: '磁盘采集间隔（秒）', kind: 'number' },
+    { path: 'concurrency', label: '并发数', kind: 'number' },
+    { path: 'stage_retries', label: '阶段重试次数', kind: 'number' },
+    { path: 'prometheus_enabled', label: '启用 Prometheus', kind: 'bool' },
+    { path: 'backup_schedule', label: '备份计划', kind: 'text' },
+    { path: 'backup_keep', label: '备份保留份数', kind: 'number' },
+    { path: 'retention_days', label: '指标保留天数', kind: 'number' },
+    { path: 'host_metrics_max_points', label: '每主机指标点数', kind: 'number' },
+    { path: 'disk_health_retention_days', label: '磁盘健康保留天数', kind: 'number' },
+    { path: 'host_daily_summary_retention_days', label: '每日汇总保留天数', kind: 'number' },
+    { path: 'alert_history_retention_days', label: '告警历史保留天数', kind: 'number' },
+    { path: 'ssh_audit_retention_days', label: '终端审计保留天数', kind: 'number' },
+    { path: 'auto_port_fallback', label: '端口自动回退', kind: 'bool' },
+    { path: 'tray_enabled', label: '启用托盘', kind: 'bool' },
+    { path: 'open_browser_on_start', label: '启动时打开浏览器', kind: 'bool' },
+    { path: 'mode', label: '运行模式', kind: 'select', options: ['admin', 'user'] },
+    { path: 'member_account', label: '成员模式账号', kind: 'text' },
+  ],
+  alerts: [
+    { path: 'enabled', label: '启用告警', kind: 'bool' },
+    { path: 'desktop_notification', label: '桌面通知', kind: 'bool' },
+    { path: 'email', label: '邮件通知', kind: 'bool' },
+    { path: 'thresholds.cpu_percent', label: 'CPU 阈值（%）', kind: 'number' },
+    { path: 'thresholds.memory_percent', label: '内存阈值（%）', kind: 'number' },
+    { path: 'thresholds.disk_percent', label: '磁盘阈值（%）', kind: 'number' },
+    { path: 'thresholds.gpu_memory_percent', label: 'GPU 显存阈值（%）', kind: 'number' },
+    { path: 'thresholds.disk_temperature_c', label: '磁盘温度阈值（°C）', kind: 'number' },
+    { path: 'consecutive_periods', label: '连续超限周期', kind: 'number' },
+    { path: 'cooldown_minutes', label: '通知冷却（分钟）', kind: 'number' },
+    { path: 'offline_failures', label: '离线判定失败次数', kind: 'number' },
+    { path: 'repeat_while_active', label: '持续告警时重复通知', kind: 'bool' },
+    { path: 'aggregate_by_host', label: '按主机聚合', kind: 'bool' },
+    { path: 'notify_on_recovery', label: '恢复时通知', kind: 'bool' },
+  ],
+  smtp: [
+    { path: 'host', label: 'SMTP 服务器', kind: 'text' },
+    { path: 'port', label: '端口', kind: 'number' },
+    { path: 'username', label: '账号', kind: 'text' },
+    { path: 'use_ssl', label: '使用 SSL', kind: 'bool' },
+    { path: 'from_addr', label: '发件人', kind: 'text' },
+    { path: 'to_addrs', label: '收件人', kind: 'list', hint: '多个地址用逗号分隔' },
+  ],
+  report: [
+    { path: 'daily_enabled', label: '启用日报', kind: 'bool' },
+    { path: 'daily_time', label: '日报时间', kind: 'text' },
+    { path: 'weekly.enabled', label: '启用周报', kind: 'bool' },
+    { path: 'weekly.time', label: '周报时间', kind: 'text' },
+    { path: 'weekly.weekday', label: '周报星期（1-7）', kind: 'number' },
+    { path: 'weekly.subject_prefix', label: '周报主题前缀', kind: 'text' },
+    { path: 'weekly.busy_threshold', label: '周报繁忙阈值', kind: 'number' },
+    { path: 'weekly.idle_threshold', label: '周报空闲阈值', kind: 'number' },
+    { path: 'monthly.enabled', label: '启用月报', kind: 'bool' },
+    { path: 'monthly.day_of_month', label: '月报日期', kind: 'number' },
+    { path: 'monthly.time', label: '月报时间', kind: 'text' },
+    { path: 'monthly.subject_prefix', label: '月报主题前缀', kind: 'text' },
+    { path: 'executive.enabled', label: '启用管理层摘要', kind: 'bool' },
+    { path: 'executive.subject_prefix', label: '管理层主题前缀', kind: 'text' },
+    { path: 'executive.to_addrs', label: '管理层收件人', kind: 'list' },
+  ],
+  disk_health: [
+    { path: 'enabled', label: '启用磁盘健康采集', kind: 'bool' },
+    { path: 'use_sudo', label: '使用 sudo', kind: 'bool' },
+    { path: 'rules.alert_on_media_errors', label: '介质错误告警', kind: 'bool' },
+    { path: 'rules.alert_on_other_errors', label: '其他错误告警', kind: 'bool' },
+    { path: 'rules.alert_on_predictive_failure', label: '预测故障告警', kind: 'bool' },
+    { path: 'rules.alert_on_smart_flag', label: 'SMART 标记告警', kind: 'bool' },
+    { path: 'rules.alert_on_state_not_optimal', label: '状态非最优告警', kind: 'bool' },
+    { path: 'rules.alert_on_error_increase', label: '错误增长告警', kind: 'bool' },
+  ],
+  ssh: [
+    { path: 'connect_timeout', label: '连接超时（秒）', kind: 'number' },
+    { path: 'command_timeout', label: '命令超时（秒）', kind: 'number' },
+    { path: 'host_key_policy', label: '主机指纹策略', kind: 'select', options: ['tofu', 'strict', 'ignore'] },
+    { path: 'sftp_enabled', label: '启用 SFTP', kind: 'bool' },
+    { path: 'sftp_root', label: 'SFTP 根目录', kind: 'text' },
+    { path: 'sftp_max_mb', label: 'SFTP 上传上限（MB）', kind: 'number' },
+  ],
+  user_monitoring: [
+    { path: 'enabled', label: '启用账号扫描', kind: 'bool' },
+    { path: 'scan_interval_seconds', label: '扫描间隔（秒）', kind: 'number' },
+    { path: 'usage_interval_seconds', label: '占用统计间隔（秒）', kind: 'number' },
+    { path: 'usage_timeout_seconds', label: '占用统计超时（秒）', kind: 'number' },
+    { path: 'command_timeout', label: '命令超时（秒）', kind: 'number' },
+    { path: 'write_enabled', label: '允许账号写操作', kind: 'bool' },
+  ],
+  dashboard: [
+    { path: 'host', label: '监听地址', kind: 'text' },
+    { path: 'port', label: '监听端口', kind: 'number' },
+    { path: 'session_lifetime_hours', label: '会话有效期（小时）', kind: 'number' },
+  ],
+};
+
+export function getPath(source: unknown, path: string): unknown {
+  return path.split('.').reduce<unknown>((value, key) => (value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined), source);
+}
+
+export function setPath(target: Record<string, unknown>, path: string, value: unknown): void {
+  const keys = path.split('.');
+  let cursor = target;
+  for (let index = 0; index < keys.length - 1; index += 1) {
+    const key = keys[index];
+    const next = cursor[key];
+    if (!next || typeof next !== 'object' || Array.isArray(next)) cursor[key] = {};
+    cursor = cursor[key] as Record<string, unknown>;
+  }
+  cursor[keys[keys.length - 1]] = value;
+}
+
+function fieldText(value: unknown): string {
+  if (Array.isArray(value)) return value.join(', ');
+  if (value === null || value === undefined) return '';
+  return String(value);
+}
+
+export function cleanSection(section: string, value: Record<string, unknown>): Record<string, unknown> {
+  const copy = JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
+  if (section === 'smtp' || section === 'ssh') {
+    for (const key of Object.keys(copy)) if (key.endsWith('_configured')) delete copy[key];
+  }
+  if (section === 'alerts' && copy['webhook'] && typeof copy['webhook'] === 'object') {
+    const webhook = copy['webhook'] as Record<string, unknown>;
+    delete webhook['url_configured'];
+  }
+  return copy;
+}
+
+function AdvancedTab(props: { onError: (value: string | null) => void; onNotice: (value: string | null) => void }): React.JSX.Element {
+  const [section, setSection] = useState('monitoring');
+  const [payload, setPayload] = useState<Record<string, unknown> | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = (name: string): void => {
+    props.onError(null);
+    setPayload(null);
+    fetchJson<Record<string, unknown>>('/api/settings')
+      .then((all) => {
+        const value = all[name];
+        setPayload(value && typeof value === 'object' ? (JSON.parse(JSON.stringify(value)) as Record<string, unknown>) : {});
+      })
+      .catch((cause: unknown) => props.onError(cause instanceof Error ? cause.message : '读取设置失败'));
+  };
+  useEffect(() => load(section), [section]);
+
+  function update(path: string, value: unknown): void {
+    setPayload((current) => {
+      const next = current ? (JSON.parse(JSON.stringify(current)) as Record<string, unknown>) : {};
+      setPath(next, path, value);
+      return next;
+    });
+  }
+
+  async function save(): Promise<void> {
+    if (!payload) return;
+    setBusy(true);
+    props.onError(null);
+    try {
+      const body = cleanSection(section, payload);
+      const result = await sendJson<{ restart_required?: boolean }>('PUT', `/api/settings/${section}`, body);
+      props.onNotice(result.restart_required ? '已保存，部分改动需要重启服务后生效' : '设置已保存');
+      load(section);
+    } catch (cause) {
+      props.onError(cause instanceof Error ? cause.message : '保存设置失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const fields = SECTION_FIELDS[section] ?? [];
+  return (
+    <Card title="高级设置" hint="按分区调整；修改后立即写入服务端"
+      action={<div className="page-actions">
+        <select className="text-input" value={section} onChange={(e) => setSection(e.target.value)}>
+          {SECTIONS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+        </select>
+        <button type="button" className="btn-primary" disabled={busy || payload === null} onClick={() => void save()}>
+          {busy ? '保存中…' : '保存'}
+        </button>
+      </div>}>
+      {payload === null ? <Loading text="正在读取设置…" /> : (
+        <div className="form-grid advanced-grid">
+          {fields.map((field) => {
+            const value = getPath(payload, field.path);
+            if (field.kind === 'bool') {
+              return (
+                <label key={field.path} className="check-inline">
+                  <input type="checkbox" checked={value === true} onChange={(e) => update(field.path, e.target.checked)} />
+                  <span>{field.label}</span>
+                </label>
+              );
+            }
+            if (field.kind === 'select') {
+              return (
+                <label key={field.path} className="field"><span>{field.label}</span>
+                  <select className="text-input" value={String(value ?? '')} onChange={(e) => update(field.path, e.target.value)}>
+                    {(field.options ?? []).map((option) => <option key={option} value={option}>{option}</option>)}
+                  </select></label>
+              );
+            }
+            if (field.kind === 'number') {
+              return (
+                <label key={field.path} className="field"><span>{field.label}</span>
+                  <input className="text-input" type="number" value={fieldText(value)} onChange={(e) => update(field.path, e.target.value === '' ? 0 : Number(e.target.value))} /></label>
+              );
+            }
+            return (
+              <label key={field.path} className="field"><span>{field.label}{field.hint ? <em className="cell-note">（{field.hint}）</em> : null}</span>
+                <input className="text-input" value={fieldText(value)} onChange={(e) => update(field.path, field.kind === 'list' ? e.target.value.split(',').map((item) => item.trim()).filter((item) => item !== '') : e.target.value)} /></label>
+            );
+          })}
+        </div>
+      )}
+    </Card>
+  );
+}

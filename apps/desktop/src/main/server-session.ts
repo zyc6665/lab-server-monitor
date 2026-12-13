@@ -9,6 +9,7 @@
 import type { ApiResult, Identity } from '../shared/types';
 import { ApiError, CookieJar, httpRequest, type HttpRequestOptions, type TlsTrust } from './api-client';
 import { EventFeed, originOf, type EventFeedState, type FeedEvent } from './events';
+import { openTerminalStream } from './terminal';
 
 /** Login outcome and the identity resolved afterwards. */
 export interface LoginOutcome {
@@ -79,6 +80,46 @@ export class ServerSession {
     });
     feed.start();
     return () => feed.stop();
+  }
+
+  /** Creates a new SSH terminal session on the given host. */
+  async terminalCreate(hostName: string, cols: number, rows: number): Promise<{ sessionId?: string; error?: string }> {
+    const result = await this.api('/api/ssh/sessions', { method: 'POST', body: { host_name: hostName, cols, rows } });
+    const body = (result.json ?? {}) as Record<string, unknown>;
+    if (result.status >= 200 && result.status < 300 && typeof body['session_id'] === 'string') {
+      return { sessionId: body['session_id'] };
+    }
+    const message = typeof body['message'] === 'string' ? body['message'] : typeof body['error'] === 'string' ? body['error'] : '无法打开终端';
+    return { error: message };
+  }
+
+  /** Sends keystrokes to an open terminal session. */
+  async terminalInput(sessionId: string, data: string): Promise<boolean> {
+    const result = await this.api(`/api/ssh/sessions/${encodeURIComponent(sessionId)}/input`, { method: 'POST', body: { data } });
+    return result.status === 204 || (result.status >= 200 && result.status < 300);
+  }
+
+  /** Tells the server the terminal was resized. */
+  async terminalResize(sessionId: string, cols: number, rows: number): Promise<boolean> {
+    const result = await this.api(`/api/ssh/sessions/${encodeURIComponent(sessionId)}/resize`, { method: 'POST', body: { cols, rows } });
+    return result.status === 204 || (result.status >= 200 && result.status < 300);
+  }
+
+  /** Closes a terminal session. */
+  async terminalClose(sessionId: string): Promise<void> {
+    await this.api(`/api/ssh/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
+  }
+
+  /** Streams terminal output; returns a stop function. */
+  terminalStream(sessionId: string, onData: (base64: string) => void, onEnd: () => void): () => void {
+    return openTerminalStream({
+      baseUrl: this.baseUrl,
+      sessionId,
+      cookieHeader: () => this.jar.header(),
+      fingerprint: this.trust?.fingerprintFor(originOf(this.baseUrl)) ?? null,
+      onData,
+      onEnd,
+    });
   }
 
   /** Points the session at another server and forgets every cookie. */

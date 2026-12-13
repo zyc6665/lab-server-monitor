@@ -24,6 +24,14 @@ export interface DesktopBridge {
     forgetCertificate(origin: string): Promise<boolean>;
     switchServer(): Promise<boolean>;
   };
+  terminal?: {
+    create(host: string, cols: number, rows: number): Promise<{ sessionId?: string; error?: string }>;
+    input(sessionId: string, data: string): Promise<boolean>;
+    resize(sessionId: string, cols: number, rows: number): Promise<boolean>;
+    close(sessionId: string): Promise<boolean>;
+    onData(callback: (payload: unknown) => void): () => void;
+    onEnd(callback: (payload: unknown) => void): () => void;
+  };
   events?: {
     onEvent(callback: (payload: unknown) => void): () => void;
     onState(callback: (payload: unknown) => void): () => void;

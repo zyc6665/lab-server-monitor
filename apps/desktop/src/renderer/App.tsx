@@ -22,6 +22,9 @@ import { OperatorHome } from './views/OperatorHome';
 import { ProfileView } from './views/ProfileView';
 import { ReportsView } from './views/ReportsView';
 import { SettingsView } from './views/SettingsView';
+import { SettingsView as FleetSettingsView } from './views/SettingsView2';
+import { AccessView } from './views/AccessView';
+import { TerminalView } from './views/TerminalView';
 import { SlurmView } from './views/SlurmView';
 import { TasksView } from './views/TasksView';
 import { UsersView } from './views/UsersView';
@@ -226,6 +229,12 @@ export function App(): React.JSX.Element {
               <SlurmView />
             ) : screen === 'audit' && identity.role === 'admin' ? (
               <AuditView />
+            ) : screen === 'access' && identity.role === 'admin' ? (
+              <AccessView />
+            ) : screen === 'settings' && identity.role === 'admin' ? (
+              <FleetSettingsView />
+            ) : screen === 'terminal' && identity.role === 'admin' ? (
+              <TerminalView />
             ) : screen === 'profile' ? (
               <ProfileView username={identity.username} />
             ) : screen === 'tasks' && fleetWide ? (

@@ -43,6 +43,9 @@ describe('navigation model', () => {
       'slurm',
       'audit',
       'operations',
+      'access',
+      'settings',
+      'terminal',
     ]);
     expect(navItems(identity({ role: 'admin' }))[0].label).toBe('待办总览');
     expect(navItems(identity({ role: 'operator' }))[0].label).toBe('集群状态');
@@ -54,12 +57,16 @@ describe('navigation model', () => {
     expect(operator).toContain('users');
     expect(operator).toContain('reports');
     expect(operator).not.toContain('audit');
+    expect(operator).not.toContain('access');
+    expect(operator).not.toContain('settings');
     expect(navItems(identity({ role: 'viewer' })).map((item) => item.id)).toEqual(['home', 'alerts', 'profile']);
   });
 
   it('offers the operation centre to administrators only', () => {
     expect(navItems(identity({ role: 'operator' })).map((item) => item.id)).not.toContain('operations');
-    expect(navItems(identity({ role: 'admin' })).at(-1)).toEqual({ id: 'operations', label: '操作中心' });
+    const admin = navItems(identity({ role: 'admin' }));
+    expect(admin.map((item) => item.id)).toContain('operations');
+    expect(admin.slice(-3).map((item) => item.id)).toEqual(['access', 'settings', 'terminal']);
   });
 
   it('limits self-scoped members to their own server, alerts and account settings', () => {

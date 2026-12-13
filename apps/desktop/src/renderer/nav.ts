@@ -22,6 +22,9 @@ export type Screen =
   | 'slurm'
   | 'audit'
   | 'operations'
+  | 'access'
+  | 'settings'
+  | 'terminal'
   | 'profile';
 
 /** One item in the navigation rail. */
@@ -55,7 +58,13 @@ export function navItems(identity: Identity): NavItem[] {
   // `/api/system/audit` and `/api/operations` are admin-only on the server;
   // operators get the same operational picture without those two screens.
   if (kind === 'admin') {
-    items.push({ id: 'audit', label: '审计日志' }, { id: 'operations', label: '操作中心' });
+    items.push(
+      { id: 'audit', label: '审计日志' },
+      { id: 'operations', label: '操作中心' },
+      { id: 'access', label: '用户与权限' },
+      { id: 'settings', label: '设置' },
+      { id: 'terminal', label: '终端' },
+    );
   }
   return items;
 }

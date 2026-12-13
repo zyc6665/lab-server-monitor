@@ -443,3 +443,112 @@ export interface UserJob {
   started_at?: string | null;
   finished_at?: string | null;
 }
+
+// ------------------------------------------------------------------ settings
+
+export interface HostEntry {
+  name: string;
+  host: string;
+  port: number;
+  username: string;
+  tags: string[];
+  disk_mounts: string[];
+  auth_type: string;
+  key_path: string | null;
+  group: string;
+  owner: string;
+  location: string;
+  notes: string;
+  user_monitoring: boolean | null;
+  allow_user_write: boolean;
+  checks: Array<{ name: string; type: string; enabled: boolean }>;
+  credential_configured: boolean;
+  key_configured: boolean;
+  sudo_configured: boolean;
+}
+
+export interface SilentWindow {
+  id: number;
+  scope_type: string;
+  scope: string | null;
+  reason: string;
+  starts_at: string;
+  ends_at: string;
+  created_at: string;
+  created_by: string | null;
+}
+
+export interface SettingsPayload {
+  version?: string;
+  writable?: boolean;
+  monitoring?: { mode?: string; poll_interval_seconds?: number };
+  [key: string]: unknown;
+}
+
+// -------------------------------------------------------------------- access
+
+export interface WebUserRow {
+  id: number;
+  username: string;
+  role: 'admin' | 'operator' | 'viewer';
+  disabled: number;
+  member_id: number | null;
+  scope: 'all' | 'self';
+  must_change_credential: number;
+  last_login_at: string | null;
+  expires_at: string | null;
+  created_at: string;
+}
+
+export interface MemberRow {
+  id: number;
+  display_name: string;
+  status: string;
+  email: string | null;
+  student_id: string | null;
+  note: string | null;
+  research_group: string | null;
+  cohort: string | null;
+  identity: string | null;
+  login_username?: string | null;
+  account_count?: number;
+  created_at?: string;
+}
+
+export interface AccountLinkRow {
+  id: number;
+  host_name: string;
+  username: string;
+  member_id: number | null;
+  display_name?: string | null;
+  status: string;
+  source: string | null;
+  confidence: number;
+  manual: number;
+  last_seen_at: string | null;
+  updated_at?: string;
+}
+
+export interface ApiTokenRow {
+  id: number;
+  name: string;
+  role: string;
+  scope: string;
+  member_id: number | null;
+  member_name?: string | null;
+  expires_at: string | null;
+  last_used_at: string | null;
+  created_at: string;
+  created_by: string | null;
+}
+
+export interface LifecycleRow {
+  host_name: string;
+  username: string;
+  member_id: number | null;
+  display_name: string | null;
+  status: string;
+  expires_at: string | null;
+  last_seen_at: string | null;
+  disabled_at: string | null;
+}
