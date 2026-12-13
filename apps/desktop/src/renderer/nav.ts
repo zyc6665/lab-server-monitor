@@ -9,7 +9,20 @@ import type { Identity } from '../shared/types';
 import { homeFor } from './home';
 
 /** Top-level screens in the desktop shell. */
-export type Screen = 'home' | 'alerts' | 'hosts' | 'users' | 'tasks' | 'operations';
+export type Screen =
+  | 'home'
+  | 'alerts'
+  | 'hosts'
+  | 'users'
+  | 'compute'
+  | 'disk'
+  | 'inventory'
+  | 'tasks'
+  | 'reports'
+  | 'slurm'
+  | 'audit'
+  | 'operations'
+  | 'profile';
 
 /** One item in the navigation rail. */
 export interface NavItem {
@@ -24,18 +37,26 @@ export function navItems(identity: Identity): NavItem[] {
     return [
       { id: 'home', label: '我的服务器' },
       { id: 'alerts', label: '我的告警' },
+      { id: 'profile', label: '账号设置' },
     ];
   }
   const items: NavItem[] = [
     { id: 'home', label: kind === 'operator' ? '集群状态' : '待办总览' },
     { id: 'alerts', label: '告警' },
     { id: 'hosts', label: '主机' },
-    { id: 'users', label: '用户' },
+    { id: 'users', label: '服务器用户' },
+    { id: 'compute', label: '算力概览' },
+    { id: 'disk', label: '磁盘健康' },
+    { id: 'inventory', label: '资产清单' },
     { id: 'tasks', label: '任务' },
+    { id: 'reports', label: '报表' },
+    { id: 'slurm', label: 'Slurm 队列' },
   ];
-  // `/api/operations` is admin-only on the server; operators get the same
-  // information split across the alert, host and task screens.
-  if (kind === 'admin') items.push({ id: 'operations', label: '操作中心' });
+  // `/api/system/audit` and `/api/operations` are admin-only on the server;
+  // operators get the same operational picture without those two screens.
+  if (kind === 'admin') {
+    items.push({ id: 'audit', label: '审计日志' }, { id: 'operations', label: '操作中心' });
+  }
   return items;
 }
 

@@ -35,7 +35,13 @@ describe('navigation model', () => {
       'alerts',
       'hosts',
       'users',
+      'compute',
+      'disk',
+      'inventory',
       'tasks',
+      'reports',
+      'slurm',
+      'audit',
       'operations',
     ]);
     expect(navItems(identity({ role: 'admin' }))[0].label).toBe('待办总览');
@@ -44,8 +50,11 @@ describe('navigation model', () => {
   });
 
   it('gives operators the account list but not account writes', () => {
-    expect(navItems(identity({ role: 'operator' })).map((item) => item.id)).toContain('users');
-    expect(navItems(identity({ role: 'viewer' })).map((item) => item.id)).toEqual(['home', 'alerts']);
+    const operator = navItems(identity({ role: 'operator' })).map((item) => item.id);
+    expect(operator).toContain('users');
+    expect(operator).toContain('reports');
+    expect(operator).not.toContain('audit');
+    expect(navItems(identity({ role: 'viewer' })).map((item) => item.id)).toEqual(['home', 'alerts', 'profile']);
   });
 
   it('offers the operation centre to administrators only', () => {
@@ -53,9 +62,9 @@ describe('navigation model', () => {
     expect(navItems(identity({ role: 'admin' })).at(-1)).toEqual({ id: 'operations', label: '操作中心' });
   });
 
-  it('limits self-scoped members to their own server and alerts', () => {
+  it('limits self-scoped members to their own server, alerts and account settings', () => {
     const member = identity({ role: 'viewer', scope: 'self', view_mode: 'user' });
-    expect(navItems(member).map((item) => item.id)).toEqual(['home', 'alerts']);
+    expect(navItems(member).map((item) => item.id)).toEqual(['home', 'alerts', 'profile']);
     expect(navItems(member)[0].label).toBe('我的服务器');
     expect(isFleetWide(member)).toBe(false);
   });

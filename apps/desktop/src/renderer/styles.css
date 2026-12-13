@@ -1442,3 +1442,170 @@ p {
 .plan-job.is-error {
   background: var(--danger-soft, rgba(220, 38, 38, 0.08));
 }
+
+/* --------------------------------------------------- fleet insight screens */
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding-bottom: 24px;
+}
+
+.page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.page-head h1 {
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.page-sub {
+  color: var(--text-muted);
+  font-size: 12px;
+  margin-top: 4px;
+}
+
+.page-actions,
+.field-actions,
+.pager {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.text-input {
+  height: 30px;
+  padding: 0 8px;
+  color: var(--text);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+}
+
+.text-input:focus {
+  border-color: var(--accent);
+}
+
+.check-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  color: var(--text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.notice-line {
+  margin: 0;
+  color: var(--accent);
+  font-size: 12.5px;
+}
+
+.audit-ok {
+  color: var(--ok, #16a34a);
+}
+
+.audit-error {
+  color: var(--danger);
+}
+
+.report-preview {
+  display: grid;
+  gap: 8px;
+}
+
+.report-subject {
+  margin: 0;
+  font-weight: 600;
+}
+
+.report-text {
+  margin: 0;
+  padding: 12px;
+  max-height: 420px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--bg-subtle);
+  border-radius: var(--radius-sm);
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.disk-host {
+  border-top: 1px solid var(--border);
+  padding: 10px 16px;
+}
+
+.disk-host:first-of-type {
+  border-top: 0;
+}
+
+.disk-host-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  cursor: pointer;
+  list-style: none;
+}
+
+.disk-host-head::-webkit-details-marker {
+  display: none;
+}
+
+.disk-host-name {
+  font-weight: 600;
+}
+
+.tier-badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.compute-notes {
+  margin: 0;
+  padding-left: 18px;
+  line-height: 1.8;
+}
+
+.inventory-drift {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft, rgba(217, 119, 6, 0.10));
+  color: var(--warn, #b45309);
+  font-size: 12px;
+}
+
+.is-idle td {
+  opacity: 0.65;
+}
+
+.pager-note {
+  margin: 8px 0 0;
+}

@@ -64,9 +64,18 @@ export const REFRESH_MS = 30_000;
  * automatically in the main process.
  */
 export async function postJson<T = unknown>(path: string, body: unknown = {}): Promise<T> {
+  return sendJson<T>('POST', path, body);
+}
+
+/** Sends a PATCH/PUT/DELETE request through the bridge with the same error handling. */
+export async function sendJson<T = unknown>(
+  method: 'POST' | 'PATCH' | 'PUT' | 'DELETE',
+  path: string,
+  body: unknown = {},
+): Promise<T> {
   let result: ApiResult;
   try {
-    result = await bridge().api.request(path, { method: 'POST', body });
+    result = await bridge().api.request(path, { method, body });
   } catch (cause) {
     noteSync(false);
     throw cause;

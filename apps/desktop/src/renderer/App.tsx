@@ -9,13 +9,20 @@ import { isFleetWide, navItems, severityLabel, severityTone, type Screen } from 
 import { lastSyncLabel, useSyncState } from './sync';
 import { AdminHome } from './views/AdminHome';
 import { AlertsView } from './views/AlertsView';
+import { AuditView } from './views/AuditView';
+import { ComputeView } from './views/ComputeView';
+import { DiskHealthView } from './views/DiskHealthView';
+import { InventoryView } from './views/InventoryView';
 import { HostDetailView } from './views/HostDetailView';
 import { HostsView } from './views/HostsView';
 import { LoginView } from './views/LoginView';
 import { MemberHome } from './views/MemberHome';
 import { OperationsView } from './views/OperationsView';
 import { OperatorHome } from './views/OperatorHome';
+import { ProfileView } from './views/ProfileView';
+import { ReportsView } from './views/ReportsView';
 import { SettingsView } from './views/SettingsView';
+import { SlurmView } from './views/SlurmView';
 import { TasksView } from './views/TasksView';
 import { UsersView } from './views/UsersView';
 
@@ -207,6 +214,20 @@ export function App(): React.JSX.Element {
               <HostsView canManage onOpenHost={openHost} />
             ) : screen === 'users' && fleetWide ? (
               <UsersView canRefresh={identity.role === 'admin'} canWrite={identity.role === 'admin'} />
+            ) : screen === 'compute' && fleetWide ? (
+              <ComputeView />
+            ) : screen === 'disk' && fleetWide ? (
+              <DiskHealthView />
+            ) : screen === 'inventory' && fleetWide ? (
+              <InventoryView />
+            ) : screen === 'reports' && fleetWide ? (
+              <ReportsView />
+            ) : screen === 'slurm' && fleetWide ? (
+              <SlurmView />
+            ) : screen === 'audit' && identity.role === 'admin' ? (
+              <AuditView />
+            ) : screen === 'profile' ? (
+              <ProfileView username={identity.username} />
             ) : screen === 'tasks' && fleetWide ? (
               <TasksView />
             ) : screen === 'operations' && identity.role === 'admin' ? (
