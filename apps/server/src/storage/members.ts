@@ -30,6 +30,8 @@ export interface MemberRow {
 
 export interface MemberWithLogin extends MemberRow {
   login_username: string | null;
+  /** Platform login name plus every `username` alias, in insertion order. */
+  usernames: string[];
   account_count: number;
 }
 
@@ -163,15 +165,31 @@ export function listMembers(db: SqliteDatabase, filter: MemberFilter = {}): Memb
      LEFT JOIN web_users w ON w.member_id = m.id
      ORDER BY m.display_name COLLATE NOCASE, m.id`,
   ).all() as Array<Record<string, unknown>>;
+  const aliasRows = db.prepare(
+    "SELECT member_id, value FROM member_aliases WHERE kind = 'username' ORDER BY id",
+  ).all() as Array<{ member_id: number; value: string }>;
+  const aliasesByMember = new Map<number, string[]>();
+  for (const alias of aliasRows) {
+    const list = aliasesByMember.get(Number(alias.member_id)) ?? [];
+    list.push(String(alias.value));
+    aliasesByMember.set(Number(alias.member_id), list);
+  }
   const needle = (filter.query ?? '').trim().toLowerCase();
   const cohort = (filter.cohort ?? '').trim();
   const researchGroup = (filter.researchGroup ?? '').trim();
   return rows
-    .map((row) => ({
-      ...decodeMember(row),
-      login_username: row.login_username == null ? null : String(row.login_username),
-      account_count: Number(row.account_count ?? 0),
-    }))
+    .map((row) => {
+      const login = row.login_username == null ? null : String(row.login_username);
+      const usernames = Array.from(new Set(
+        [login, ...(aliasesByMember.get(Number(row.id)) ?? [])].filter((name): name is string => Boolean(name)),
+      ));
+      return {
+        ...decodeMember(row),
+        login_username: login,
+        usernames,
+        account_count: Number(row.account_count ?? 0),
+      };
+    })
     .filter((member) => {
       if (filter.identity && member.identity !== filter.identity) return false;
       if (cohort && member.cohort !== cohort) return false;
@@ -183,7 +201,7 @@ export function listMembers(db: SqliteDatabase, filter: MemberFilter = {}): Memb
           member.student_id ?? '',
           member.research_group ?? '',
           member.cohort ?? '',
-          member.login_username ?? '',
+          ...member.usernames,
         ].join(' ').toLowerCase();
         if (!haystack.includes(needle)) return false;
       }
@@ -408,6 +426,60 @@ export function addMemberAlias(
 
 export function deleteMemberAlias(db: SqliteDatabase, memberId: number, aliasId: number): void {
   db.prepare('DELETE FROM member_aliases WHERE id = ? AND member_id = ?').run(aliasId, memberId);
+}
+
+/**
+ * Splits a free-form list (`"zhangs, lisi"`, `"zhangs\nlisi"`, or an array)
+ * into trimmed, unique server login names.
+ */
+export function parseUsernameList(value: unknown): string[] {
+  const parts = Array.isArray(value) ? value : String(value ?? '').split(/[,，;；、\/\s]+/);
+  const names: string[] = [];
+  for (const part of parts) {
+    const name = String(part ?? '').trim();
+    if (!name || name.length > 64) continue;
+    if (!names.some((item) => normalizeMemberKey(item) === normalizeMemberKey(name))) names.push(name);
+  }
+  return names;
+}
+
+/**
+ * Records server login names as `username` aliases so the next reconcile can
+ * match the Linux accounts on every host. Names already owned by another
+ * member or login are reported as conflicts and left untouched.
+ */
+export function addUsernameAliases(
+  db: SqliteDatabase,
+  memberId: number,
+  values: unknown,
+): { usernames: string[]; conflicts: string[] } {
+  if (!getMember(db, memberId)) throw new MembersError('not_found', '成员不存在');
+  const names = parseUsernameList(values);
+  const at = nowIsoUtc();
+  const conflicts: string[] = [];
+  const insert = db.prepare(
+    `INSERT OR IGNORE INTO member_aliases (member_id, kind, value, normalized, created_at)
+     VALUES (?, 'username', ?, ?, ?)`,
+  );
+  for (const name of names) {
+    const normalized = normalizeMemberKey(name);
+    const owner = db.prepare(
+      "SELECT member_id FROM member_aliases WHERE kind = 'username' AND normalized = ?",
+    ).get(normalized) as { member_id?: number } | undefined;
+    if (owner && Number(owner.member_id) !== memberId) {
+      conflicts.push(name);
+      continue;
+    }
+    const loginOwner = db.prepare(
+      'SELECT id, member_id FROM web_users WHERE lower(username) = ?',
+    ).get(normalized) as { member_id?: number | null } | undefined;
+    if (loginOwner && Number(loginOwner.member_id) !== memberId) {
+      conflicts.push(name);
+      continue;
+    }
+    if (!owner) insert.run(memberId, name, normalized, at);
+  }
+  return { usernames: listMemberUsernames(db, memberId), conflicts };
 }
 
 export interface ListLinksOptions {

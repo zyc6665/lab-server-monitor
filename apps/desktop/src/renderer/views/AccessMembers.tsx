@@ -10,7 +10,8 @@ type Profile = Pick<MemberRow, keyof typeof fields | 'identity'>;
 type Alias = { id: number; kind: string; value: string };
 
 export function memberLabel(row: MemberRow): string {
-  return [row.display_name, row.login_username || row.student_id, row.research_group, '#' + row.id].filter(Boolean).join(' · ');
+  const login = row.login_username || row.usernames?.[0] || row.student_id;
+  return [row.display_name, login, row.research_group, '#' + row.id].filter(Boolean).join(' · ');
 }
 
 export function profilePayload(profile: Profile): Profile {
@@ -48,7 +49,7 @@ export function MembersTab({ onNotice }: { onNotice: (value: string) => void }):
       load();
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
-  const filtered = rows?.filter(row => [memberLabel(row), row.email, row.cohort, row.student_id, identities[row.identity ?? '']]
+  const filtered = rows?.filter(row => [memberLabel(row), row.email, row.cohort, row.student_id, identities[row.identity ?? ''], ...(row.usernames ?? [])]
     .join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   return <>
     {error && <ErrorBanner message={error} />}
@@ -58,11 +59,14 @@ export function MembersTab({ onNotice }: { onNotice: (value: string) => void }):
     </div>}>
       {!filtered ? error ? <button className="btn-secondary" onClick={load}>重试</button> : <Loading text="正在读取成员…" /> :
       <div className="table-scroll"><table className="data-table">
-        <thead><tr><th>姓名</th><th>登录账号</th><th>课题组</th><th>邮箱</th><th>服务器账号</th><th>状态</th><th>操作</th></tr></thead>
+        <thead><tr><th>姓名</th><th>登录账号</th><th>服务器用户名</th><th>课题组</th><th>邮箱</th><th>状态</th><th>操作</th></tr></thead>
         <tbody>{!filtered.length ? <EmptyRow colSpan={7} text="没有符合条件的成员" /> : filtered.map(row =>
           <tr key={row.id}>
             <td>{row.display_name}<span className="cell-note">{[identities[row.identity ?? ''], row.cohort, row.student_id].filter(Boolean).join(' · ')}</span></td>
-            <td>{row.login_username || '—'}</td><td>{row.research_group || '—'}</td><td>{row.email || '—'}</td><td>{row.account_count ?? 0}</td>
+            <td>{row.login_username || '—'}</td>
+            <td>{(row.usernames ?? []).filter(name => name !== row.login_username).join('、') || '—'}
+              <span className="cell-note">{row.account_count ?? 0} 个主机账号已匹配</span></td>
+            <td>{row.research_group || '—'}</td><td>{row.email || '—'}</td>
             <td>{row.status === 'disabled' ? <Pill text="已停用" tone="muted" /> : <Pill text="正常" tone="ok" />}</td>
             <td className="cell-actions">
               <button className="btn-link" disabled={busy} onClick={() => setEditor(row)}>编辑</button>
@@ -87,12 +91,23 @@ function ProfileDialog({ row, close, saved }: {
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [servers, setServers] = useState('');
   async function save(): Promise<void> {
     setBusy(true);
     try {
       const body = profilePayload(draft);
       if (row) await sendJson('PATCH', '/api/access/members/' + row.id, body);
-      else await postJson('/api/access/members', body);
+      else {
+        const created = await postJson<{ member: { id: number } }>('/api/access/members', body);
+        const names = Array.from(new Set(servers.split(/[,，;；、\s]+/).map((item) => item.trim()).filter(Boolean)));
+        for (const name of names) {
+          try {
+            await postJson(`/api/access/members/${created.member.id}/aliases`, { kind: 'username', value: name });
+          } catch {
+            setError((current) => current || `服务器用户名 ${name} 已被其他成员占用，未保存`);
+          }
+        }
+      }
       saved('已保存成员 ' + body.display_name);
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
@@ -102,6 +117,11 @@ function ProfileDialog({ row, close, saved }: {
   return <div className="modal-backdrop" role="dialog" aria-label="成员档案"><div className="modal">
     <div className="modal-head"><h2>{row ? '编辑成员 · ' + row.display_name : '新增成员'}</h2></div>
     <div className="form-grid">{field('display_name')}{field('email')}{field('research_group')}</div>
+    {!row ? <label className="field">服务器用户名（可选）
+      <input className="text-input" placeholder="如 zhangs、lisi；多个用顿号或逗号分隔"
+        value={servers} onChange={e => setServers(e.target.value)} />
+      <span className="cell-note">用于匹配各主机上的 Linux 账号，保存后到“账号匹配”点一次重新匹配即可。</span>
+    </label> : null}
     <details className="form-advanced" open={!!row}><summary>身份、学号与备注</summary>
       <div className="form-grid">
         <label className="field">身份<select value={draft.identity ?? ''} onChange={e => setDraft({ ...draft, identity: e.target.value })}>

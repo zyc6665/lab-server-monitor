@@ -205,6 +205,7 @@ accessCreate.addEventListener('submit', async (event) => {
   const payload = {
     display_name: document.getElementById('access-display-name').value.trim(),
     username: document.getElementById('access-username').value.trim(),
+    server_usernames: document.getElementById('access-server-usernames').value.trim(),
     password: document.getElementById('access-password').value,
     role: document.getElementById('access-role').value,
     expires_at: document.getElementById('access-expires-at').value || null,

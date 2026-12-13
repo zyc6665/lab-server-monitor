@@ -522,6 +522,8 @@ export interface MemberRow {
   cohort: string | null;
   identity: string | null;
   login_username?: string | null;
+  /** Platform login name plus every server login name recorded as an alias. */
+  usernames?: string[];
   account_count?: number;
   created_at?: string;
 }

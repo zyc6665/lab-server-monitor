@@ -11,6 +11,7 @@ import {
 } from '../../auth/users';
 import {
   addMemberAlias,
+  addUsernameAliases,
   createMember,
   deleteMember,
   deleteMemberAlias,
@@ -20,6 +21,7 @@ import {
   listMemberUsernames,
   listServerAccountLinks,
   MembersError,
+  parseUsernameList,
   reconcileMemberLinks,
   setAccountLinkManualState,
   updateMember,
@@ -95,10 +97,12 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
   app.post(ENDPOINTS.api_access_user_create, (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     try {
-      const user = db.transaction(() => {
+      const result = db.transaction(() => {
         let memberId = body.member_id === undefined || body.member_id === null
           ? null
           : Number(body.member_id);
+        const conflicts: string[] = [];
+        const serverNames = parseUsernameList(body.server_usernames ?? body.server_username);
         if (memberId === null) {
           const member = createMember(db, {
             displayName: body.display_name ?? body.username,
@@ -108,13 +112,8 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
           });
           memberId = member.id;
           const username = typeof body.username === 'string' ? body.username.trim() : '';
-          if (username) {
-            // The login name itself is the strongest automatic match key.
-            db.prepare(
-              `INSERT OR IGNORE INTO member_aliases (member_id, kind, value, normalized, created_at)
-               VALUES (?, 'username', ?, ?, datetime('now'))`,
-            ).run(memberId, username, username.normalize('NFKC').toLowerCase());
-          }
+          // The login name stays a match key; the Chinese display name is not.
+          if (username) addUsernameAliases(db, memberId, username);
           if (typeof body.email === 'string' && body.email.trim()) {
             db.prepare(
               `INSERT OR IGNORE INTO member_aliases (member_id, kind, value, normalized, created_at)
@@ -122,7 +121,11 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
             ).run(memberId, body.email.trim(), body.email.trim().normalize('NFKC').toLowerCase());
           }
         }
-        return createWebUser(db, {
+        if (serverNames.length > 0) {
+          const added = addUsernameAliases(db, memberId, serverNames);
+          conflicts.push(...added.conflicts);
+        }
+        const user = createWebUser(db, {
           username: body.username,
           password: body.password,
           role: body.role,
@@ -131,8 +134,12 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
           mustChangePassword: true,
           expiresAt: body.expires_at,
         });
+        // Match the freshly recorded login names against the scanned hosts so
+        // the account links appear without a manual "reconcile" click.
+        reconcileMemberLinks(db);
+        return { user, usernames: listMemberUsernames(db, memberId), conflicts: Array.from(new Set(conflicts)) };
       })();
-      res.status(201).json({ user });
+      res.status(201).json(result);
     } catch (error) {
       if (!sendError(res, error)) throw error;
     }
@@ -155,7 +162,8 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
         skipped.push({ member_id: member.id, display_name: member.display_name, reason: '已有平台账号' });
         continue;
       }
-      const username = listMemberUsernames(db, member.id)[0] ?? '';
+      const username = listMemberUsernames(db, member.id)
+        .find((name) => /^[a-z_][a-z0-9._-]*$/i.test(name)) ?? listMemberUsernames(db, member.id)[0] ?? '';
       if (!username) {
         skipped.push({ member_id: member.id, display_name: member.display_name, reason: '缺少登录名/用户名别名' });
         continue;
@@ -191,16 +199,31 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
     }
     const body = (req.body ?? {}) as Record<string, unknown>;
     try {
-      const user = updateWebUser(db, id, {
-        role: body.role,
-        disabled: body.disabled,
-        password: body.password,
-        memberId: body.member_id,
-        scope: body.scope,
-        mustChangePassword: body.must_change_password,
-        expiresAt: body.expires_at,
-      });
-      res.json({ user });
+      const result = db.transaction(() => {
+        const user = updateWebUser(db, id, {
+          role: body.role,
+          disabled: body.disabled,
+          password: body.password,
+          memberId: body.member_id,
+          scope: body.scope,
+          mustChangePassword: body.must_change_password,
+          expiresAt: body.expires_at,
+        });
+        const memberId = user.member_id ?? null;
+        const conflicts: string[] = [];
+        if (memberId !== null) {
+          if (body.display_name !== undefined) updateMember(db, memberId, { displayName: body.display_name });
+          const names = body.server_usernames ?? body.server_username;
+          if (names !== undefined) conflicts.push(...addUsernameAliases(db, memberId, names).conflicts);
+        }
+        reconcileMemberLinks(db);
+        return {
+          user,
+          usernames: memberId === null ? [] : listMemberUsernames(db, memberId),
+          conflicts: Array.from(new Set(conflicts)),
+        };
+      })();
+      res.json(result);
     } catch (error) {
       if (!sendError(res, error)) throw error;
     }

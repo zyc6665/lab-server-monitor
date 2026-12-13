@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { authLabel, cleanSection, getPath, hostPayload, monitorBadge, setPath, silenceScopeLabel } from '../src/renderer/views/SettingsView2';
-import { linkStatusLabel, linkStatusTone, roleLabel } from '../src/renderer/views/AccessView';
+import { linkStatusLabel, linkStatusTone, parseServerNames, roleLabel } from '../src/renderer/views/AccessView';
 
 describe('fleet settings helpers', () => {
   it('labels ssh auth types', () => {
@@ -60,5 +60,12 @@ describe('access helpers', () => {
     expect(linkStatusTone('conflict')).toBe('danger');
     expect(linkStatusTone('confirmed')).toBe('ok');
     expect(linkStatusTone('ignored')).toBe('muted');
+  });
+
+  it('splits server login names typed with Chinese or ASCII separators', () => {
+    expect(parseServerNames('zhangs、lisi')).toEqual(['zhangs', 'lisi']);
+    expect(parseServerNames('zhangs, lisi；wangwu')).toEqual(['zhangs', 'lisi', 'wangwu']);
+    expect(parseServerNames(' zhangs  zhangs ')).toEqual(['zhangs']);
+    expect(parseServerNames('')).toEqual([]);
   });
 });

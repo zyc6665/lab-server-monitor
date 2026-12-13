@@ -137,6 +137,62 @@ describe('member management', () => {
     ]);
   });
 
+  it('keeps the Chinese name apart from the server logins and matches them right away', async () => {
+    const { db, app, cookie } = build();
+    db.prepare(
+      `INSERT INTO host_user_snapshot (host_name, username, uid, gid, shell, collected_at)
+       VALUES ('gpu01', 'zhangs', 1001, 1001, '/bin/bash', datetime('now'))`,
+    ).run();
+    const res = await request(app)
+      .post('/api/access/users')
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({
+        username: 'zhangsan',
+        password: 'correcthorse',
+        role: 'viewer',
+        display_name: '张三',
+        server_usernames: 'zhangs、zsan',
+      });
+    expect(res.status).toBe(201);
+    expect(res.body.usernames).toEqual(['zhangsan', 'zhangs', 'zsan']);
+    const members = await request(app).get('/api/access/members').set('Cookie', cookie);
+    expect(members.body.members[0]).toMatchObject({
+      display_name: '张三',
+      login_username: 'zhangsan',
+      usernames: ['zhangsan', 'zhangs', 'zsan'],
+      account_count: 1,
+    });
+    const links = await request(app).get('/api/access/links?status=auto').set('Cookie', cookie);
+    expect(links.body.links).toEqual([
+      expect.objectContaining({
+        host_name: 'gpu01', username: 'zhangs', status: 'auto', member_id: res.body.user.member_id,
+      }),
+    ]);
+  });
+
+  it('adds server logins to an existing account and reports names owned by others', async () => {
+    const { app, cookie } = build();
+    const first = await request(app)
+      .post('/api/access/users')
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({ username: 'zhangsan', password: 'correcthorse', role: 'viewer', display_name: '张三' });
+    await request(app)
+      .post('/api/access/users')
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({ username: 'lisi', password: 'correcthorse', role: 'viewer', display_name: '李四' });
+    const patched = await request(app)
+      .patch(`/api/access/users/${first.body.user.id}`)
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({ server_usernames: ['zhangs', 'lisi'] });
+    expect(patched.status).toBe(200);
+    expect(patched.body.usernames).toEqual(['zhangsan', 'zhangs']);
+    expect(patched.body.conflicts).toEqual(['lisi']);
+  });
+
   it('links a server account to a member and unlinks it', async () => {
     const { db, app, cookie } = build();
     const member = await request(app)

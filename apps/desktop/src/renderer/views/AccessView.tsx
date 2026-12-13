@@ -2,8 +2,9 @@
 import { useEffect, useState } from 'react';
 import { Card, EmptyRow, ErrorBanner, Loading, Pill } from '../components';
 import { fetchJson, postJson, sendJson } from '../bridge';
-import type { AccountLinkRow, ApiTokenRow, LifecycleRow, MemberRow, WebUserRow } from '../api-types';
+import type { AccountLinkRow, ApiTokenRow, LifecycleRow, MemberRow, UsersResponse, WebUserRow } from '../api-types';
 import { memberLabel, MembersTab } from './AccessMembers';
+import { AccountAdminDialog } from './AccountAdminDialog';
 import { BulkAccounts } from './BulkAccounts';
 
 type Tab = 'bulk' | 'accounts' | 'members' | 'links' | 'lifecycle' | 'tokens';
@@ -76,12 +77,19 @@ function useMembers(onError: (message: string) => void): MemberRow[] {
   return members;
 }
 
+/** Splits "zhangs, lisi" / "zhangs、lisi" into unique server login names. */
+export function parseServerNames(value: string): string[] {
+  return Array.from(new Set(value.split(/[,，;；、\s]+/).map((item) => item.trim()).filter(Boolean)));
+}
+
 function AccountsTab(props: { onError: (v: string | null) => void; onNotice: (v: string | null) => void }): React.JSX.Element {
   const [rows, setRows] = useState<WebUserRow[] | null>(null);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<WebUserRow | null>(null);
   const [disabled, setDisabled] = useState(false);
   const [username, setUsername] = useState('');
+  const [displayName, setDisplayName] = useState('');
+  const [serverNames, setServerNames] = useState('');
   const [secret, setSecret] = useState('');
   const [role, setRole] = useState('viewer');
   const [scope, setScope] = useState('self');
@@ -99,8 +107,11 @@ function AccountsTab(props: { onError: (v: string | null) => void; onNotice: (v:
   useEffect(load, []);
 
   function edit(row: WebUserRow | null): void {
+    const bound = members.find((item) => item.id === row?.member_id) ?? null;
     setEditing(row);
     setUsername(row?.username ?? '');
+    setDisplayName(bound?.display_name ?? '');
+    setServerNames((bound?.usernames ?? []).filter((name) => name !== row?.username).join('、'));
     setSecret('');
     setRole(row?.role ?? 'viewer');
     setScope(row?.scope ?? 'self');
@@ -116,14 +127,27 @@ function AccountsTab(props: { onError: (v: string | null) => void; onNotice: (v:
     setError('');
     props.onError(null);
     try {
-      const body: Record<string, unknown> = { role, scope, expires_at: expires || null, member_id: member ? Number(member) : null };
+      const names = parseServerNames(serverNames);
+      const body: Record<string, unknown> = {
+        role,
+        scope,
+        expires_at: expires || null,
+        member_id: member ? Number(member) : null,
+        display_name: displayName.trim() || username.trim(),
+        server_usernames: names,
+      };
       if (secret) body['pass' + 'word'] = secret;
+      let conflicts: string[] = [];
       if (editing) {
-        await sendJson('PATCH', '/api/access/users/' + editing.id, { ...body, disabled });
+        const saved = await sendJson<{ conflicts?: string[] }>('PATCH', '/api/access/users/' + editing.id, { ...body, disabled });
+        conflicts = saved?.conflicts ?? [];
       } else {
-        await postJson('/api/access/users', { ...body, username: username.trim() });
+        const saved = await postJson<{ conflicts?: string[] }>('/api/access/users', { ...body, username: username.trim() });
+        conflicts = saved?.conflicts ?? [];
+        setMember('');
       }
-      props.onNotice('已保存平台账号 ' + username.trim());
+      const warn = conflicts.length > 0 ? `；以下用户名已被其他成员占用，未写入：${conflicts.join('、')}` : '';
+      props.onNotice('已保存平台账号 ' + (displayName.trim() || username.trim()) + warn);
       setOpen(false); setSecret(''); load();
     } catch (cause) { setError((cause as Error).message); } finally { setBusy(false); }
   }
@@ -145,19 +169,24 @@ function AccountsTab(props: { onError: (v: string | null) => void; onNotice: (v:
         action={<button type="button" className="btn-primary" onClick={() => edit(null)}>新建账号</button>}>
         <div className="table-scroll">
           <table className="data-table">
-            <thead><tr><th>账号</th><th>角色</th><th>范围</th><th>成员</th><th>状态</th><th>最后登录</th><th>操作</th></tr></thead>
+            <thead><tr><th>登录名</th><th>姓名</th><th>服务器用户名</th><th>角色</th><th>范围</th><th>状态</th><th>最后登录</th><th>操作</th></tr></thead>
             <tbody>
-              {rows.map((row) => (
-                <tr key={row.id}>
-                  <td>{row.username}{row.expires_at && <span className="cell-note">{row.expires_at} 到期</span>}</td>
-                  <td>{roleLabel(row.role)}</td>
-                  <td>{row.scope === 'self' ? '本人主机' : '全部'}</td>
-                  <td>{members.find(m => m.id === row.member_id)?.display_name ?? row.member_id ?? '—'}</td>
-                  <td>{row.disabled ? <Pill text="已停用" tone="danger" /> : <Pill text="正常" tone="ok" />}</td>
-                  <td>{row.last_login_at ?? '—'}</td>
-                  <td className="cell-actions"><button className="btn-link" onClick={() => edit(row)}>编辑</button><button type="button" className="btn-link btn-link-danger" onClick={() => void remove(row)}>删除</button></td>
-                </tr>
-              ))}
+              {rows.map((row) => {
+                const bound = members.find((item) => item.id === row.member_id) ?? null;
+                const names = (bound?.usernames ?? []).filter((name) => name !== row.username);
+                return (
+                  <tr key={row.id}>
+                    <td>{row.username}{row.expires_at && <span className="cell-note">{row.expires_at} 到期</span>}</td>
+                    <td>{bound?.display_name ?? '—'}</td>
+                    <td>{names.length > 0 ? names.join('、') : '—'}</td>
+                    <td>{roleLabel(row.role)}</td>
+                    <td>{row.scope === 'self' ? '本人主机' : '全部'}</td>
+                    <td>{row.disabled ? <Pill text="已停用" tone="danger" /> : <Pill text="正常" tone="ok" />}</td>
+                    <td>{row.last_login_at ?? '—'}</td>
+                    <td className="cell-actions"><button className="btn-link" onClick={() => edit(row)}>编辑</button><button type="button" className="btn-link btn-link-danger" onClick={() => void remove(row)}>删除</button></td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -167,7 +196,13 @@ function AccountsTab(props: { onError: (v: string | null) => void; onNotice: (v:
           <div className="modal">
             <div className="modal-head"><h2>{editing ? '编辑平台账号' : '新建平台账号'}</h2><button type="button" className="btn-link" disabled={busy} onClick={() => { setOpen(false); setSecret(''); }}>关闭</button></div>
             <div className="form-grid">
-              <label className="field"><span>账号名</span><input className="text-input" readOnly={!!editing} value={username} onChange={(e) => setUsername(e.target.value)} /></label>
+              <label className="field"><span>登录名（平台登录用）</span>
+                <input className="text-input" readOnly={!!editing} placeholder="如 zhangsan" value={username} onChange={(e) => setUsername(e.target.value)} /></label>
+              <label className="field"><span>姓名（中文）</span>
+                <input className="text-input" placeholder="如 张三" value={displayName} onChange={(e) => setDisplayName(e.target.value)} /></label>
+              <label className="field"><span>服务器用户名</span>
+                <input className="text-input" placeholder="如 zhangs、lisi；多个用顿号或逗号分隔"
+                  value={serverNames} onChange={(e) => setServerNames(e.target.value)} /></label>
               <label className="field"><span>{editing ? '新密码（留空保留）' : '初始密码'}</span><input className="text-input" type={'pass' + 'word'} value={secret} onChange={(e) => setSecret(e.target.value)} /></label>
               <label className="field"><span>角色</span>
                 <select className="text-input" value={role} onChange={e => { setRole(e.target.value); setScope(e.target.value === 'viewer' ? 'self' : 'all'); }}>
@@ -177,13 +212,21 @@ function AccountsTab(props: { onError: (v: string | null) => void; onNotice: (v:
                 <option value="self">本人主机</option><option value="all">全部主机</option>
               </select></label>
               <label className="field">到期日（可选）<input className="text-input" type="date" value={expires} onChange={e => setExpires(e.target.value)} /></label>
-              <label className="field">绑定成员<select value={member} onChange={e => setMember(e.target.value)}>
+              <label className="field">绑定成员<select value={member} onChange={e => {
+                setMember(e.target.value);
+                const picked = members.find((item) => String(item.id) === e.target.value);
+                if (picked) {
+                  setDisplayName(picked.display_name);
+                  setServerNames((picked.usernames ?? []).filter((name) => name !== username).join('、'));
+                }
+              }}>
                 <option value="">{editing ? '解除绑定' : '自动创建新成员'}</option>
                 {members.filter(m => m.id === editing?.member_id || (!m.login_username && m.status === 'active')).map(m =>
                   <option key={m.id} value={m.id}>{memberLabel(m)}</option>)}
               </select></label>
               {editing && <label className="check-inline"><input type="checkbox" checked={disabled} onChange={e => setDisabled(e.target.checked)} />停用平台登录</label>}
             </div>
+            <p className="muted small">登录名用于平台登录；姓名用于显示；服务器用户名用于匹配各主机上的 Linux 账号，创建后会自动匹配一次。</p>
             {error && <ErrorBanner message={error} />}
             <div className="modal-actions">
               <button className="btn-secondary" disabled={busy} onClick={() => { setOpen(false); setSecret(''); }}>取消</button>
@@ -205,6 +248,17 @@ function LinksTab(props: { onError: (v: string | null) => void; onNotice: (v: st
   const [memberId, setMemberId] = useState('');
   const [busy, setBusy] = useState(false);
   const [bindError, setBindError] = useState('');
+  const [fleet, setFleet] = useState<UsersResponse | null>(null);
+  const [provision, setProvision] = useState<{ host: string; account: string } | null>(null);
+
+  function openProvision(row: AccountLinkRow): void {
+    if (!fleet) {
+      fetchJson<UsersResponse>('/api/users')
+        .then((payload) => setFleet(payload))
+        .catch((cause: unknown) => props.onError(cause instanceof Error ? cause.message : '读取主机清单失败'));
+    }
+    setProvision({ host: row.host_name, account: row.username });
+  }
 
   async function bind(): Promise<void> {
     if (!target || !memberId) return;
@@ -263,6 +317,9 @@ function LinksTab(props: { onError: (v: string | null) => void; onNotice: (v: st
                   <td>{row.source ?? '—'}</td><td>{row.last_seen_at ?? '—'}</td>
                   <td className="cell-actions">
                     <button className="btn-link" onClick={() => { setTarget(row); setMemberId(''); setBindError(''); }}>绑定成员</button>
+                    {row.status === 'unmatched' || row.status === 'conflict' ? (
+                      <button type="button" className="btn-link" onClick={() => openProvision(row)}>创建服务器账号</button>
+                    ) : null}
                     {row.status !== 'ignored' ? <button type="button" className="btn-link" onClick={() => void act('/api/access/links/ignore', row, '已忽略')}>忽略</button> : null}
                     {row.status !== 'unmatched' ? <button type="button" className="btn-link" onClick={() => void act('/api/access/links/unlink', row, '已解除')}>解除</button> : null}
                   </td>
@@ -285,6 +342,25 @@ function LinksTab(props: { onError: (v: string | null) => void; onNotice: (v: st
           <button className="btn-primary" disabled={!memberId || busy} onClick={() => void bind()}>确认绑定</button>
         </div>
       </div></div>}
+      {provision ? (
+        fleet ? <AccountAdminDialog
+          hosts={fleet.hosts ?? []}
+          writeEnabled={fleet.write_enabled === true}
+          initialHost={provision.host}
+          initialAccount={provision.account}
+          initialOperation="create"
+          onClose={() => setProvision(null)}
+          onDone={(message) => {
+            props.onNotice(message + ' · 账号创建后，下一次主机扫描会自动完成匹配');
+            setProvision(null);
+            load();
+          }}
+        /> : <div className="modal-backdrop" role="dialog"><div className="modal">
+          <div className="modal-head"><h2>创建服务器账号 · {provision.host} / {provision.account}</h2></div>
+          <Loading text="正在读取主机清单…" />
+          <div className="modal-actions"><button className="btn-secondary" onClick={() => setProvision(null)}>取消</button></div>
+        </div></div>
+      ) : null}
     </Card>
   );
 }
