@@ -3,6 +3,29 @@
 服务端支持两种部署方式：Docker Compose（推荐）和 systemd。两种方式都使用
 `apps/server/dist/main.cjs --serve`，数据目录必须持久化。
 
+生产部署默认启用 `SERVERMONITOR_API_ONLY=1`：服务端只提供 `/api/*`、健康检查和
+`/metrics`，浏览器访问 `/`、`/login` 等页面统一返回 JSON 404，不再提供网页版。
+nginx 仍然保留，用于 HTTPS/TLS、SSE 和反向代理。
+
+首次初始化也走 JSON API（远程初始化需先设置 `SERVERMONITOR_SETUP_TOKEN`）：
+
+```bash
+curl -k -X POST https://<服务器>:18443/api/setup \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"<至少8位密码>","confirm":"<至少8位密码>","setup_token":"<SERVERMONITOR_SETUP_TOKEN>"}'
+```
+
+桌面客户端随后通过 `POST /api/auth/login` 登录。
+
+也可以在容器内直接创建管理员，不依赖 HTTP 初始化：
+
+```bash
+docker compose exec -e SERVERMONITOR_ADMIN_PASSWORD='<至少8位密码>' \
+  servermonitor node /app/dist/main.cjs --init-admin --data-dir /data --username admin
+```
+
+若只是开发调试需要临时恢复旧网页版，可显式设置 `SERVERMONITOR_API_ONLY=0`。
+
 ## Docker Compose
 
 ```bash
@@ -13,8 +36,9 @@ docker compose up -d
 docker compose logs -f servermonitor
 ```
 
-- 访问入口：`https://<服务器>:18443`。证书是自签名的，浏览器和桌面客户端首次
-  连接会提示不受信任，确认继续即可；换成正式证书的方法见下。
+- API 入口：`https://<服务器>:18443/api`。证书是自签名的，桌面客户端首次
+  连接会提示不受信任，确认继续即可；换成正式证书的方法见下。浏览器访问
+  `https://<服务器>:18443/` 只会得到 JSON 404，这是纯 API 模式的预期行为。
 - `http://<服务器>:18080` 只做 308 跳转到 `https://<服务器>:18443`。
 - 应用容器只发布到 `127.0.0.1:8080`，局域网不能直接访问明文端口；TLS 由
   `nginx` 服务（`deploy/nginx/servermonitor.conf`）终结。不与其他组共用的
@@ -23,10 +47,10 @@ docker compose logs -f servermonitor
   `.gitignore` 忽略。有 DNS 域名后改用正式证书（把证书放到同一路径即可），
   并在 `servermonitor.conf` 中打开 HSTS。
 - 数据目录：`deploy/data`（SQLite、`secrets.key`、配置、备份）。
-- 首次初始化：默认只允许本机访问 `/setup`。在服务器上用 SSH 隧道访问
-  `https://127.0.0.1:18443/setup`，或在 `deploy/.env` 设置
-  `SERVERMONITOR_SETUP_TOKEN=<随机字符串>` 后访问
-  `https://<服务器>:18443/setup?token=<随机字符串>`。
+- 首次初始化：默认只允许本机访问 `POST /api/setup`。在服务器上直接请求
+  `http://127.0.0.1:8080/api/setup`，或在 `deploy/.env` 设置
+  `SERVERMONITOR_SETUP_TOKEN=<随机字符串>` 后通过
+  `https://<服务器>:18443/api/setup` 提交 JSON（`setup_token` 放在请求体内）。
 - 健康检查：`/healthz` 只检查进程；`/readyz` 检查数据库、schema 和目录可写。
 - 升级前备份：
 

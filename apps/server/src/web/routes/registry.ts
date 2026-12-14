@@ -38,6 +38,11 @@ export const ENDPOINTS = {
   login: '/login',
   login_submit: '/login',
   logout: '/logout',
+  api_setup: '/api/setup',
+  api_setup_status: '/api/setup/status',
+  api_version: '/api/version',
+  api_auth_login: '/api/auth/login',
+  api_auth_logout: '/api/auth/logout',
   api_change_password: '/api/settings/password',
 
   // --- overview ------------------------------------------------------------

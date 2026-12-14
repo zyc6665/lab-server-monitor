@@ -3,7 +3,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { ServerSession, extractErrorText, loginErrorMessage } from '../src/main/server-session';
+import { ServerSession, extractErrorText, extractJsonError, loginErrorMessage } from '../src/main/server-session';
 
 const servers: Server[] = [];
 
@@ -14,14 +14,27 @@ async function fakeServer(): Promise<{ baseUrl: string; state: { csrf: string[] 
     req.on('data', (chunk: Buffer) => chunks.push(chunk));
     req.on('end', () => {
       const body = Buffer.concat(chunks).toString('utf8');
-      if (req.method === 'POST' && req.url === '/login') {
-        if (body.endsWith('=right')) {
-          res.writeHead(302, { location: '/', 'set-cookie': 'session=s1; Path=/; HttpOnly' });
-          res.end();
+      if (req.method === 'GET' && req.url === '/api/version') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end('{"name":"servermonitor","version":"0.11.0","api_only":true}');
+        return;
+      }
+      if (req.method === 'POST' && req.url === '/api/auth/login') {
+        if (body.includes('"right"')) {
+          res.writeHead(200, {
+            'content-type': 'application/json',
+            'set-cookie': 'session=s1; Path=/; HttpOnly',
+          });
+          res.end('{"ok":true}');
           return;
         }
-        res.writeHead(401, { 'content-type': 'text/html' });
-        res.end('<html><p class="error">用户名或密码错误</p></html>');
+        res.writeHead(401, { 'content-type': 'application/json' });
+        res.end('{"error":"invalid_credentials","message":"用户名或密码错误"}');
+        return;
+      }
+      if (req.method === 'POST' && req.url === '/api/auth/logout') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end('{"ok":true}');
         return;
       }
       if (req.method === 'GET' && req.url === '/') {
@@ -70,16 +83,20 @@ afterEach(async () => {
 });
 
 describe('loginErrorMessage', () => {
-  it('maps statuses to messages and prefers the rendered error text', () => {
+  it('maps statuses to messages and prefers JSON or rendered error text', () => {
     expect(loginErrorMessage(0, '')).toContain('无法连接');
     expect(loginErrorMessage(429, '')).toContain('过于频繁');
+    expect(loginErrorMessage(428, '{"error":"setup_required"}')).toContain('尚未初始化');
+    expect(loginErrorMessage(401, '{"error":"invalid_credentials","message":"账号已停用"}')).toBe('账号已停用');
     expect(loginErrorMessage(401, '<p class="error">账号已停用</p>')).toBe('账号已停用');
     expect(loginErrorMessage(500, '')).toContain('HTTP 500');
   });
 });
 
-describe('extractErrorText', () => {
-  it('strips tags and ignores unrelated markup', () => {
+describe('extractJsonError / extractErrorText', () => {
+  it('reads JSON messages and strips legacy HTML error markup', () => {
+    expect(extractJsonError('{"message":"用户名或密码错误"}')).toBe('用户名或密码错误');
+    expect(extractJsonError('not json')).toBeNull();
     expect(extractErrorText('<p class="error">用户名或密码错误</p>')).toBe('用户名或密码错误');
     expect(extractErrorText('<p>ok</p>')).toBeNull();
   });

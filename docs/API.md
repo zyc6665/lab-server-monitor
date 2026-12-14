@@ -3,14 +3,19 @@
 > 自动生成，请勿手工编辑。运行 `pnpm --filter servermonitor-backend run api:doc` 重新生成。
 > 端点注册表来源：`apps/server/src/web/routes/registry.ts`。
 
-- API 端点：119 个
-- 页面路由：23 个
-- 运行时可通过 `GET /api/system/endpoints` 获取 JSON 版本。
+- API 端点：130 个
+- 页面路由：23 个（仅 `SERVERMONITOR_API_ONLY=0` 兼容模式提供；生产默认纯 API 模式会返回 JSON 404）
+- 运行时可通过 `GET /api/system/endpoints` 获取 JSON 版本，`GET /api/version` 可在登录前检查服务端版本。
 
 ## API 端点
 
 | 名称 | 路径 |
 | --- | --- |
+| `api_setup` | `/api/setup` |
+| `api_setup_status` | `/api/setup/status` |
+| `api_version` | `/api/version` |
+| `api_auth_login` | `/api/auth/login` |
+| `api_auth_logout` | `/api/auth/logout` |
 | `api_change_password` | `/api/settings/password` |
 | `api_operations` | `/api/operations` |
 | `api_overview` | `/api/overview` |
@@ -23,6 +28,8 @@
 | `api_my_profile` | `/api/my/profile` |
 | `api_my_change_password` | `/api/my/password` |
 | `api_my_export` | `/api/my/export` |
+| `api_my_links` | `/api/my/links` |
+| `api_my_link_requests` | `/api/my/link-requests` |
 | `api_alerts` | `/api/alerts` |
 | `api_alert_detail` | `/api/alerts/{alert_id}` |
 | `api_alert_context` | `/api/alerts/{alert_id}/context` |
@@ -40,6 +47,7 @@
 | `api_host` | `/api/host/{name}` |
 | `api_host_report` | `/api/host/{name}/report` |
 | `api_host_history` | `/api/host/{name}/history` |
+| `api_disk_health` | `/api/disk-health/summary` |
 | `api_disk_health_history` | `/api/disk-health/history` |
 | `api_host_collection_status` | `/api/settings/hosts/collection-status` |
 | `api_list_hosts` | `/api/settings/hosts` |
@@ -84,6 +92,9 @@
 | `api_access_member_aliases` | `/api/access/members/{member_id}/aliases` |
 | `api_access_member_alias` | `/api/access/members/{member_id}/aliases/{alias_id}` |
 | `api_access_links` | `/api/access/links` |
+| `api_access_link_requests` | `/api/access/link-requests` |
+| `api_access_link_request_approve` | `/api/access/link-requests/{request_id}/approve` |
+| `api_access_link_request_reject` | `/api/access/link-requests/{request_id}/reject` |
 | `api_access_link_ignore` | `/api/access/links/ignore` |
 | `api_access_link_unlink` | `/api/access/links/unlink` |
 | `api_access_links_reconcile` | `/api/access/links/reconcile` |
@@ -131,7 +142,7 @@
 | `ssh_terminal_close` | `/api/ssh/sessions/{session_id}` |
 | `ssh_terminal_stream` | `/api/ssh/sessions/{session_id}/stream` |
 
-## 页面路由
+## 页面路由（兼容模式）
 
 | 名称 | 路径 |
 | --- | --- |

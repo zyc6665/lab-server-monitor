@@ -54,6 +54,8 @@ export interface StartServerOptions {
   db?: SqliteDatabase;
   /** Optional resolved runtime config; required alongside {@link db}. */
   config?: AppConfig;
+  /** Pure API mode: no browser pages or static assets. */
+  apiOnly?: boolean;
   /**
    * Whether to start the background task scheduler once the full app is
    * composed. Defaults to `true` outside the test environment and `false`
@@ -67,6 +69,16 @@ export interface StartServerOptions {
 /** True when running under the Vitest test runner. */
 function isTestEnvironment(): boolean {
   return process.env['NODE_ENV'] === 'test' || process.env['VITEST'] !== undefined;
+}
+
+/**
+ * `--serve` is a production server, so it defaults to pure API mode unless the
+ * operator explicitly sets `SERVERMONITOR_API_ONLY=0` (the legacy browser UI
+ * remains available for local development and compatibility tests).
+ */
+function apiOnlyForServe(): boolean {
+  const raw = (process.env['SERVERMONITOR_API_ONLY'] ?? '').trim().toLowerCase();
+  return !(raw === '0' || raw === 'false' || raw === 'no' || raw === 'off');
 }
 
 export interface StartedServer {
@@ -143,6 +155,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Starte
       app = createServerApp({
         db: opts.db,
         config: opts.config,
+        apiOnly: opts.apiOnly,
         deps: schedulerForTasks ? { tasks: { scheduler: schedulerForTasks } } : undefined,
         eventBus,
       });
@@ -254,6 +267,99 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Starte
     }
     eventBus.close();
     throw err;
+  }
+}
+
+/** Reads `--name value` or `--name=value` from the process arguments. */
+function argValue(name: string): string | undefined {
+  const argv = process.argv;
+  const eq = `${name}=`;
+  for (let index = 0; index < argv.length; index += 1) {
+    const token = argv[index];
+    if (token === name) {
+      return argv[index + 1];
+    }
+    if (token.startsWith(eq)) {
+      return token.slice(eq.length);
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Non-interactive first-run admin creation for API-only deployments.
+ *
+ * Usage:
+ *   SERVERMONITOR_ADMIN_PASSWORD=... node dist/main.cjs --init-admin \
+ *     --data-dir /var/lib/servermonitor [--username admin]
+ *
+ * The password is read from the environment (preferred) or `--password`.
+ */
+async function runInitAdminCli(): Promise<void> {
+  const { resolveRuntimePaths, resolveLegacyCandidates, firstRunImport, migrateWithBackup } =
+    await import('./runtime/first-run');
+  const { openDatabase } = await import('./storage/db');
+  const { initSchema } = await import('./storage/schema');
+  const { configureSecretFallback, isDpapiPlatformSupported } = await import('./storage/dpapi');
+  const { resolveSecretKey } = await import('./storage/secret-key');
+  const { assertPortableSecretsDecryptable } = await import('./storage/secret-validation');
+
+  const resolved = resolveRuntimePaths(process.argv, process.env);
+  await mkdir(resolved.dataDir, { recursive: true });
+
+  let secretKey = resolveSecretKey({
+    dataDir: resolved.dataDir,
+    env: process.env,
+    create: false,
+  }).key;
+  if (secretKey !== null) {
+    configureSecretFallback(secretKey);
+  }
+
+  await firstRunImport({
+    dataDir: resolved.dataDir,
+    dbPath: resolved.dbPath,
+    legacyDbCandidates: resolved.importLegacy
+      ? resolveLegacyCandidates(resolved.dataDir, process.env)
+      : [],
+    configSeedPath: resolved.configSeedPath,
+    env: process.env,
+  });
+
+  const db = openDatabase(resolved.dbPath);
+  try {
+    await migrateWithBackup(resolved.dbPath, db);
+    initSchema(db);
+    const scan = assertPortableSecretsDecryptable(db, secretKey);
+    if (secretKey === null && scan.portable === 0) {
+      const explicitKey = Boolean(
+        process.env['SERVERMONITOR_SECRET_KEY']?.trim()
+          || process.env['SERVERMONITOR_SECRET_KEY_FILE']?.trim(),
+      );
+      if (!isDpapiPlatformSupported() || explicitKey) {
+        const created = resolveSecretKey({
+          dataDir: resolved.dataDir,
+          env: process.env,
+          create: true,
+        });
+        secretKey = created.key;
+        if (secretKey !== null) {
+          configureSecretFallback(secretKey);
+          console.log(`[secrets] created portable secret key at ${created.path}`);
+        }
+      }
+    }
+
+    const username = argValue('--username') || process.env['SERVERMONITOR_ADMIN_USERNAME'] || 'admin';
+    const adminPassword = argValue('--password') || process.env['SERVERMONITOR_ADMIN_PASSWORD'];
+    if (!adminPassword || adminPassword.length < 8) {
+      throw new Error('管理员密码至少 8 位；请设置 SERVERMONITOR_ADMIN_PASSWORD 或使用 --password');
+    }
+    const { setAdminPassword } = await import('./web/routes/auth');
+    setAdminPassword(db, { current: null, newPassword: adminPassword, username });
+    console.log(`[init-admin] created administrator ${username}`);
+  } finally {
+    db.close();
   }
 }
 
@@ -376,6 +482,8 @@ async function runBootstrapCli(): Promise<void> {
       runtimePath: resolved.runtimePath,
       db,
       config,
+      // Headless `--serve` deployments are API-only unless explicitly opted out.
+      apiOnly: resolved.serve ? apiOnlyForServe() : false,
     });
   } catch (err) {
     try {
@@ -443,7 +551,14 @@ if (require.main === module) {
         serveEnv === 'yes' ||
         serveEnv === 'on'));
 
-  if (wantsBootstrap) {
+  const wantsInitAdmin = process.argv.some((token) => token === '--init-admin');
+
+  if (wantsInitAdmin) {
+    runInitAdminCli().catch((err) => {
+      console.error('[init-admin] failed:', err);
+      process.exitCode = 1;
+    });
+  } else if (wantsBootstrap) {
     runBootstrapCli().catch((err) => {
       console.error('[server] startup failed:', err);
       process.exitCode = 1;

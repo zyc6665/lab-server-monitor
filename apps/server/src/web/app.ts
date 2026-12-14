@@ -27,6 +27,7 @@ import { setupGuard } from './middleware/setup-guard';
 import { apiTokenAuth } from './middleware/api-token';
 import { csrf } from './middleware/csrf';
 import { auth } from './middleware/auth';
+import { isApiRequest } from './middleware/paths';
 import { validateSessionUser } from '../auth/session';
 import { registerOpsMiddleware } from './ops-middleware';
 import { usermode, type ViewMode } from './middleware/usermode';
@@ -65,6 +66,12 @@ export interface CreateWebAppOptions {
   mountStatic?: boolean;
   /** Disable response compression (tests that assert raw bodies). */
   disableCompression?: boolean;
+  /**
+   * Pure API mode: only `/healthz`, `/readyz`, `/metrics` and `/api/*` are
+   * reachable. Every browser page and static asset returns a JSON 404.
+   * Defaults to `SERVERMONITOR_API_ONLY` when the option is omitted.
+   */
+  apiOnly?: boolean;
 }
 
 /** Values resolved from the DB that drive the gate chain. */
@@ -113,6 +120,7 @@ export function createWebApp(options: CreateWebAppOptions): Express {
   const { db, config, services, registerRoutes } = options;
   const resolved = resolveWebSettings(db);
   const secureCookie = parseEnvFlag(process.env['SERVERMONITOR_COOKIE_SECURE']);
+  const apiOnly = options.apiOnly ?? parseEnvFlag(process.env['SERVERMONITOR_API_ONLY']);
 
   const session = new SessionManager({
     secret: resolveSessionSecret(db),
@@ -139,6 +147,18 @@ export function createWebApp(options: CreateWebAppOptions): Express {
   // deliberately minimal to avoid leaking host/task data.
   app.get('/healthz', (_req, res) => {
     res.status(200).json({ status: 'ok' });
+  });
+
+  // Public capability probe used by the native client before login. It stays
+  // available during first-run setup so an outdated client can explain that it
+  // needs a newer server instead of showing a generic login failure.
+  app.get('/api/version', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      name: 'servermonitor',
+      version: config?.appVersion ?? '0.0.0',
+      api_only: apiOnly,
+    });
   });
 
   // Readiness is deliberately separate from liveness: a container/systemd
@@ -187,6 +207,23 @@ export function createWebApp(options: CreateWebAppOptions): Express {
     res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'not_ready', checks });
   });
 
+  // Pure API deployments have no browser UI at all. This guard runs before the
+  // setup/auth gates so a browser request can never be redirected into a login
+  // or setup page that does not exist. Health, metrics and API stay available.
+  if (apiOnly) {
+    app.use((req, res, next) => {
+      if (
+        isApiRequest(req.path)
+        || req.path === '/healthz'
+        || req.path === '/readyz'
+        || req.path === '/metrics'
+      ) {
+        return next();
+      }
+      res.status(404).json({ error: 'not_found' });
+    });
+  }
+
   // Body parsing must precede CSRF (it reads the `_csrf` form field).
   app.use(express.json());
   app.use(express.urlencoded({ extended: false }));
@@ -220,8 +257,9 @@ export function createWebApp(options: CreateWebAppOptions): Express {
   app.use(scopeGate());
   app.use(roleGate(db, { mode: resolved.mode }));
 
-  // Read-only static assets (reused from the Flask app).
-  if (options.mountStatic !== false) {
+  // Read-only static assets (reused from the Flask app). API-only mode never
+  // needs them because no page is rendered.
+  if (!apiOnly && options.mountStatic !== false) {
     app.use('/static', express.static(options.staticDir ?? defaultStaticDir(), {
       fallthrough: true,
       maxAge: '1y',

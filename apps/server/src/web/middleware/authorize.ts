@@ -22,6 +22,11 @@ const EXEMPT_PATHS = new Set([
   '/login',
   '/logout',
   '/setup',
+  '/api/setup',
+  '/api/setup/status',
+  '/api/version',
+  '/api/auth/login',
+  '/api/auth/logout',
   '/api/settings/password',
   '/api/my/password',
   '/api/my/profile',
@@ -249,6 +254,9 @@ export function scopeGate(): RequestHandler {
       || path === '/login'
       || path === '/logout'
       || path === '/api/settings/password'
+      || path === '/api/setup'
+      || path === '/api/setup/status'
+      || path === '/api/version'
       || path === '/api/settings/hosts/collection-status'
       || path === '/api/settings/silences'
       || path === '/api/runtime'

@@ -5,7 +5,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: lab-server-monitor:0.10.4
+    image: lab-server-monitor:0.11.0
     restart: unless-stopped
     # Reachable only through nginx and from the host itself; the LAN never
     # talks to the plaintext port.
@@ -13,6 +13,8 @@ services:
       - "127.0.0.1:8080:8080"
     environment:
       SERVERMONITOR_DATA_DIR: /data
+      # Production is a pure API server: no browser pages or static assets.
+      SERVERMONITOR_API_ONLY: "1"
       # nginx is the only client, and it forwards X-Forwarded-Proto.
       SERVERMONITOR_TRUST_PROXY: 127.0.0.1
       SERVERMONITOR_COOKIE_SECURE: "1"

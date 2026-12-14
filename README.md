@@ -2,7 +2,7 @@
 
 ServerMonitor 是面向实验室服务器集群的监控与巡检工具：通过 SSH 采集 Linux 主机的 CPU、内存、磁盘、GPU、用户、Slurm 队列等状态，提供告警、容量预测、审计、报表和桌面客户端。
 
-当前版本 **0.9.2**。桌面客户端已改为**纯远程客户端**：它不启动本地后端、不创建本地业务数据库，只连接实验室中心服务端。
+当前版本 **0.11.0**。桌面客户端已改为**纯远程客户端**：它不启动本地后端、不创建本地业务数据库，只连接实验室中心服务端。生产服务端默认启用 **纯 API 模式**（`SERVERMONITOR_API_ONLY=1`），不再提供浏览器页面，只保留 `/api/*`、`/healthz`、`/readyz` 和 `/metrics`。
 
 ## 目标架构
 
@@ -84,7 +84,7 @@ pnpm --dir apps/desktop build:main
 pnpm --dir apps/desktop start
 ```
 
-首次启动会弹出“连接中心服务器”窗口，填写服务端地址（如 `http://192.168.1.10:8080`）。连接成功后由服务端完成 `/setup` 管理员初始化，再在「设置 → 主机与 SSH」添加服务器。
+首次启动会弹出“连接中心服务器”窗口，填写服务端地址（如 `http://192.168.1.10:8080`）。服务端需先通过 `POST /api/setup` 完成管理员初始化（或由已有管理员创建账号），随后在「设置 → 主机与 SSH」添加服务器。
 
 ### 无界面服务端
 
@@ -100,14 +100,23 @@ node dist/main.cjs --serve
 也可以使用 CLI：`node dist/main.cjs --serve --data-dir /var/lib/servermonitor --host 0.0.0.0 --port 8080`。
 `--serve` 默认使用持久化的「设置 → 系统」监听地址（默认 `0.0.0.0`）。服务端与桌面客户端是两个独立程序，客户端不再启动任何本地服务。
 
-首次初始化管理员时，`/setup` 默认只允许本机访问。若要在另一台机器上完成首次设置，先设置一次性令牌：
+首次初始化管理员时，`POST /api/setup` 默认只允许本机访问。若要在另一台机器上完成首次设置，先设置一次性令牌：
 
 ```bash
 SERVERMONITOR_SETUP_TOKEN=<随机长字符串> node dist/main.cjs --serve ...
-# 浏览器打开 https://<服务端>/setup?token=<随机长字符串>
+curl -k -X POST https://<服务端>:18443/api/setup \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"<至少8位密码>","confirm":"<至少8位密码>","setup_token":"<随机长字符串>"}'
 ```
 
 设置令牌后，本机与远程的首次设置请求都必须携带该令牌。设置 `SERVERMONITOR_TRUST_PROXY=loopback`（或 `1`/`true`）后，Express 才会信任反向代理传来的 `X-Forwarded-For`；默认不信任。由 HTTPS 反向代理提供服务时可再设置 `SERVERMONITOR_COOKIE_SECURE=1`，让会话 Cookie 只走 HTTPS。
+
+也可以在服务器本机直接创建管理员，不需要启动 HTTP 服务：
+
+```bash
+SERVERMONITOR_ADMIN_PASSWORD='<至少8位密码>' \
+  node dist/main.cjs --init-admin --data-dir /var/lib/servermonitor --username admin
+```
 
 ### 远程客户端模式
 
@@ -189,7 +198,7 @@ deploy/                   # Dockerfile、Compose、systemd unit 与部署说明
 - 数据库：SQLite（WAL），默认位于数据目录；生产环境必须定期备份。
 - 凭据：只保存在中心服务端。Linux 服务端使用 AES-256-GCM，密钥保存在 `<数据目录>/secrets.key`（权限 0600），必须和数据库一起备份。配置密钥后（`SERVERMONITOR_SECRET_KEY` base64/hex 或 `SERVERMONITOR_SECRET_KEY_FILE`），Windows 服务端上新写入的凭据也使用可迁移的 `SMENC1` 格式；旧 DPAPI 数据只能在 Windows 上读取。桌面客户端不保存业务凭据。
 - 传输：本项目定位为实验室内部工具，可信内网可直接 HTTP；跨网段访问或网络不完全可信时，应由反向代理提供 HTTPS，并设置 `SERVERMONITOR_TRUST_PROXY` 与 `SERVERMONITOR_COOKIE_SECURE=1`。不要把服务端直接暴露到公网。
-- 首次设置：`/setup` 默认仅本机可访问；远程初始化必须设置一次性 `SERVERMONITOR_SETUP_TOKEN`。启用 `SERVERMONITOR_TRUST_PROXY` 后，未设置令牌的 `/setup` 会拒绝带转发头的请求。
+- 首次设置：`POST /api/setup` 默认仅本机可访问；远程初始化必须设置一次性 `SERVERMONITOR_SETUP_TOKEN`，并在 JSON 请求体里携带 `setup_token`。启用 `SERVERMONITOR_TRUST_PROXY` 后，未携带令牌的请求会被拒绝。
 - 远程终端 / SFTP：仅已登录的 `admin` 账号可用，权限在服务端校验。
 - 敏感配置不进入仓库：`.env`、`config.yaml`、`secrets.key`、私钥和数据库文件均被 `.gitignore` 排除。
 - 安全问题请按 [SECURITY.md](SECURITY.md) 私下报告，不要公开提交可利用细节。

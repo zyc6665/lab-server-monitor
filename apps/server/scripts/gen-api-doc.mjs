@@ -32,14 +32,14 @@ const doc = `# HTTP API 文档
 > 端点注册表来源：\`apps/server/src/web/routes/registry.ts\`。
 
 - API 端点：${api.length} 个
-- 页面路由：${pages.length} 个
-- 运行时可通过 \`GET /api/system/endpoints\` 获取 JSON 版本。
+- 页面路由：${pages.length} 个（仅 \`SERVERMONITOR_API_ONLY=0\` 兼容模式提供；生产默认纯 API 模式会返回 JSON 404）
+- 运行时可通过 \`GET /api/system/endpoints\` 获取 JSON 版本，\`GET /api/version\` 可在登录前检查服务端版本。
 
 ## API 端点
 
 ${table(api)}
 
-## 页面路由
+## 页面路由（兼容模式）
 
 ${table(pages)}
 `;

@@ -6,8 +6,9 @@
  *   - `/api/*` -> `401 {error:"unauthorized"}`
  *   - pages    -> `302 Location: /login`
  *
- * `/login`, `/setup` and `/static/*` stay reachable so the bootstrap pages can
- * render. When auth is disabled the gate is a no-op (the oracle's legacy mode).
+ * `/login`, `/setup`, `/static/*` and the JSON auth/setup endpoints stay
+ * reachable so both the legacy pages and the native client can bootstrap.
+ * When auth is disabled the gate is a no-op (the oracle's legacy mode).
  */
 import type { RequestHandler } from 'express';
 
@@ -23,7 +24,16 @@ export interface AuthOptions {
 }
 
 /** Paths that must remain reachable before login. */
-export const AUTH_EXEMPT_PATHS: readonly string[] = ['/login', '/setup', '/metrics'];
+export const AUTH_EXEMPT_PATHS: readonly string[] = [
+  '/login',
+  '/setup',
+  '/metrics',
+  '/api/auth/login',
+  '/api/auth/logout',
+  '/api/setup',
+  '/api/setup/status',
+  '/api/version',
+];
 
 /** Builds the auth middleware bound to one session manager. */
 export function auth(session: SessionManager, options: AuthOptions): RequestHandler {

@@ -11,6 +11,7 @@ Group=servermonitor
 WorkingDirectory=/opt/servermonitor
 Environment=NODE_ENV=production
 Environment=SERVERMONITOR_DATA_DIR=/var/lib/servermonitor
+Environment=SERVERMONITOR_API_ONLY=1
 Environment=NODE_PATH=/opt/servermonitor/apps/server/dist/vendor/node_modules
 EnvironmentFile=-/etc/servermonitor/servermonitor.env
 ExecStart=/usr/bin/node /opt/servermonitor/apps/server/dist/main.cjs --serve

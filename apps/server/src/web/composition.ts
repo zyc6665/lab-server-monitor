@@ -109,6 +109,8 @@ export interface CreateServerAppOptions {
   staticDir?: string;
   /** Disable the static mount (tests that do not need it). */
   mountStatic?: boolean;
+  /** Pure API mode: no browser pages, static assets or redirects. */
+  apiOnly?: boolean;
   /** Shared server event bus (the scheduler receives the same instance). */
   eventBus?: EventBus;
 }
@@ -561,6 +563,7 @@ export function createServerApp(opts: CreateServerAppOptions): Express {
     config,
     staticDir: opts.staticDir,
     mountStatic: opts.mountStatic,
+    apiOnly: opts.apiOnly,
     registerRoutes: (app: Express): void => {
       registerAuthRoutes(app, { ...overrides.auth, db, appVersion });
       registerOverviewRoutes(app, { ...overrides.overview, db, config, appVersion });

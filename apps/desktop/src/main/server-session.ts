@@ -1,10 +1,10 @@
 /**
  * Session wrapper around one central ServerMonitor instance.
  *
- * Owns the cookie jar, performs the HTML login form post (the JSON API has no
- * login endpoint) and proxies API calls for the renderer. One instance lives in
- * the Electron main process for the lifetime of the app; switching servers
- * clears it so cookies can never leak across origins.
+ * Owns the cookie jar, signs in through the JSON `/api/auth/login` endpoint and
+ * proxies API calls for the renderer. One instance lives in the Electron main
+ * process for the lifetime of the app; switching servers clears it so cookies
+ * can never leak across origins.
  */
 import type { ApiResult, Identity } from '../shared/types';
 import { SESSION_COOKIE } from './remember-session';
@@ -20,18 +20,37 @@ export interface LoginOutcome {
   identity?: Identity;
 }
 
-/** Maps a failed `POST /login` status to the message shown in the renderer. */
+/** Maps a failed `POST /api/auth/login` status to the message shown in the renderer. */
 export function loginErrorMessage(status: number, body: string): string {
   if (status === 401 || status === 400) {
-    return extractErrorText(body) ?? '用户名或密码错误';
+    return extractJsonError(body) ?? extractErrorText(body) ?? '用户名或密码错误';
   }
   if (status === 429) {
-    return '尝试过于频繁，请稍后再试';
+    return extractJsonError(body) ?? '尝试过于频繁，请稍后再试';
+  }
+  if (status === 428) {
+    return '服务器尚未初始化，请先在服务端完成初始化';
   }
   if (status === 0) {
     return '无法连接中心服务端，请检查网络或服务是否已启动';
   }
-  return extractErrorText(body) ?? `登录失败（HTTP ${status}）`;
+  return extractJsonError(body) ?? extractErrorText(body) ?? `登录失败（HTTP ${status}）`;
+}
+
+/** Pulls a message/error field out of a JSON error response. */
+export function extractJsonError(body: string): string | null {
+  try {
+    const parsed = JSON.parse(body) as unknown;
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+    const row = parsed as Record<string, unknown>;
+    for (const key of ['message', 'error']) {
+      const value = row[key];
+      if (typeof value === 'string' && value !== '') return value;
+    }
+  } catch {
+    /* not a JSON response */
+  }
+  return null;
 }
 
 /** Pulls the visible error paragraph out of the rendered login page. */
@@ -136,6 +155,34 @@ export class ServerSession {
     });
   }
 
+  /**
+   * Detects servers that predate the JSON login API. A missing `/api/version`
+   * (or a non-JSON redirect to the legacy login page) means the server must be
+   * upgraded before this client can sign in.
+   */
+  async checkCompatibility(): Promise<'ok' | 'old' | 'unknown'> {
+    let response;
+    try {
+      response = await httpRequest(this.baseUrl, '/api/version', this.jar, {
+        headers: { accept: 'application/json' },
+        timeoutMs: 5_000,
+        trust: this.trust,
+      });
+    } catch {
+      return 'unknown';
+    }
+    if (response.status === 404) return 'old';
+    const contentType = String(response.headers['content-type'] ?? '');
+    if (!contentType.toLowerCase().includes('application/json')) return 'old';
+    if (response.status < 200 || response.status >= 300) return 'unknown';
+    try {
+      const info = JSON.parse(response.text) as { version?: unknown };
+      return typeof info.version === 'string' && info.version !== '' ? 'ok' : 'unknown';
+    } catch {
+      return 'old';
+    }
+  }
+
   /** Points the session at another server and forgets every cookie. */
   setServerUrl(url: string): void {
     this.baseUrl = url;
@@ -150,24 +197,27 @@ export class ServerSession {
   }
 
   /**
-   * Logs in through the HTML form endpoint.
+   * Logs in through the JSON API.
    *
-   * `POST /login` redirects to `/` on success and renders the login page with
-   * status 401 on failure. After a successful redirect the identity is fetched
-   * so the renderer can choose a role-specific home screen.
+   * `POST /api/auth/login` returns `{ok:true}` and sets the session cookie;
+   * failures keep the server's JSON `message`. After a successful login the
+   * identity is fetched so the renderer can choose a role-specific home screen.
    */
   async login(username: string, password: string): Promise<LoginOutcome> {
     this.jar.clear();
     this.cached = null;
+    if (await this.checkCompatibility() === 'old') {
+      return { ok: false, error: '服务器版本过旧，请升级中心服务端到 0.11.0 或更高版本' };
+    }
     let response;
     try {
-      response = await httpRequest(this.baseUrl, '/login', this.jar, {
+      response = await httpRequest(this.baseUrl, '/api/auth/login', this.jar, {
         method: 'POST',
         headers: {
-          'content-type': 'application/x-www-form-urlencoded',
-          accept: 'text/html',
+          'content-type': 'application/json',
+          accept: 'application/json',
         },
-        body: new URLSearchParams({ username, password }).toString(),
+        body: JSON.stringify({ username, password }),
         timeoutMs: 20_000,
         trust: this.trust,
       });
@@ -218,9 +268,9 @@ export class ServerSession {
   /** Ends the session server-side; failures are ignored by the caller. */
   async logout(): Promise<void> {
     try {
-      await httpRequest(this.baseUrl, '/logout', this.jar, {
+      await httpRequest(this.baseUrl, '/api/auth/logout', this.jar, {
         method: 'POST',
-        headers: { accept: 'text/html' },
+        headers: { accept: 'application/json' },
         trust: this.trust,
       });
     } catch {

@@ -6,10 +6,14 @@
  * mirroring the Python oracle field names, error messages, redirect targets and
  * status codes:
  *
- *   GET/POST /setup                       first-run admin creation
- *   GET      /login                       login form
+ *   GET/POST /setup                       first-run admin creation (legacy web)
+ *   GET      /login                       login form (legacy web)
  *   POST     /login                       login submit (rate limited)
- *   POST     /logout                      destroy the session
+ *   POST     /logout                      destroy the session (legacy web)
+ *   GET      /api/setup/status            first-run status for the native client
+ *   POST     /api/setup                   first-run admin creation (JSON)
+ *   POST     /api/auth/login              login for the native client
+ *   POST     /api/auth/logout             destroy the session (JSON)
  *   POST     /api/settings/password       change the admin password
  *
  * The session/CSRF/setup-gate middlewares are installed by `createWebApp`; this
@@ -302,6 +306,50 @@ export function registerAuthRoutes(app: Express, deps: AuthRouteDeps): void {
 
   const setupRequired = (): boolean => publicSettings(db).setup_required === true;
 
+  type AuthenticatedSession = {
+    username: string;
+    role: 'admin' | 'operator' | 'viewer';
+    user_id?: number;
+    member_id?: number | null;
+    scope?: 'all' | 'self';
+    session_version?: number;
+  };
+
+  /** Verifies a platform account (or the legacy single-admin credential). */
+  const authenticate = (username: string, password: string): AuthenticatedSession | null => {
+    const webUser = findWebUser(db, username);
+    if (webUser) {
+      // A disabled row wins over the legacy fallback: disabling an account
+      // must actually lock it out.
+      const verified = verifyWebUser(db, username, password);
+      if (!verified) return null;
+      return {
+        username: verified.username,
+        role: verified.role,
+        user_id: verified.id,
+        member_id: verified.member_id,
+        scope: verified.role === 'viewer' ? 'self' : verified.scope,
+        session_version: verified.session_version,
+      };
+    }
+    return verifyAdminCredential(db, username, password)
+      ? { username, role: 'admin' }
+      : null;
+  };
+
+  /** Starts a signed session and records the last login time. */
+  const startSession = (
+    req: Request,
+    res: Response,
+    authenticated: AuthenticatedSession,
+  ): void => {
+    if (authenticated.user_id !== undefined) {
+      db.prepare('UPDATE web_users SET last_login_at = ? WHERE id = ?')
+        .run(nowIsoUtc(), authenticated.user_id);
+    }
+    sessionOf(req).setSession(res, { logged_in: true, ...authenticated });
+  };
+
   // Mirror an existing single-admin credential into `web_users` once, so role
   // checks and account management work on upgraded installations.
   ensureAdminUser(db, readAdminCredential(db));
@@ -358,6 +406,49 @@ export function registerAuthRoutes(app: Express, deps: AuthRouteDeps): void {
     res.redirect('/login');
   };
 
+  // --- GET /api/setup/status ---------------------------------------------
+  const setupStatus = (_req: Request, res: Response): void => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      setup_required: setupRequired(),
+      setup_token_required: setupToken() !== '',
+    });
+  };
+
+  // --- POST /api/setup ----------------------------------------------------
+  const setupJson = (req: Request, res: Response): void => {
+    if (!setupAccessAllowed(req)) {
+      res.status(403).json({ error: 'setup_denied', message: setupDeniedMessage() });
+      return;
+    }
+    if (!setupRequired()) {
+      res.status(409).json({ error: 'already_initialized' });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const username = field(body, 'username').trim() || 'admin';
+    const password = field(body, 'password');
+    const confirmField = typeof body['confirm'] === 'string' ? body['confirm'] : password;
+    if (password.length < 8) {
+      res.status(400).json({ error: 'weak_password', message: '密码长度至少 8 位' });
+      return;
+    }
+    if (password !== confirmField) {
+      res.status(400).json({ error: 'password_mismatch', message: '两次输入的密码不一致' });
+      return;
+    }
+    try {
+      setAdminPassword(db, { current: null, newPassword: password, username });
+    } catch (err) {
+      if (err instanceof AuthSettingsError) {
+        res.status(400).json({ error: 'invalid_setup', message: err.message });
+        return;
+      }
+      throw err;
+    }
+    res.status(201).json({ ok: true, username });
+  };
+
   // --- GET /login ---------------------------------------------------------
   const loginGet = (req: Request, res: Response): void => {
     const session = sessionOf(req);
@@ -370,7 +461,6 @@ export function registerAuthRoutes(app: Express, deps: AuthRouteDeps): void {
 
   // --- POST /login --------------------------------------------------------
   const loginPost = (req: Request, res: Response): void => {
-    const session = sessionOf(req);
     const ip = clientIp(req);
     if (rateLimiter.isLimited(ip)) {
       templating.renderPage(res, 'login.html', { error: '尝试过于频繁，请稍后再试' }, 429);
@@ -381,34 +471,10 @@ export function registerAuthRoutes(app: Express, deps: AuthRouteDeps): void {
     const username = field(body, 'username');
     const password = field(body, 'password');
 
-    let authenticated: { username: string; role: 'admin' | 'operator' | 'viewer'; user_id?: number; member_id?: number | null; scope?: 'all' | 'self'; session_version?: number } | null = null;
-    if (authEnabled(req)) {
-      const webUser = findWebUser(db, username);
-      if (webUser) {
-        // A disabled row wins over the legacy fallback: disabling an account
-        // must actually lock it out.
-        const verified = verifyWebUser(db, username, password);
-        if (verified) {
-          authenticated = {
-            username: verified.username,
-            role: verified.role,
-            user_id: verified.id,
-            member_id: verified.member_id,
-            scope: verified.role === 'viewer' ? 'self' : verified.scope,
-            session_version: verified.session_version,
-          };
-        }
-      } else if (verifyAdminCredential(db, username, password)) {
-        authenticated = { username, role: 'admin' };
-      }
-    }
+    const authenticated = authEnabled(req) ? authenticate(username, password) : null;
     if (authenticated) {
       rateLimiter.clear(ip);
-      if (authenticated.user_id !== undefined) {
-        db.prepare('UPDATE web_users SET last_login_at = ? WHERE id = ?')
-          .run(nowIsoUtc(), authenticated.user_id);
-      }
-      session.setSession(res, { logged_in: true, ...authenticated });
+      startSession(req, res, authenticated);
       res.redirect('/');
       return;
     }
@@ -417,10 +483,40 @@ export function registerAuthRoutes(app: Express, deps: AuthRouteDeps): void {
     templating.renderPage(res, 'login.html', { error: '用户名或密码错误' }, 401);
   };
 
+  // --- POST /api/auth/login (JSON for the native client) -------------------
+  const loginJson = (req: Request, res: Response): void => {
+    const ip = clientIp(req);
+    if (rateLimiter.isLimited(ip)) {
+      res.status(429).json({ error: 'too_many_attempts', message: '尝试过于频繁，请稍后再试' });
+      return;
+    }
+
+    const body = req.body ?? {};
+    const username = field(body, 'username');
+    const password = field(body, 'password');
+    const authenticated = authEnabled(req) ? authenticate(username, password) : null;
+    if (!authenticated) {
+      rateLimiter.recordFailure(ip);
+      res.status(401).json({ error: 'invalid_credentials', message: '用户名或密码错误' });
+      return;
+    }
+
+    rateLimiter.clear(ip);
+    startSession(req, res, authenticated);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, username: authenticated.username, role: authenticated.role });
+  };
+
   // --- POST /logout -------------------------------------------------------
   const logoutPost = (req: Request, res: Response): void => {
     sessionOf(req).clearSession(res);
     res.redirect('/login');
+  };
+
+  const logoutJson = (req: Request, res: Response): void => {
+    sessionOf(req).clearSession(res);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true });
   };
 
   // --- POST /api/settings/password (change password) -----------------------
@@ -493,6 +589,10 @@ export function registerAuthRoutes(app: Express, deps: AuthRouteDeps): void {
   app.get('/login', loginGet);
   app.post('/login', loginPost);
   app.post('/logout', logoutPost);
+  app.get('/api/setup/status', setupStatus);
+  app.post('/api/setup', setupJson);
+  app.post('/api/auth/login', loginJson);
+  app.post('/api/auth/logout', logoutJson);
   app.get('/api/auth/me', sessionInfo);
   app.post('/api/settings/password', changePassword);
 }

@@ -7,7 +7,8 @@
  *   - `/api/*` -> `428 {error:"setup_required"}`
  *   - pages    -> `302 Location: /setup`
  *
- * Exemptions: `/setup` itself and read-only `/static/*` assets.
+ * Exemptions: `/setup`, the JSON `/api/setup` bootstrap endpoints and
+ * read-only `/static/*` assets.
  *
  * This gate runs before CSRF and auth so an uninitialised instance never leaks
  * a misleading `403`/`401` (an explicit requirement of Task 6).
@@ -37,7 +38,13 @@ export function setupGuard(options: SetupGuardOptions): RequestHandler {
       return next();
     }
     const path = req.path;
-    if (path === '/setup' || isStaticRequest(path)) {
+    if (
+      path === '/setup'
+      || path === '/api/setup'
+      || path === '/api/setup/status'
+      || path === '/api/version'
+      || isStaticRequest(path)
+    ) {
       return next();
     }
     if (isApiRequest(path)) {

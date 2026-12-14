@@ -8,8 +8,8 @@
  *
  * Token sources (in order): the hidden `csrf_token` form field used by the
  * existing templates, the legacy `_csrf` field, then the `X-CSRF-Token` header.
- * `/login` and `/setup` are exempt because the client has no session-backed
- * token yet.
+ * `/login`, `/setup` and their JSON API equivalents are exempt because the
+ * client has no session-backed token yet.
  *
  * Failure semantics match the oracle's `_csrf_failure_response()`:
  *   - `/logout` always succeeds (clear session + 302 `/login`); logging out is
@@ -30,7 +30,13 @@ import { isApiRequest } from './paths';
 const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 /** Paths that are always exempt from CSRF (login/setup bootstrap). */
-export const CSRF_EXEMPT_PATHS: readonly string[] = ['/login', '/setup'];
+export const CSRF_EXEMPT_PATHS: readonly string[] = [
+  '/login',
+  '/setup',
+  '/api/auth/login',
+  '/api/auth/logout',
+  '/api/setup',
+];
 
 /** Message shown to the user when a form/post is replayed with a stale token. */
 export const CSRF_EXPIRED_MESSAGE = '页面已过期，请刷新页面后重试';
