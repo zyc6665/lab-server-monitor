@@ -25,13 +25,13 @@ describe('renderer preload wiring', () => {
     expect(build).toContain("src/main/connect.html");
   });
 
-  it('preload exposes desktop notifications through the main process', () => {
+  it('does not expose the removed page/notification IPC adapters', () => {
     const preload = read('src/main/preload.ts');
-    expect(preload).toContain("ipcRenderer.invoke('notification:show'");
-    expect(preload).toContain('notify:');
+    expect(preload).not.toContain("ipcRenderer.invoke('notification:show'");
+    expect(preload).not.toContain("ipcRenderer.invoke('web:open'");
     const main = read('src/main/main.ts');
-    expect(main).toContain("ipcMain.handle('notification:show'");
-    expect(main).toContain('Notification.isSupported()');
+    expect(main).not.toContain("ipcMain.handle('notification:show'");
+    expect(main).not.toContain("ipcMain.handle('web:open'");
   });
 
   it('exposes the server event stream to the renderer', () => {

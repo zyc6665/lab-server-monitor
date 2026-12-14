@@ -6,7 +6,6 @@ import {
   alertsPath,
   hostPath,
   isFleetWide,
-  isUnreadForMember,
   navItems,
   navigationFor,
   severityLabel,
@@ -120,11 +119,6 @@ describe('alert helpers', () => {
     expect(hostPath('gpu 01')).toBe('/api/host/gpu%2001');
   });
 
-  it('treats an alert without read_at as unread for members', () => {
-    expect(isUnreadForMember({ read_at: null })).toBe(true);
-    expect(isUnreadForMember({ read_at: '2026-01-01T00:00:00Z' })).toBe(false);
-    expect(isUnreadForMember({})).toBe(true);
-  });
 });
 
 describe('percentValue', () => {

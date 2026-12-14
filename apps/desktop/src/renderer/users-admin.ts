@@ -60,10 +60,6 @@ export function confirmMatches(plan: UserPlan | null, typed: string): boolean {
   return typed.trim() !== '' && typed.trim() === plan.account;
 }
 
-export function planStepLabel(step: UserPlanStep): string {
-  return step.title || step.id;
-}
-
 /** A step the server skipped (for example docker on a host without docker). */
 export function planStepSkipped(step: UserPlanStep): boolean {
   return Boolean(step.skipped_reason);

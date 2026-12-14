@@ -165,8 +165,3 @@ export function alertsPath(filters: AlertFilters): string {
 export function hostPath(name: string): string {
   return `/api/host/${encodeURIComponent(name)}`;
 }
-
-/** Whether an alert row counts as unread for a self-scoped member. */
-export function isUnreadForMember(row: { read_at?: string | null }): boolean {
-  return !row.read_at;
-}

@@ -1,6 +1,6 @@
 /** Fleet GPU capacity: totals, per-model, per-user and per-host breakdowns. */
 import { Card, EmptyRow, ErrorBanner, Loading, Meter, StatCard } from '../components';
-import { formatBytes, formatNumber, formatPercent, formatTime } from '../bridge';
+import { formatNumber, formatPercent, formatTime } from '../bridge';
 import { usePolled } from '../usePoll';
 
 interface ComputeModel {
@@ -191,6 +191,3 @@ export function ComputeView(): React.JSX.Element {
     </div>
   );
 }
-
-/** Bytes helper re-exported for callers that show GPU memory as raw bytes. */
-export const formatMemory = formatBytes;

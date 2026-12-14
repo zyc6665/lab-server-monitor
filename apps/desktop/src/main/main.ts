@@ -11,7 +11,6 @@ import {
   Menu,
   nativeImage,
   shell,
-  clipboard,
   ipcMain,
   dialog,
   Notification,
@@ -70,7 +69,6 @@ let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let updater: UpdaterControl | null = null;
 let connectWin: BrowserWindow | null = null;
-let webWin: BrowserWindow | null = null;
 let session: ServerSession | null = null;
 let eventFeedStop: (() => void) | null = null;
 const terminalStops = new Map<string, () => void>();
@@ -310,20 +308,6 @@ function buildTray(): Tray {
       },
     },
     {
-      label: '打开完整网页版',
-      click: () => {
-        openWebPage('/');
-      },
-    },
-    {
-      label: '复制看板地址',
-      click: () => {
-        if (currentUrl) {
-          clipboard.writeText(currentUrl);
-        }
-      },
-    },
-    {
       label: '打开日志目录',
       click: () => {
         const dir = logsDir();
@@ -439,20 +423,6 @@ function registerWindowControls(): void {
     }
     return { ok: true, maximized: target.isMaximized() };
   });
-
-  ipcMain.handle('notification:show', (event, payload: unknown) => {
-    if (!isTrustedSender(event)) {
-      return false;
-    }
-    if (!Notification.isSupported()) {
-      return false;
-    }
-    const data = (payload ?? {}) as { title?: unknown; body?: unknown };
-    const title = typeof data.title === 'string' ? data.title.slice(0, 120) : '服务器告警';
-    const body = typeof data.body === 'string' ? data.body.slice(0, 500) : '';
-    new Notification({ title, body }).show();
-    return true;
-  });
 }
 
 /** Loads the bundled React shell instead of the remote server UI. */
@@ -461,52 +431,6 @@ async function loadRenderer(): Promise<void> {
     return;
   }
   await win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
-}
-
-/**
- * Opens (or reuses) a window for one page of the full web UI.
- *
- * Both windows share the same preload bridge and the session-owned cookie jar,
- * so opening the web version never asks for the password again.
- */
-function openWebPage(pagePath: string): void {
-  if (currentUrl === '') {
-    return;
-  }
-  const draft = typeof pagePath === 'string' && pagePath.startsWith('/') ? pagePath : '/';
-  const target = `${currentUrl.replace(/\/+$/, '')}${draft}`;
-  if (webWin && !webWin.isDestroyed()) {
-    void webWin.loadURL(target);
-    if (webWin.isMinimized()) {
-      webWin.restore();
-    }
-    webWin.show();
-    webWin.focus();
-    return;
-  }
-  const w = new BrowserWindow({
-    width: 1280,
-    height: 860,
-    show: false,
-    frame: false,
-    autoHideMenuBar: true,
-    icon: loadAppIcon() ?? undefined,
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.cjs'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: false,
-    },
-  });
-  w.once('ready-to-show', () => w.show());
-  w.on('closed', () => {
-    if (webWin === w) {
-      webWin = null;
-    }
-  });
-  wireNavigation(w);
-  webWin = w;
-  void w.loadURL(target);
 }
 
 /** Accepts only same-server absolute API paths; rejects origins and schemes. */
@@ -684,7 +608,6 @@ function registerRendererApi(): void {
     stopEventFeed();
     closeTerminals(previous);
     const cleared = remembered.clear();
-    if (webWin && !webWin.isDestroyed()) webWin.close();
     await previous.logout();
     if (!cleared) throw new Error('无法删除已保存的登录状态');
     return { ok: true };
@@ -769,14 +692,6 @@ function registerRendererApi(): void {
       terminalStops.delete(data.sessionId);
     }
     await session.terminalClose(data.sessionId);
-    return true;
-  });
-
-  ipcMain.handle('web:open', (event, pagePath: unknown): boolean => {
-    if (!isTrustedSender(event)) {
-      return false;
-    }
-    openWebPage(typeof pagePath === 'string' ? pagePath : '/');
     return true;
   });
 
@@ -1111,9 +1026,6 @@ async function switchServer(): Promise<void> {
     if (session) closeTerminals(session);
     startupNotice = '';
     session = new ServerSession(serverUrl, certificateTrust());
-    if (webWin && !webWin.isDestroyed()) {
-      webWin.close();
-    }
     migrateLoginItem(serverUrl);
     await loadRenderer();
     showWindow();

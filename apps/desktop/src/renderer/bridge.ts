@@ -12,7 +12,6 @@ import type { ApiResult, Identity, LoginResult, TrustedCertificateView } from '.
 export interface DesktopBridge {
   isDesktop: true;
   windowAction(action: 'minimize' | 'maximize' | 'close'): Promise<{ ok: boolean }>;
-  notify(title: string, message: string): Promise<boolean>;
   api: {
     identity(): Promise<Identity | null>;
     login(username: string, password: string, remember: boolean, serverUrl: string): Promise<LoginResult>;
@@ -21,7 +20,6 @@ export interface DesktopBridge {
     request(path: string, init?: { method?: string; body?: unknown }): Promise<ApiResult>;
     download(kind: 'backup' | 'config' | 'mine' | 'logs'): Promise<boolean>;
     serverInfo(): Promise<{ url: string; canRemember?: boolean; resume?: boolean; notice?: string }>;
-    openWebPage(path: string): Promise<boolean>;
     trustedCertificates(): Promise<TrustedCertificateView[]>;
     forgetCertificate(origin: string): Promise<boolean>;
     switchServer(): Promise<boolean>;
