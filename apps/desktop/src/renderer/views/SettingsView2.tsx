@@ -596,6 +596,8 @@ const SECTION_FIELDS: Record<string, FieldSpec[]> = {
     { path: 'usage_timeout_seconds', label: '占用统计超时（秒）', kind: 'number' },
     { path: 'command_timeout', label: '命令超时（秒）', kind: 'number' },
     { path: 'write_enabled', label: '允许账号写操作', kind: 'bool' },
+    { path: 'account_policy.expiry_days', label: '账号默认有效期（天，0 为不限）', kind: 'number' },
+    { path: 'account_policy.notice_days', label: '到期前提醒天数', kind: 'number', hint: '0 表示不提醒' },
   ],
   dashboard: [
     { path: 'host', label: '监听地址', kind: 'text' },
@@ -642,6 +644,7 @@ function AdvancedTab(props: { onError: (value: string | null) => void; onNotice:
   const [section, setSection] = useState('monitoring');
   const [payload, setPayload] = useState<Record<string, unknown> | null>(null);
   const [busy, setBusy] = useState(false);
+  const [testing, setTesting] = useState<'email' | 'webhook' | null>(null);
 
   const load = (name: string): void => {
     props.onError(null);
@@ -680,12 +683,59 @@ function AdvancedTab(props: { onError: (value: string | null) => void; onNotice:
   }
 
   const fields = SECTION_FIELDS[section] ?? [];
+
+  /** Sends a live probe using the values currently on screen (falling back to the stored secret). */
+  async function runTest(which: 'email' | 'webhook'): Promise<void> {
+    if (!payload) return;
+    setTesting(which);
+    props.onError(null);
+    props.onNotice(null);
+    try {
+      if (which === 'email') {
+        const body: Record<string, unknown> = {
+          host: fieldText(getPath(payload, 'host')).trim(),
+          port: Number(getPath(payload, 'port') ?? 0),
+          username: fieldText(getPath(payload, 'username')).trim(),
+          use_ssl: getPath(payload, 'use_ssl') === true,
+        };
+        const typedSecret = getPath(payload, SECRET_KEY);
+        if (typeof typedSecret === 'string' && typedSecret !== '') body[SECRET_KEY] = typedSecret;
+        const result = await postJson<{ ok?: boolean; detail?: string }>('/api/settings/test-email', body);
+        props.onNotice(result.detail ?? (result.ok === false ? '邮件测试失败' : '测试邮件已发送'));
+      } else {
+        const webhook = getPath(payload, 'webhook');
+        const url = webhook && typeof webhook === 'object' ? String((webhook as Record<string, unknown>)['url'] ?? '') : '';
+        const type = webhook && typeof webhook === 'object' ? String((webhook as Record<string, unknown>)['type'] ?? '') : '';
+        if (url.trim() === '') throw new Error('请先填写 Webhook 地址');
+        const result = await postJson<{ ok?: boolean; detail?: string }>('/api/settings/test-webhook', {
+          url: url.trim(),
+          type: type.trim() || 'generic',
+        });
+        props.onNotice(result.detail ?? (result.ok === false ? 'Webhook 测试失败' : '测试消息已发送'));
+      }
+    } catch (cause) {
+      props.onError(cause instanceof Error ? cause.message : '发送测试失败');
+    } finally {
+      setTesting(null);
+    }
+  }
+
   return (
     <Card title="高级设置" hint="按分区调整；修改后立即写入服务端"
       action={<div className="page-actions">
         <select className="text-input" value={section} onChange={(e) => setSection(e.target.value)}>
           {SECTIONS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
         </select>
+        {section === 'smtp' ? (
+          <button type="button" className="btn-secondary" disabled={testing !== null || payload === null} onClick={() => void runTest('email')}>
+            {testing === 'email' ? '发送中…' : '发送测试邮件'}
+          </button>
+        ) : null}
+        {section === 'alerts' ? (
+          <button type="button" className="btn-secondary" disabled={testing !== null || payload === null} onClick={() => void runTest('webhook')}>
+            {testing === 'webhook' ? '发送中…' : '发送测试 Webhook'}
+          </button>
+        ) : null}
         <button type="button" className="btn-primary" disabled={busy || payload === null} onClick={() => void save()}>
           {busy ? '保存中…' : '保存'}
         </button>

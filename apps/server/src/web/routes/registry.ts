@@ -54,6 +54,8 @@ export const ENDPOINTS = {
   api_my_profile: '/api/my/profile',
   api_my_change_password: '/api/my/password',
   api_my_export: '/api/my/export',
+  api_my_links: '/api/my/links',
+  api_my_link_requests: '/api/my/link-requests',
 
   // --- alerts --------------------------------------------------------------
   api_alerts: '/api/alerts',
@@ -125,6 +127,9 @@ export const ENDPOINTS = {
   api_access_member_aliases: '/api/access/members/{member_id}/aliases',
   api_access_member_alias: '/api/access/members/{member_id}/aliases/{alias_id}',
   api_access_links: '/api/access/links',
+  api_access_link_requests: '/api/access/link-requests',
+  api_access_link_request_approve: '/api/access/link-requests/{request_id}/approve',
+  api_access_link_request_reject: '/api/access/link-requests/{request_id}/reject',
   api_access_link_ignore: '/api/access/links/ignore',
   api_access_link_unlink: '/api/access/links/unlink',
   api_access_links_reconcile: '/api/access/links/reconcile',

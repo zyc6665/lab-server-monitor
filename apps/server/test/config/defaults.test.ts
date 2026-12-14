@@ -183,6 +183,7 @@ describe('DEFAULT_SETTINGS', () => {
         ],
         default_template: 'standard',
         expiry_days: 0,
+        notice_days: 7,
       },
     });
   });

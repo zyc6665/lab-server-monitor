@@ -26,7 +26,7 @@ type SqliteDatabase = import('better-sqlite3').Database;
  * Node-side initial version (the full 20-table DDL below). Task 3's migration
  * runner bumps it when a legacy database is upgraded.
  */
-export const SCHEMA_VERSION = 13;
+export const SCHEMA_VERSION = 14;
 
 /**
  * Every `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS` statement
@@ -575,6 +575,37 @@ export const CREATE_STATEMENTS: string[] = [
   // --- base.py:_CREATE_USER_INDEX_SQL -------------------------------------
   `CREATE INDEX IF NOT EXISTS idx_host_user_snapshot_host
     ON host_user_snapshot(host_name);`,
+
+  // --- schema v14: member-raised account binding requests -----------------
+  `CREATE TABLE IF NOT EXISTS account_link_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_id INTEGER NOT NULL,
+    host_name TEXT NOT NULL,
+    username TEXT NOT NULL,
+    note TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL,
+    created_by TEXT,
+    handled_at TEXT,
+    handled_by TEXT,
+    handle_note TEXT
+);`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_link_requests_pending
+    ON account_link_requests(member_id, host_name, username)
+    WHERE status = 'pending';`,
+  `CREATE INDEX IF NOT EXISTS idx_link_requests_status
+    ON account_link_requests(status, created_at);`,
+
+  // --- schema v14: dedupe log for account expiry notices ------------------
+  `CREATE TABLE IF NOT EXISTS account_notice_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    subject_key TEXT NOT NULL,
+    sent_on TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(kind, subject_key, sent_on, channel)
+);`,
 ];
 
 export interface InitSchemaOptions {

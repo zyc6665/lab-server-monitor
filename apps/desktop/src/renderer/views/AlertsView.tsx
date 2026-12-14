@@ -57,6 +57,7 @@ export function AlertsView(props: {
   const [assignee, setAssignee] = useState('');
   const [selected, setSelected] = useState<number[]>([]);
   const [openId, setOpenId] = useState<number | null>(null);
+  const [maintenanceOpen, setMaintenanceOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -122,6 +123,11 @@ export function AlertsView(props: {
           </p>
         </div>
         <div className="home-head-actions">
+          {props.canManage ? (
+            <button type="button" className="btn-secondary" onClick={() => setMaintenanceOpen(true)}>
+              计划维护
+            </button>
+          ) : null}
           <button type="button" className="btn-secondary" onClick={reload}>刷新</button>
         </div>
       </div>
@@ -265,6 +271,116 @@ export function AlertsView(props: {
           }}
         />
       ) : null}
+
+      {maintenanceOpen ? (
+        <MaintenanceDialog
+          hostNames={hostNames}
+          onClose={() => setMaintenanceOpen(false)}
+          onDone={(message) => {
+            setMaintenanceOpen(false);
+            setNotice(message);
+            reload();
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function toLocalInput(date: Date): string {
+  const pad = (value: number): string => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/**
+ * Maintenance window: a silence that keeps existing alerts open, unlike the
+ * bulk "silence" action. Suitable for planned GPU/disk work where the operator
+ * still wants to see what fired.
+ */
+function MaintenanceDialog(props: {
+  hostNames: string[];
+  onClose(): void;
+  onDone(message: string): void;
+}): React.JSX.Element {
+  const [scopeType, setScopeType] = useState<'all' | 'host'>('all');
+  const [scope, setScope] = useState('');
+  const [reason, setReason] = useState('');
+  const [startsAt, setStartsAt] = useState(() => toLocalInput(new Date()));
+  const [endsAt, setEndsAt] = useState(() => toLocalInput(new Date(Date.now() + 2 * 3_600_000)));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const valid = reason.trim() !== '' && startsAt !== '' && endsAt !== '' && (scopeType === 'all' || scope !== '');
+
+  async function submit(): Promise<void> {
+    setBusy(true);
+    setError(null);
+    try {
+      await postJson('/api/alerts/maintenance', {
+        scope_type: scopeType,
+        scope: scopeType === 'host' ? scope : '',
+        reason: reason.trim(),
+        starts_at: startsAt,
+        ends_at: endsAt,
+      });
+      props.onDone('已创建维护窗口，期间新告警会被静默，已发生的告警保留');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '创建维护窗口失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="modal-backdrop" role="dialog" aria-label="计划维护">
+      <div className="modal">
+        <div className="modal-head">
+          <h2>计划维护</h2>
+          <button type="button" className="btn-link" disabled={busy} onClick={props.onClose}>关闭</button>
+        </div>
+        <p className="page-sub">在维护时间窗内，新产生的告警会被静默，已经触发的告警仍然保留并可见。</p>
+        {error ? <p className="form-error">{error}</p> : null}
+        <label className="form-field">
+          <span>范围</span>
+          <select value={scopeType} onChange={(event) => setScopeType(event.target.value as 'all' | 'host')}>
+            <option value="all">全部主机</option>
+            <option value="host">指定主机</option>
+          </select>
+        </label>
+        {scopeType === 'host' ? (
+          <label className="form-field">
+            <span>主机</span>
+            <select value={scope} onChange={(event) => setScope(event.target.value)}>
+              <option value="">请选择主机</option>
+              {props.hostNames.map((name) => (
+                <option key={name} value={name}>{name}</option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        <label className="form-field">
+          <span>开始时间</span>
+          <input type="datetime-local" value={startsAt} onChange={(event) => setStartsAt(event.target.value)} />
+        </label>
+        <label className="form-field">
+          <span>结束时间</span>
+          <input type="datetime-local" value={endsAt} onChange={(event) => setEndsAt(event.target.value)} />
+        </label>
+        <label className="form-field">
+          <span>原因</span>
+          <input
+            type="text"
+            placeholder="例如：更换 A100 服务器电源"
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+          />
+        </label>
+        <div className="modal-actions">
+          <button type="button" className="btn-primary" disabled={busy || !valid} onClick={() => void submit()}>
+            创建维护窗口
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

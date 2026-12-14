@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { Card, EmptyRow, ErrorBanner, Loading, Pill } from '../components';
 import { fetchJson, postJson, sendJson } from '../bridge';
-import type { AccountLinkRow, ApiTokenRow, LifecycleRow, MemberRow, UsersResponse, WebUserRow } from '../api-types';
+import type { AccountLinkRow, ApiTokenRow, LifecycleRow, LinkRequestRow, MemberRow, UsersResponse, WebUserRow } from '../api-types';
 import { memberLabel, MembersTab } from './AccessMembers';
 import { AccountAdminDialog } from './AccountAdminDialog';
 import { BulkAccounts } from './BulkAccounts';
@@ -250,6 +250,25 @@ function LinksTab(props: { onError: (v: string | null) => void; onNotice: (v: st
   const [bindError, setBindError] = useState('');
   const [fleet, setFleet] = useState<UsersResponse | null>(null);
   const [provision, setProvision] = useState<{ host: string; account: string } | null>(null);
+  const [requests, setRequests] = useState<LinkRequestRow[]>([]);
+
+  const loadRequests = (): void => {
+    fetchJson<{ requests: LinkRequestRow[] }>('/api/access/link-requests?status=pending')
+      .then((payload) => setRequests(payload.requests))
+      .catch(() => undefined);
+  };
+  useEffect(loadRequests, []);
+
+  async function decideRequest(id: number, action: 'approve' | 'reject'): Promise<void> {
+    try {
+      await postJson(`/api/access/link-requests/${id}/${action}`, {});
+      props.onNotice(action === 'approve' ? '已批准绑定申请' : '已驳回绑定申请');
+      loadRequests();
+      load();
+    } catch (cause) {
+      props.onError(cause instanceof Error ? cause.message : '处理申请失败');
+    }
+  }
 
   function openProvision(row: AccountLinkRow): void {
     if (!fleet) {
@@ -305,6 +324,29 @@ function LinksTab(props: { onError: (v: string | null) => void; onNotice: (v: st
         </select>
         <button type="button" className="btn-secondary" onClick={() => void reconcile()}>重新匹配</button>
       </div>}>
+      {requests.length > 0 ? (
+        <div className="admin-inset" style={{ marginBottom: 12 }}>
+          <p className="muted">成员提交的绑定申请 · 待处理 {requests.length} 条</p>
+          <table className="data-table">
+            <thead><tr><th>成员</th><th>主机</th><th>服务器账号</th><th>说明</th><th>提交时间</th><th>操作</th></tr></thead>
+            <tbody>
+              {requests.map((request) => (
+                <tr key={request.id}>
+                  <td>{request.display_name ?? request.member_id}</td>
+                  <td>{request.host_name}</td>
+                  <td>{request.username}</td>
+                  <td>{request.note ?? '—'}</td>
+                  <td>{request.created_at}</td>
+                  <td className="cell-actions">
+                    <button className="btn-link" onClick={() => void decideRequest(request.id, 'approve')}>批准</button>
+                    <button className="btn-link" onClick={() => void decideRequest(request.id, 'reject')}>驳回</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
       {rows === null ? <Loading text="正在读取匹配结果…" /> : (
         <div className="table-scroll">
           <table className="data-table">

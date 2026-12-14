@@ -542,6 +542,22 @@ export interface AccountLinkRow {
   updated_at?: string;
 }
 
+/** A member-raised account binding request awaiting an admin decision. */
+export interface LinkRequestRow {
+  id: number;
+  member_id: number;
+  display_name?: string | null;
+  host_name: string;
+  username: string;
+  note?: string | null;
+  status: 'pending' | 'approved' | 'rejected';
+  created_at: string;
+  created_by?: string | null;
+  handled_at?: string | null;
+  handled_by?: string | null;
+  handle_note?: string | null;
+}
+
 export interface ApiTokenRow {
   id: number;
   name: string;

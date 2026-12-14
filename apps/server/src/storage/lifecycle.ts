@@ -103,6 +103,35 @@ export function expirePlatformAccounts(
   }
 }
 
+/** IDs of platform logins that `expirePlatformAccounts` is about to disable. */
+export function listDuePlatformAccountIds(db: SqliteDatabase, options: { now?: Date } = {}): number[] {
+  const today = todayIso(options.now);
+  try {
+    const rows = db.prepare(
+      `SELECT id FROM web_users
+        WHERE disabled = 0 AND expires_at IS NOT NULL AND date(expires_at) <= date(?)`,
+    ).all(today) as Array<{ id: number }>;
+    return rows.map((row) => Number(row.id));
+  } catch {
+    return [];
+  }
+}
+
+/** IDs of server-account links that `expireServerAccounts` is about to disable. */
+export function listDueServerAccountIds(db: SqliteDatabase, options: { now?: Date } = {}): number[] {
+  const today = todayIso(options.now);
+  try {
+    const rows = db.prepare(
+      `SELECT id FROM server_account_links
+        WHERE expires_at IS NOT NULL AND date(expires_at) <= date(?)
+          AND (disabled_reason IS NULL OR disabled_reason != 'expired')`,
+    ).all(today) as Array<{ id: number }>;
+    return rows.map((row) => Number(row.id));
+  } catch {
+    return [];
+  }
+}
+
 /** Mark expired server accounts as ignored, preserving them for audit. */
 export function expireServerAccounts(
   db: SqliteDatabase,

@@ -25,6 +25,7 @@ const EXEMPT_PATHS = new Set([
   '/api/settings/password',
   '/api/my/password',
   '/api/my/profile',
+  '/api/my/link-requests',
 ]);
 
 const ADMIN_PREFIXES = [

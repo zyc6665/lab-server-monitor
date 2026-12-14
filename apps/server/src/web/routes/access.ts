@@ -36,6 +36,12 @@ import {
   type LifecycleStatus,
 } from '../../storage/lifecycle';
 import {
+  approveLinkRequest,
+  LinkRequestError,
+  listLinkRequests,
+  rejectLinkRequest,
+} from '../../storage/account-link-requests';
+import {
   ApiTokenError,
   createApiToken,
   listApiTokens,
@@ -429,6 +435,81 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
 
   app.post(ENDPOINTS.api_access_links_reconcile, (_req, res) => {
     res.json({ result: reconcileMemberLinks(db) });
+  });
+
+  // --- member binding requests -------------------------------------------
+  const linkRequestActor = (req: import('express').Request): string | null => {
+    const session = req.app.locals['session']?.getSession?.(req) as
+      | { username?: string }
+      | null
+      | undefined;
+    return session?.username ?? null;
+  };
+
+  app.get(ENDPOINTS.api_access_link_requests, (req, res) => {
+    const requested = String(req.query['status'] ?? 'pending');
+    const allowed = new Set(['pending', 'approved', 'rejected', 'all']);
+    res.json({
+      requests: listLinkRequests(db, {
+        status: (allowed.has(requested) ? requested : 'pending') as
+          | 'pending' | 'approved' | 'rejected' | 'all',
+        host: String(req.query['host'] ?? ''),
+      }),
+    });
+  });
+
+  app.post(routePath(ENDPOINTS.api_access_link_request_approve), (req, res) => {
+    const id = parseId((req.params as Record<string, string>)['request_id']);
+    if (id === null) {
+      res.status(400).json({ error: 'invalid_id' });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const actor = linkRequestActor(req);
+    try {
+      const result = approveLinkRequest(db, id, actor, body['note']);
+      recordAudit(db, {
+        actor,
+        action: 'POST /api/access/link-requests/:id/approve',
+        target: `${result.request.host_name}/${result.request.username}`,
+        result: `ok member=${result.request.member_id}`,
+      });
+      res.json({ ok: true, request: result.request, link: result.link });
+    } catch (error) {
+      if (error instanceof LinkRequestError) {
+        res.status(error.code === 'not_found' ? 404 : error.code === 'already_handled' ? 409 : 400)
+          .json({ error: error.code, message: error.message });
+        return;
+      }
+      if (!sendError(res, error)) throw error;
+    }
+  });
+
+  app.post(routePath(ENDPOINTS.api_access_link_request_reject), (req, res) => {
+    const id = parseId((req.params as Record<string, string>)['request_id']);
+    if (id === null) {
+      res.status(400).json({ error: 'invalid_id' });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const actor = linkRequestActor(req);
+    try {
+      const request = rejectLinkRequest(db, id, actor, body['note']);
+      recordAudit(db, {
+        actor,
+        action: 'POST /api/access/link-requests/:id/reject',
+        target: `${request.host_name}/${request.username}`,
+        result: 'ok',
+      });
+      res.json({ ok: true, request });
+    } catch (error) {
+      if (error instanceof LinkRequestError) {
+        res.status(error.code === 'not_found' ? 404 : error.code === 'already_handled' ? 409 : 400)
+          .json({ error: error.code, message: error.message });
+        return;
+      }
+      if (!sendError(res, error)) throw error;
+    }
   });
 
   // --- account lifecycle --------------------------------------------------

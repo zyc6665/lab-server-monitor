@@ -28,6 +28,12 @@ import { loadEffectiveSettings } from '../../config/service';
 import { getAllHostSnapshots } from '../../storage/hosts';
 import { getMember, updateMember, MembersError } from '../../storage/members';
 import { getWebUser, updateWebUser, verifyWebUser } from '../../auth/users';
+import {
+  createLinkRequest,
+  LinkRequestError,
+  listLinkRequests,
+  listMemberLinks,
+} from '../../storage/account-link-requests';
 import { createTemplating, type Templating } from '../templating';
 import { buildMyAccountsPayload, type MyAccountContext } from './users';
 import { ENDPOINTS } from './registry';
@@ -297,6 +303,85 @@ export function registerPagesRoutes(app: Express, deps: PagesRouteDeps): void {
       .type('text/csv; charset=utf-8')
       .set('Content-Disposition', `attachment; filename="my-servers-${stamp}.csv"`)
       .send(`\ufeff${csv}\r\n`);
+  });
+
+  /** Self-service: the member's own platform login + bound server accounts. */
+  const requireLinkedMember = (
+    req: import('express').Request,
+    res: import('express').Response,
+  ): { user: NonNullable<ReturnType<typeof getWebUser>>; memberId: number } | null => {
+    const data = sessionOf(req)?.getSession(req) ?? null;
+    const userId = Number(data?.['user_id']);
+    const user = Number.isInteger(userId) && userId > 0 ? getWebUser(db, userId) : null;
+    if (!user) {
+      res.status(403).json({ error: 'platform_account_required' });
+      return null;
+    }
+    if (user.member_id === null) {
+      res.status(400).json({ error: 'member_not_linked', message: '当前平台账号尚未关联实验室成员' });
+      return null;
+    }
+    return { user, memberId: user.member_id };
+  };
+
+  app.get(ENDPOINTS.api_my_links, (req, res) => {
+    const context = requireLinkedMember(req, res);
+    if (!context) return;
+    const links = listMemberLinks(db, context.memberId).map((link) => ({
+      id: link.id,
+      host_name: link.host_name,
+      username: link.username,
+      status: link.status,
+      source: link.source,
+      expires_at: link.expires_at,
+      disabled_at: link.disabled_at,
+      disabled_reason: link.disabled_reason,
+      last_seen_at: link.last_seen_at,
+    }));
+    res.json({
+      platform: {
+        username: context.user.username,
+        role: context.user.role,
+        disabled: context.user.disabled !== 0,
+        expires_at: context.user.expires_at,
+      },
+      server: links,
+    });
+  });
+
+  app.get(ENDPOINTS.api_my_link_requests, (req, res) => {
+    const context = requireLinkedMember(req, res);
+    if (!context) return;
+    const status = typeof req.query['status'] === 'string' ? (req.query['status'] as string) : 'all';
+    const allowed = ['pending', 'approved', 'rejected', 'all'];
+    res.json({
+      requests: listLinkRequests(db, {
+        memberId: context.memberId,
+        status: allowed.includes(status) ? (status as 'pending' | 'approved' | 'rejected' | 'all') : 'all',
+      }),
+    });
+  });
+
+  app.post(ENDPOINTS.api_my_link_requests, (req, res) => {
+    const context = requireLinkedMember(req, res);
+    if (!context) return;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    try {
+      const request = createLinkRequest(db, {
+        memberId: context.memberId,
+        hostName: body['host_name'],
+        username: body['username'],
+        note: body['note'],
+        createdBy: context.user.username,
+      });
+      res.status(201).json({ ok: true, request });
+    } catch (error) {
+      if (error instanceof LinkRequestError) {
+        res.status(error.code === 'duplicate_pending' ? 409 : 400).json({ error: error.code, message: error.message });
+        return;
+      }
+      throw error;
+    }
   });
 
   app.get(ENDPOINTS.terminal_page, (req, res) => {

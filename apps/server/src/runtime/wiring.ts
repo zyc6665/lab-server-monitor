@@ -1657,15 +1657,44 @@ function buildMonthlyReportTask(
   };
 }
 
-function buildAccountLifecycleTask(db: SqliteDatabase): ScheduledTask {
+function buildAccountLifecycleTask(
+  db: SqliteDatabase,
+  settings: Settings,
+  deps: SchedulerWiringDeps,
+): ScheduledTask {
+  const send = deps.sendReport ?? defaultSendReport;
+  const policy = asSection(asSection(settings['user_monitoring'])['account_policy']);
+  const noticeDays = readNumber(policy, 'notice_days') ?? 7;
   return {
     name: 'account-lifecycle',
     intervalSeconds: 3_600,
     run: async () => {
-      const { expirePlatformAccounts, expireServerAccounts } = await import('../storage/lifecycle');
+      const {
+        expirePlatformAccounts,
+        expireServerAccounts,
+        listDuePlatformAccountIds,
+        listDueServerAccountIds,
+      } = await import('../storage/lifecycle');
+      // Collect the soon-to-expire IDs first: the expiry call only reports a count.
+      const platformIds = listDuePlatformAccountIds(db);
+      const serverIds = listDueServerAccountIds(db);
       const platform = expirePlatformAccounts(db);
       const accounts = expireServerAccounts(db);
-      return `ok: platform=${platform} accounts=${accounts}`;
+      const base = `ok: platform=${platform} accounts=${accounts}`;
+      try {
+        const { runAccountNotices } = await import('../alerts/account-notices');
+        const notices = await runAccountNotices(db, {
+          now: deps.now ? deps.now() : new Date(),
+          noticeDays,
+          resolveSmtp: () => resolveSmtpConfig(db, settings),
+          send,
+          expiredPlatformIds: platformIds,
+          expiredServerIds: serverIds,
+        });
+        return `${base}; ${notices}`;
+      } catch (error) {
+        return `${base}; notices failed: ${error instanceof Error ? error.message : String(error)}`;
+      }
     },
   };
 }
@@ -1715,7 +1744,7 @@ export function buildScheduledTasks(options: BuildScheduledTasksOptions): Schedu
   if (anyUserHost) {
     tasks.push(buildUserScanTask(db, config, settings, sharedDeps));
   }
-  tasks.push(buildAccountLifecycleTask(db));
+  tasks.push(buildAccountLifecycleTask(db, settings, deps));
 
   const alertsSection = section(settings, 'alerts');
   if (readBoolean(alertsSection, 'enabled', true)) {

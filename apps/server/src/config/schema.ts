@@ -653,6 +653,13 @@ export const SETTINGS_SCHEMA: Record<string, SectionSpec> = {
             strictInt: true,
             messageStyle: 'compact',
           }),
+          notice_days: monField('integer', 7, {
+            label: '到期前提醒天数',
+            min: 0,
+            max: 90,
+            strictInt: true,
+            messageStyle: 'compact',
+          }),
         },
       }),
     },

@@ -61,6 +61,8 @@ function tableInfo(db: SqliteDb, table: string): ColumnInfo[] {
  * frozen Python oracle), so read-diff comparisons stay on the oracle subset.
  */
 const EXPECTED_TABLES = [
+  'account_link_requests',
+  'account_notice_log',
   'alert_delivery_failures',
   'alert_delivery_retries',
   'alert_reads',
@@ -123,6 +125,8 @@ const EXPECTED_INDEXES = [
   'idx_host_metrics_history_host_collected',
   'idx_host_user_snapshot_host',
   'idx_inventory_host_time',
+  'idx_link_requests_pending',
+  'idx_link_requests_status',
   'idx_member_aliases_member',
   'idx_report_runs_created',
   'idx_report_subscriptions_kind',
@@ -141,21 +145,21 @@ const EXPECTED_INDEXES = [
 ];
 
 describe('schema DDL constants', () => {
-  it('contains 35 CREATE TABLE and 30 CREATE INDEX statements (65 total)', () => {
+  it('contains 37 CREATE TABLE and 31 CREATE INDEX statements (69 total)', () => {
     const tables = CREATE_STATEMENTS.filter((sql) =>
       /^CREATE TABLE IF NOT EXISTS/i.test(sql.trim()),
     );
     const indexes = CREATE_STATEMENTS.filter((sql) =>
       /^CREATE INDEX IF NOT EXISTS/i.test(sql.trim()),
     );
-    expect(CREATE_STATEMENTS).toHaveLength(65);
-    expect(tables).toHaveLength(35);
-    expect(indexes).toHaveLength(30);
+    expect(CREATE_STATEMENTS).toHaveLength(69);
+    expect(tables).toHaveLength(37);
+    expect(indexes).toHaveLength(31);
   });
 });
 
 describe('initSchema on a fresh database', () => {
-  it('creates exactly the 35 expected tables', () => {
+  it('creates exactly the 37 expected tables', () => {
     const db = freshDb();
     initSchema(db);
     const rows = db
@@ -180,7 +184,7 @@ describe('initSchema on a fresh database', () => {
   it('sets PRAGMA user_version to SCHEMA_VERSION', () => {
     const db = freshDb();
     initSchema(db);
-    expect(SCHEMA_VERSION).toBe(13);
+    expect(SCHEMA_VERSION).toBe(14);
     expect(db.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION);
   });
 });
