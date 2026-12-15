@@ -101,6 +101,7 @@ export class ServerSession {
     onState: (state: EventFeedState) => void;
   }): () => void {
     const feed = new EventFeed({
+      live: this.cached?.scope === 'self' || this.cached?.role === 'viewer' || this.cached?.view_mode === 'user' ? 'self' : 'all',
       baseUrl: this.baseUrl,
       cookieHeader: () => this.jar.header(),
       fingerprint: this.trust?.fingerprintFor(originOf(this.baseUrl)) ?? null,

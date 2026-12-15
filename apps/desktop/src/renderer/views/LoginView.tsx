@@ -1,9 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { ArrowLeft, ArrowRight, ChevronRight, CircleHelp, Eye, EyeOff, LockKeyhole, Server, ShieldCheck, UserRound } from 'lucide-react';
-import { motion } from 'motion/react';
 import type { Identity } from '../../shared/types';
 import { bridge } from '../bridge';
-import { Mark } from '../Brand';
+import { ClusterCore, Mark } from '../Brand';
 import { homeFor } from '../home';
 import { loadPreference, savePreference } from '../preferences';
 
@@ -12,9 +11,11 @@ const titles = { member: '实验室成员', manage: '管理与运维' };
 
 export function LaunchProgress({ message }: { message: string }): React.JSX.Element {
   return <div className="ll-wait" role="status" aria-live="polite">
-    <Mark /><h2>LiaoLab</h2>
-    <div className="ll-track" aria-hidden="true"><span /></div>
-    <span className="ll-sub">{message}</span>
+    <div className="ll-orbit" aria-hidden="true">
+      <i /><i /><i /><Mark />
+    </div>
+    <h2>LiaoLab</h2>
+    <span className="ll-sub" key={message}>{message}</span>
   </div>;
 }
 
@@ -80,11 +81,10 @@ export function LoginView(props: {
   }
 
   return <main className="ll-screen">
-    <div className="ll-content">
-      <motion.div key={progress ? 'busy' : help ? 'help' : role ?? 'welcome'}
-        className={progress ? 'll-hello' : help || role ? 'll-sign ll-glass' : 'll-hello'}
-        initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: .34, ease: [.2, .85, .32, 1] }}>
+    <div className="ll-portal">
+      <ClusterCore busy={!!progress} />
+      <div key={progress ? 'busy' : help ? 'help' : role ?? 'welcome'}
+        className={help || role ? 'll-sign' : 'll-hello'}>
         {progress ? <LaunchProgress message={progress} /> : help ? <div className="ll-help">
           <div className="ll-line"><h2>使用帮助</h2><CircleHelp /></div>
           <p>查看个人主机、资源和告警，请选择「实验室成员」。维护集群请选择「管理与运维」。可用功能由登录账号决定。</p>
@@ -125,12 +125,12 @@ export function LoginView(props: {
           {error && <p role="alert" className="ll-problem">{error}</p>}
           <button type="submit" className="ll-go" disabled={!username.trim() || !secret}>登录<ArrowRight size={17} /></button>
         </form> : <>
-          <Mark />
-          <h1 className="ll-welcome">欢迎使用 <strong>LiaoLab</strong> 服务器系统</h1>
-          <p className="ll-prompt">请选择您的身份</p>
+          <div className="portal-tag">LIAOLAB / ACCESS</div>
+          <h1 className="ll-welcome">欢迎登录</h1>
+          <p className="ll-prompt">请选择身份，进入你的工作空间</p>
           <div className="ll-roles">
             {(['member', 'manage'] as const).map(choice => <button type="button" key={choice}
-              className="ll-choice ll-glass" onClick={() => choose(choice)}>
+              className="ll-choice" onClick={() => choose(choice)}>
               <SymbolIcon role={choice} />
               <span className="ll-arrow"><ArrowRight size={16} /></span>
               <strong>{titles[choice]}</strong>
@@ -139,7 +139,7 @@ export function LoginView(props: {
           </div>
           {props.reason && <p role="alert" className="ll-problem">{props.reason}</p>}
         </>}
-      </motion.div>
+      </div>
     </div>
     <footer className="ll-foot">
       <button type="button" className="ll-quiet" disabled={!!progress} onClick={props.onSettings}><Server />中心服务器<ChevronRight /></button>

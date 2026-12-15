@@ -279,15 +279,9 @@ export type SingleInstanceRole = 'primary' | 'secondary' | 'degraded';
 /**
  * Decide how to run given the outcome of `app.requestSingleInstanceLock()`.
  *
- * Electron backs the lock with a symlink under `userData` on Windows. A
- * restricted token (sandbox, or an account without
- * SeCreateSymbolicLinkPrivilege) cannot create symlinks, so the call returns
- * `false` and Chromium logs "Lock file can not be created: Access is denied"
- * even though this is the only instance — the client would then quit without
- * ever showing a window. When the lock path names no live process we therefore
- * fall back to `degraded` and start anyway.
  */
 export function decideSingleInstance(input: {
+  platform?: NodeJS.Platform;
   lockAcquired: boolean;
   lockPid: number | null;
   selfPid: number;
@@ -295,6 +289,7 @@ export function decideSingleInstance(input: {
   if (input.lockAcquired) {
     return 'primary';
   }
+  if (input.platform === 'win32') return 'secondary';
   const pid = input.lockPid;
   if (pid !== null && Number.isInteger(pid) && pid > 0 && pid !== input.selfPid) {
     return 'secondary';

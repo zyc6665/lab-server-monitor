@@ -1,7 +1,7 @@
 /** Read-only audit log with actor/action/time filters and paging. */
 import { useEffect, useState } from 'react';
-import { Card, EmptyRow, ErrorBanner, Loading } from '../components';
-import { fetchJson } from '../bridge';
+import { Card, EmptyRow, ErrorBanner, Loading, Pill } from '../components';
+import { fetchJson, formatTime } from '../bridge';
 
 interface AuditEntry {
   id: number;
@@ -158,13 +158,13 @@ export function AuditView(): React.JSX.Element {
                 ) : null}
                 {entries.map((entry) => (
                   <tr key={entry.id}>
-                    <td className="mono small">{entry.at ?? '—'}</td>
+                    <td className="mono small" title={entry.at ?? ''}>{formatTime(entry.at)}</td>
                     <td>{entry.actor ?? '—'}</td>
                     <td className="mono small">{entry.action}</td>
                     <td className="mono small">{entry.target ?? '—'}</td>
                     <td className="mono small">{entry.ip ?? '—'}</td>
-                    <td className={entry.result === 'ok' ? 'audit-ok' : String(entry.result ?? '').startsWith('error') ? 'audit-error' : undefined}>
-                      {entry.result ?? '—'}
+                    <td>
+                      {entry.result === 'ok' ? <Pill text="成功" tone="ok" /> : <span className={entry.result?.startsWith('error') ? 'audit-error' : undefined}>{entry.result ?? '—'}</span>}
                     </td>
                   </tr>
                 ))}

@@ -1,11 +1,11 @@
 /** Renderer shell: boot, sign-in, navigation rail and the role-specific views. */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Identity } from '../shared/types';
+import { memberNotices } from '../shared/member-notices';
 import { bridge, hasBridge } from './bridge';
 import { ErrorBanner, TitleBar } from './components';
-import { Moon, Sun } from 'lucide-react';
-import { MotionConfig } from 'motion/react';
-import { Silk } from './Brand';
+import { GlobalSearch } from './GlobalSearch';
+import { Moon, Search, Sun } from 'lucide-react';
 import { Navigation, Subnav } from './Navigation';
 import { loadPreference, savePreference } from './preferences';
 import { homeFor } from './home';
@@ -52,11 +52,13 @@ export function App(): React.JSX.Element {
   const [serverUrl, setServerUrl] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [screen, setScreen] = useState<Screen>('home');
   const [hostName, setHostName] = useState<string | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [canRemember, setCanRemember] = useState(false);
   const [compact, setCompact] = useState(() => loadPreference('rail') === 'compact');
+  const [displayMotion, setDisplayMotion] = useState(() => loadPreference('display-motion') || 'auto');
   const [dark, setDark] = useState(() => {
     const theme = loadPreference('theme');
     return theme ? theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
@@ -64,6 +66,18 @@ export function App(): React.JSX.Element {
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   }, [dark]);
+  useEffect(() => {
+    function onShortcut(event: KeyboardEvent): void {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        if (phase === 'ready' && identity) setSearchOpen(value => !value);
+      } else if (event.key === 'Escape') {
+        setSearchOpen(false);
+      }
+    }
+    window.addEventListener('keydown', onShortcut);
+    return () => window.removeEventListener('keydown', onShortcut);
+  }, [phase, identity]);
   const feedState = useFeedState();
   const sync = useSyncState();
   const staleSince = lastSyncLabel(sync.lastOkAt);
@@ -133,6 +147,7 @@ export function App(): React.JSX.Element {
 
   async function signOut(): Promise<void> {
     setSettingsOpen(false);
+    setSearchOpen(false);
     setHostName(null);
     setToasts([]);
     setPhase('loading');
@@ -162,19 +177,34 @@ export function App(): React.JSX.Element {
 
   const ready = phase === 'ready' && identity !== null;
   const fleetWide = identity !== null && isFleetWide(identity);
+  const wall = ready && screen === 'home' && homeFor(identity) === 'admin';
+  const member = ready && homeFor(identity) === 'member';
 
   const groups = identity ? navigationFor(identity) : [];
   const group = groups.find(g => g.items.some(item => item.id === screen));
   const themeLabel = dark ? '切换到浅色模式' : '切换到深色模式';
   return (
-    <MotionConfig reducedMotion="user">
-      <div className="app-shell ll-window" data-work={ready ? '' : undefined} data-compact={compact ? '' : undefined}>
-        <Silk dark={dark} />
+      <div className="app-shell ll-window" data-work={ready ? '' : undefined} data-compact={ready && compact ? '' : undefined}
+        data-wall={wall ? '' : undefined} data-motion={displayMotion}>
         <TitleBar serverUrl={serverUrl}>
           {ready && <span className="ll-sync" title={serverUrl} data-feed={sync.failing ? 'offline' : feedState}>
             <i className="ll-dot" />{sync.failing ? '同步失败' : feedStateLabel(feedState)}
             {sync.lastOkAt && <span>· {staleSince} 同步</span>}
           </span>}
+          <select aria-label="界面动效" title="界面动效" className="wall-motion" value={displayMotion}
+            onChange={event => {
+              setDisplayMotion(event.target.value);
+              savePreference('display-motion', event.target.value);
+            }}>
+            <option value="auto">动效随系统</option>
+            <option value="on">开启动效</option>
+            <option value="off">关闭动效</option>
+          </select>
+          {ready && <button type="button" className="ll-search-trigger" title="全局搜索（Ctrl+K）" onClick={() => setSearchOpen(true)}>
+            <Search size={15} strokeWidth={2} />
+            <span>搜索</span>
+            <kbd>Ctrl K</kbd>
+          </button>}
           <button type="button" className="ll-icon" title={themeLabel} aria-label={themeLabel} onClick={() => {
             setDark(!dark);
             savePreference('theme', dark ? 'light' : 'dark');
@@ -193,7 +223,7 @@ export function App(): React.JSX.Element {
             }} />
           <div className="ll-workspace">
             <Subnav group={group} screen={screen} onNavigate={setScreen} />
-            {sync.failing || feedState === 'offline' ? (
+            {!wall && (sync.failing || feedState === 'offline') ? (
               <div className={`connection-banner${sync.failing ? ' is-error' : ''}`} role="status">
                 <strong>{sync.failing ? '暂时无法从中心服务获取数据' : '实时事件流已断开'}</strong>
                 <span>
@@ -204,7 +234,15 @@ export function App(): React.JSX.Element {
                 </span>
               </div>
             ) : null}
-            <div className="app-body" key={screen}>
+            <div className="app-body" data-screen={screen} key={member ? 'member' : wall ? 'queue' : screen}>
+              {member && <MemberHome identity={identity} onOpenHost={openHost} hidden={screen !== 'home'}
+                onNotice={(kind, host) => {
+                  const id = ++toastSeq;
+                  const text = memberNotices[kind];
+                  setToasts(current => [...current.slice(-2), { id, title: host, text, tone: 'muted' }]);
+                  setTimeout(() => setToasts(current => current.filter(toast => toast.id !== id)), 8000);
+                  void bridge().memberNotice?.(kind).catch(() => undefined);
+                }} />}
               {screen === 'alerts' ? (
                 <AlertsView identity={identity} canManage={fleetWide} onOpenHost={openHost} />
               ) : screen === 'hosts' && fleetWide ? (
@@ -218,7 +256,7 @@ export function App(): React.JSX.Element {
               ) : screen === 'inventory' && fleetWide ? (
                 <InventoryView />
               ) : screen === 'reports' && fleetWide ? (
-                <ReportsView />
+                <ReportsView admin={identity.role === 'admin'} />
               ) : screen === 'slurm' && fleetWide ? (
                 <SlurmView />
               ) : screen === 'audit' && identity.role === 'admin' ? (
@@ -242,21 +280,34 @@ export function App(): React.JSX.Element {
                     setScreen(next);
                   }}
                 />
-              ) : homeFor(identity) === 'member' ? (
-                <MemberHome identity={identity} onOpenHost={openHost} />
-              ) : homeFor(identity) === 'operator' ? (
+              ) : member ? null : homeFor(identity) === 'operator' ? (
                 <OperatorHome
                   identity={identity}
                   onNavigate={(next) => setScreen(next)}
                   onOpenHost={openHost}
                 />
               ) : (
-                <AdminHome onOpenHost={openHost} identity={identity} onNavigate={(next) => setScreen(next)} />
+                <AdminHome wall={wall} feedState={feedState} onOpenHost={openHost} identity={identity} onNavigate={setScreen} />
               )}
             </div>
           </div>
           {hostName !== null && <HostDrawer name={hostName} canManage={fleetWide} onBack={() => setHostName(null)} />}
         </div>}
+
+        {ready && identity ? <GlobalSearch
+          open={searchOpen}
+          identity={identity}
+          groups={groups}
+          onClose={() => setSearchOpen(false)}
+          onNavigate={next => { setHostName(null); setScreen(next); }}
+          onOpenHost={openHost}
+          onSettings={() => setSettingsOpen(true)}
+          onToggleTheme={() => {
+            setDark(!dark);
+            savePreference('theme', dark ? 'light' : 'dark');
+          }}
+          onLogout={() => void signOut()}
+        /> : null}
 
         {toasts.length > 0 ? (
           <div className="toast-stack" aria-live="polite">
@@ -277,7 +328,6 @@ export function App(): React.JSX.Element {
           />
         ) : null}
       </div>
-    </MotionConfig>
   );
 }
 

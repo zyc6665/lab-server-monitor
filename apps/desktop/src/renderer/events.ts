@@ -31,7 +31,7 @@ interface FeedSnapshot {
 }
 
 /** Events that carry no new data and would only cause a useless refetch. */
-const SILENT_TYPES = new Set(['ready']);
+const SILENT_TYPES = new Set(['ready', 'telemetry']);
 
 let snapshot: FeedSnapshot = { state: 'connecting', revision: 0 };
 const listeners = new Set<() => void>();

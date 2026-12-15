@@ -1,10 +1,19 @@
 /** Member home: only this member's accounts, usage and account issues. */
-import { AlertTriangle, HardDrive, RefreshCw, Server } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, Cpu, HardDrive, RefreshCw, Server } from 'lucide-react';
 import { ExportButton } from './ExportButton';
-import { formatBytes, formatNumber, formatTime } from '../bridge';
+import { formatBytes, formatNumber, formatPercent, formatTime } from '../bridge';
 import { LaunchProgress } from './LoginView';
 import { ErrorBanner } from '../components';
 import { usePolled } from '../usePoll';
+import { useTelemetry } from '../telemetry';
+import type { ReservationData } from '../api-types';
+import type { MemberNotice } from '../../shared/member-notices';
+import { blocked, ReservationWatch } from './reservation-plan';
+import { Reservations } from './Reservations';
+import { gib, SampleStatus } from './LiveGpuPanel';
+import { ageLabel, freeMemory, liveFrame } from './live-data';
+import { classifyCard, eligibleCards, JobWatch, jobsIssue, quietHours, ResourceWatch } from './resource-watch';
 import {
   DashBadge,
   DashEmpty,
@@ -21,6 +30,12 @@ interface MemberAccount {
   home_size_bytes: number | null;
   data_size_bytes: number | null;
   username?: string;
+  gpu_memory_mb?: number | null;
+  gpu_process_count?: number | null;
+  usage_delta_bytes?: number | null;
+  usage_delta_days?: number | null;
+  usage_stale?: boolean;
+  usage_readable?: boolean;
 }
 
 interface MemberHost {
@@ -30,9 +45,12 @@ interface MemberHost {
   last_scan_at: string | null;
   last_error: string | null;
   account: MemberAccount;
+  silenced?: boolean;
+  recent_jobs?: Array<{ pid: number; first_seen: number; last_seen: number; ended: number | null; peak_mb: number | null }>;
 }
 
 interface MySummaryPayload {
+  reservations?: ReservationData;
   mode: string;
   member: string;
   member_id: number | null;
@@ -62,11 +80,141 @@ function stateTone(state: string, issues: string[]): DashTone {
   return 'muted';
 }
 
-export function MemberHome(props: {
-  identity: { username: string };
+function storageTrend(account: MemberAccount) {
+  if (account.usage_readable === false) return '存储不可读';
+  if (account.usage_stale) return '存储数据已过期';
+  const delta = account.usage_delta_bytes;
+  if (delta == null || !account.usage_delta_days) return '等待存储基线';
+  return `近 ${account.usage_delta_days} 天 ${delta >= 0 ? '+' : '−'}${formatBytes(Math.abs(delta))}`;
+}
+
+interface MemberOptions {
+  hidden?: boolean;
+  onNotice?(kind: MemberNotice, host: string): void;
   onOpenHost?(name: string): void;
+}
+
+function MemberGpu({ hosts, onOpenHost, onNotice, hidden, failed, reservations, reload }: MemberOptions & {
+  hosts: MemberHost[]; failed: boolean; reservations?: ReservationData; reload(): void;
+}) {
+  const { series, now } = useTelemetry('self');
+  const [minimum, setMinimum] = useState('');
+  const [model, setModel] = useState('');
+  const [count, setCount] = useState('1');
+  const [mode, setMode] = useState('off');
+  const [watchJobs, setWatchJobs] = useState(false);
+  const [quiet, setQuiet] = useState(true);
+  const [bookingNotices, setBookingNotices] = useState(true);
+  const [bookingWatch] = useState(() => new ReservationWatch());
+  const rule = useMemo(() => ({ model, count: Math.max(1, Math.ceil(Number(count))), minimum: Math.max(0, Number(minimum)) }), [model, count, minimum]);
+  const scope = JSON.stringify(hosts.filter(host => !host.silenced && host.account.state === 'present' && series[host.name]?.length)
+    .map(host => [host.name, host.account.username]).sort());
+  const watch = useMemo(() => new ResourceWatch(), [rule, mode, failed, scope]);
+  const jobWatch = useMemo(() => new JobWatch(), [watchJobs, failed, scope]);
+  const calendar = reservations?.calendar ?? [];
+  const unavailableSoon = (host: string, uuid: string) => blocked(calendar,{host,uuid},now,now+30*60000);
+  useEffect(() => {
+    if (failed || !onNotice) return;
+    const muted = quiet && quietHours(new Date().getHours(), 22, 8);
+    if (bookingNotices && reservations) {
+      for (const notice of bookingWatch.observe(reservations,now,muted)) onNotice(notice.kind,notice.label);
+    }
+    if (mode === 'off' && !watchJobs) return;
+    let notified = false;
+    for (const host of hosts) {
+      const point = series[host.name]?.at(-1);
+      if (!point || host.silenced || host.account.state !== 'present') continue;
+      if (watchJobs && jobWatch.observe(point, now) && !muted) onNotice('job', host.name);
+      if (mode !== 'off' && !muted && !notified && watch.observe({
+        ...point, gpus: point.gpus.filter(gpu => !unavailableSoon(host.name,gpu.uuid)),
+      }, now, rule)) {
+        onNotice('card', host.name);
+        if (mode === 'once') { setMode('off'); notified = true; }
+      }
+    }
+  }, [hosts, series, now, jobWatch, watch, rule, mode, quiet, watchJobs, failed, onNotice, reservations, bookingWatch, bookingNotices]);
+  if (hidden || !hosts.length) return null;
+  const rows = hosts.map(host => {
+    const points = series[host.name] ?? [];
+    return { host, points, ...liveFrame(points, now) };
+  });
+  const resources = rows.flatMap(({ host, points }) => failed || host.silenced || host.account.state !== 'present' ? []
+    : eligibleCards(points, now, rule).map(gpu => ({ host, points, gpu })));
+  const jobs = rows.flatMap(({ host, reading, fresh, points }) => {
+    if (!fresh || !reading?.jobs || jobsIssue(reading, now)) return [];
+    return reading.jobs.map(job => ({ host, points, job, reading, gpu: reading.gpus.find(gpu => gpu.uuid === job.uuid) }));
+  });
+  const unavailable = rows.filter(row => !row.fresh || !row.reading?.jobs || jobsIssue(row.reading, now));
+  const history = hosts.flatMap(host => (host.recent_jobs ?? []).map(job => ({ host, job })))
+    .sort((left, right) => right.job.last_seen - left.job.last_seen).slice(0, 10);
+  const hasSamples = rows.some(row => row.latest);
+  const total = jobs.every(({ job }) => job.used_mb != null)
+    ? jobs.reduce((sum, { job }) => sum + (job.used_mb ?? 0), 0) : null;
+  return <>
+    <DashSection title="我的 GPU 作业" hint={jobs.length ? `已观测 ${jobs.length} 个进程 · 我的显存 ${gib(total)}` : undefined}>
+      <DashPanel>
+        {jobs.map(({ host, points, job, gpu, reading }) => <DashRow key={`${host.name}/${job.uuid}/${job.pid}`} icon={Cpu}
+          title={`${host.name} · GPU ${gpu?.index ?? '—'}${job.runtime_s != null ? ` · 运行 ${Math.floor(job.runtime_s / 3600)} 小时 ${Math.floor(job.runtime_s / 60) % 60} 分` : ''}`}
+          subtitle={`PID ${job.pid} · 我的显存 ${gib(job.used_mb)} · 峰值 ${gib(job.peak_mb)} · 作业更新 ${ageLabel(reading.jobs_sampled_at ?? reading.sampled_at, now)}`}
+          meta={<SampleStatus points={points} now={now} />} onClick={onOpenHost && (() => onOpenHost(host.name))} />)}
+        {unavailable.map(({ host, points, latest, fresh }) => {
+          const account = host.account;
+          const fallback = account.gpu_process_count ? `巡检记录 ${account.gpu_process_count} 个进程 · ${gib(account.gpu_memory_mb)}` : '暂无作业归属数据';
+          const message = latest && !fresh ? '实时采样中断，当前作业未知，请联系管理员检查采集' : latest ? jobsIssue(latest, now) ?? '等待作业归属更新' : fallback;
+          return <DashRow key={host.name} icon={Cpu} tone={latest && !fresh ? 'warn' : 'muted'}
+            title={host.name} subtitle={message} meta={<SampleStatus points={points} now={now} />}
+            onClick={onOpenHost && (() => onOpenHost(host.name))} />;
+        })}
+        {!jobs.length && !unavailable.length && <DashEmpty text="暂未观测到你的 GPU 作业" icon={Cpu} tone="muted" />}
+      </DashPanel>
+      {history.length > 0 && <details className="gpu-recent"><summary>近 30 天作业记录 · 最近 {history.length} 条</summary>
+        {history.map(({ host, job }, index) => <DashRow key={index} icon={Cpu} title={`${host.name} · PID ${job.pid} · 峰值 ${gib(job.peak_mb)}`}
+          subtitle={`首次 ${formatTime(new Date(job.first_seen).toISOString())} · 末次 ${formatTime(new Date(job.last_seen).toISOString())}`}
+          meta={job.ended ? '已停止观测' : '未确认结束'} />)}
+      </details>}
+    </DashSection>
+    <DashSection title="按需找卡" hint="按剩余显存筛选，已排除维护主机和风险卡。实际使用请遵守调度分配。">
+      <DashPanel>
+        <div className="gpu-rules">
+          <label className="gpu-filter">型号<input placeholder="全部" value={model} onChange={event => setModel(event.target.value)} /></label>
+          <label className="gpu-filter">每卡至少<input type="number" min="0" step="any" placeholder="0" aria-label="所需显存（GiB）" value={minimum}
+            onChange={event => setMinimum(event.target.value)} />GiB</label>
+          <label className="gpu-filter">同机至少<input type="number" min="1" step="1" value={count} onChange={event => setCount(event.target.value)} />张</label>
+        </div>
+        <div className="gpu-rules">
+          <label>空闲候选提醒 <select value={mode} onChange={event => setMode(event.target.value)}>
+            <option value="off">关闭</option><option value="once">仅一次</option><option value="repeat">每次重新满足</option>
+          </select></label>
+          <label><input type="checkbox" checked={watchJobs} onChange={event => setWatchJobs(event.target.checked)} /> 作业消失提醒</label>
+          {reservations && <label><input type="checkbox" checked={bookingNotices} onChange={event => setBookingNotices(event.target.checked)} /> 递补、到期和冲突提醒</label>}
+          <label><input type="checkbox" checked={quiet} onChange={event => setQuiet(event.target.checked)} /> 22:00–08:00 免打扰</label>
+          <small>本次登录有效 · 连续 3 分钟无计算作业、利用率 ≤ 5%、显存占用 &lt; 10% 才提醒</small>
+          {reservations?.calendar && <small>空闲提醒排除未来 30 分钟内有预约或维护的卡。预约结束前 30 分钟和 10 分钟提醒。</small>}
+        </div>
+      </DashPanel>
+      <DashPanel>
+        {resources.map(({ host, points, gpu }) => <DashRow key={`${host.name}/${gpu.uuid}`} icon={Cpu}
+          title={`${host.name} · GPU ${gpu.index} · 剩余 ${gib(freeMemory(gpu))}`}
+          subtitle={`${gpu.name} · ${unavailableSoon(host.name,gpu.uuid) ? '30 分钟内有预约或维护' : classifyCard(points, gpu, now)} · 利用率 ${formatPercent(gpu.util)} · 总显存 ${gib(gpu.total_mb)}`}
+          meta={<SampleStatus points={points} now={now} />} onClick={onOpenHost && (() => onOpenHost(host.name))} />)}
+        {!resources.length && <DashEmpty icon={Cpu} tone="muted" text={hasSamples
+          ? '没有满足条件的 GPU。已排除过期和缺测的读数。' : '当前仅有巡检快照，无法判断实时剩余显存。'} />}
+      </DashPanel>
+      {reservations && <Reservations data={reservations} reload={reload} now={now} required={rule.count} cards={resources
+        .filter(({ points, gpu }) => points.at(-1)?.quality === 'ok' && gpu.uuid)
+        .map(({ host, gpu, points }) => {
+          const state = classifyCard(points,gpu,now);
+          return { host: host.name, uuid: gpu.uuid, gpu_index: gpu.index, idle: state === '空闲候选',
+            label: `${host.name} · GPU ${gpu.index} · ${unavailableSoon(host.name,gpu.uuid) ? '近期有安排' : state}` };
+        }).sort((a,b)=>Number(b.idle)-Number(a.idle))} />}
+    </DashSection>
+  </>;
+}
+
+export function MemberHome(props: MemberOptions & {
+  identity: { username: string };
 }): React.JSX.Element {
-  const { data, error, loading, reload } = usePolled<MySummaryPayload>('/api/my/summary');
+  const { data, error, loading, reload } = usePolled<MySummaryPayload>('/api/my/summary?jobs=1');
   const hosts = data?.hosts ?? [];
   const summary = data?.summary;
 
@@ -76,16 +224,16 @@ export function MemberHome(props: {
   );
   const totalBytes = (summary?.home_bytes ?? 0) + (summary?.data_bytes ?? 0);
 
-  if (!data) return error
+  if (!data) return props.hidden ? <></> : error
     ? <ErrorBanner message={error} onRetry={reload} />
     : <div className="ll-content"><LaunchProgress message="正在同步工作台…" /></div>;
 
   return (
-    <div className="ll-dash">
+    <div className="ll-dash" style={props.hidden ? { display: 'none' } : undefined}>
       <header className="ll-dash-head">
         <div>
           <h1>{data?.member ? `${data.member}的服务器` : '我的服务器'}</h1>
-          <p className="ll-dash-sub">账号状态与存储用量 · 每 30 秒刷新</p>
+          <p className="ll-dash-sub">GPU 数据按采样更新 · 账号与存储每 30 秒刷新</p>
         </div>
         <div className="ll-dash-actions">
           <ExportButton kind="mine" label="导出 CSV" />
@@ -97,6 +245,9 @@ export function MemberHome(props: {
       </header>
 
       {error ? <ErrorBanner message={error} onRetry={reload} /> : null}
+
+      <MemberGpu hosts={hosts} onOpenHost={props.onOpenHost} onNotice={props.onNotice} hidden={props.hidden} failed={!!error}
+        reservations={data.reservations} reload={reload} />
 
       <div className="ll-dash-stats">
         <DashStat
@@ -163,7 +314,7 @@ export function MemberHome(props: {
                   icon={Server}
                   tone={tone}
                   title={host.name}
-                  subtitle={`${host.address ?? '—'} · 家目录 ${formatBytes(host.account.home_size_bytes)} · /data ${formatBytes(host.account.data_size_bytes)}`}
+                  subtitle={`${host.silenced ? '维护中 · ' : ''}家目录 ${formatBytes(host.account.home_size_bytes)} · /data ${formatBytes(host.account.data_size_bytes)} · ${storageTrend(host.account)}`}
                   meta={
                     <span className="ll-dash-member-meta">
                       <DashBadge text={stateLabel} tone={tone} />

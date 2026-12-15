@@ -1,15 +1,20 @@
 import {
-  Bell, CalendarClock, Layers3, LayoutDashboard, LogOut, PanelLeftClose,
-  PanelLeftOpen, Server, Settings2, SlidersHorizontal, UserRoundCog,
+  Activity, Bell, CalendarClock, ChartNoAxesCombined, ClipboardList, Cpu, Database, FileChartColumn,
+  HardDrive, Layers3, LayoutDashboard, ListChecks, LogOut, PanelLeftClose, PanelLeftOpen, Radar,
+  ScrollText, Server, Settings2, ShieldCheck, SlidersHorizontal, SquareTerminal, UserRoundCog, UsersRound,
 } from 'lucide-react';
 import type { Identity } from '../shared/types';
 import { roleLabel } from './home';
 import type { NavGroup, Screen } from './nav';
 
-const icons = {
-  home: LayoutDashboard, alerts: Bell, hosts: Server, compute: Layers3,
+export const screenIcons = {
+  home: Radar, queue: LayoutDashboard, alerts: Bell, hosts: Server, compute: Layers3,
   tasks: CalendarClock, settings: SlidersHorizontal, profile: UserRoundCog,
-};
+  users: UsersRound, terminal: SquareTerminal, disk: HardDrive, inventory: Database,
+  reports: FileChartColumn, slurm: Activity, operations: ListChecks, access: ShieldCheck, audit: ScrollText,
+} satisfies Record<Screen, typeof Server>;
+
+const tabIcons: Partial<Record<Screen, typeof Server>> = { compute: Cpu, tasks: ClipboardList, queue: ChartNoAxesCombined };
 
 export function Navigation(props: {
   identity: Identity;
@@ -29,7 +34,7 @@ export function Navigation(props: {
     <nav aria-label="主导航">
       {props.groups.map(group => {
         const id = group.items[0]!.id;
-        const Icon = id in icons ? icons[id as keyof typeof icons] : Server;
+        const Icon = screenIcons[id];
         const selected = group.items.some(item => item.id === props.screen);
         return <div key={id}>
           {group.section && <div className="ll-section">{group.section}</div>}
@@ -62,7 +67,10 @@ export function Subnav(props: {
   const { group } = props;
   if (!group || group.items.length < 2) return null;
   return <nav className="ll-tabs" aria-label={group.label}>
-    {group.items.map(item => <button key={item.id} type="button" aria-current={item.id === props.screen ? 'page' : undefined}
-      onClick={() => props.onNavigate(item.id)}>{item.label}</button>)}
+    {group.items.map(item => {
+      const Icon = tabIcons[item.id] ?? screenIcons[item.id];
+      return <button key={item.id} type="button" aria-current={item.id === props.screen ? 'page' : undefined}
+        onClick={() => props.onNavigate(item.id)}><Icon size={15} />{item.label}</button>;
+    })}
   </nav>;
 }

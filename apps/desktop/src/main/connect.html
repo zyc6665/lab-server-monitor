@@ -4,27 +4,38 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
+      content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
     />
     <title>连接中心服务器</title>
     <style>
       :root {
         color-scheme: light dark;
-        font-family: "Microsoft YaHei", "Segoe UI", sans-serif;
+        font-family: 'Segoe UI Variable', 'Microsoft YaHei UI', sans-serif;
+        --line: light-dark(#a5c2dc,#315979);
+        --muted: light-dark(#3f5b78,#adcae2);
+        --beam: light-dark(#005eca,#54ddfc);
       }
       body {
         margin: 0;
-        padding: 28px 30px;
-        background: #f5f7fb;
-        color: #1f2937;
+        padding: 24px 30px;
+        min-height: 100vh;
+        box-sizing: border-box;
+        color: light-dark(#0b2445,#e7f6ff);
+        background: radial-gradient(color-mix(in srgb,var(--line) 40%,transparent) .6px,transparent .9px) center / 20px 20px,
+          linear-gradient(140deg,light-dark(#dcf0ff,#0c2c46),light-dark(#f7fbff,#050d19));
       }
       h1 {
         margin: 0 0 8px;
-        font-size: 20px;
+        font-size: 23px;
+      }
+      .brand {
+        display: flex; align-items: center; gap: 9px; padding-bottom: 8px; margin-bottom: 10px;
+        font: 13px Consolas,monospace; color: var(--beam); letter-spacing: .14em;
+        background: linear-gradient(to right,var(--beam),transparent) bottom left / 100% 1px no-repeat;
       }
       p {
         margin: 0 0 20px;
-        color: #5b6472;
+        color: var(--muted);
         font-size: 13px;
         line-height: 1.6;
       }
@@ -37,25 +48,28 @@
       input {
         box-sizing: border-box;
         width: 100%;
-        padding: 10px 12px;
-        border: 1px solid #c7ceda;
-        border-radius: 8px;
-        font-size: 14px;
+        padding: 12px 14px;
+        font: 14px Consolas,monospace;
         outline: none;
       }
+      input, button {
+        border: 1px solid var(--line); border-radius: 6px;
+        color: inherit; background: light-dark(white,#10273d);
+      }
       input:focus {
-        border-color: #2f6fed;
-        box-shadow: 0 0 0 3px rgba(47, 111, 237, 0.15);
+        border-color: var(--beam);
+        box-shadow: 0 0 0 3px color-mix(in srgb,var(--beam) 16%,transparent);
       }
       .hint {
         margin-top: 8px;
-        color: #7b8492;
+        color: var(--muted);
         font-size: 12px;
       }
       .error {
         min-height: 20px;
         margin-top: 10px;
-        color: #b42318;
+        color: light-dark(#ba254b,#ff8099);
+        overflow-wrap: anywhere;
         font-size: 12px;
         line-height: 1.5;
       }
@@ -63,64 +77,27 @@
         display: flex;
         justify-content: flex-end;
         gap: 10px;
-        margin-top: 18px;
+        margin-top: 12px;
       }
       button {
         padding: 9px 18px;
-        border: 1px solid #c7ceda;
-        border-radius: 8px;
-        background: #fff;
-        color: #1f2937;
-        font-size: 13px;
+        font: inherit; font-size: 14px;
         cursor: pointer;
       }
       button.primary {
-        border-color: #2f6fed;
-        background: #2f6fed;
-        color: #fff;
+        border-color: transparent;
+        background: linear-gradient(112deg, light-dark(#0065cf,#48eced),light-dark(#104ac8,#69baff));
+        color: light-dark(white,#021926); font-weight: 600;
       }
+      button:hover { filter: brightness(1.07); }
       button:disabled {
         opacity: 0.6;
         cursor: default;
       }
-      @media (prefers-color-scheme: dark) {
-        body {
-          background: #151a23;
-          color: #e5e9f0;
-        }
-        p,
-        .hint {
-          color: #9aa4b2;
-        }
-        input,
-        button {
-          border-color: #3b4555;
-          background: #1d2430;
-          color: #e5e9f0;
-        }
-        button.primary {
-          border-color: #4c8dff;
-          background: #4c8dff;
-          color: #fff;
-        }
-      }
-      body {
-        background: radial-gradient(ellipse at 95% 0%,light-dark(#e3deff,#24214e),transparent 70%),
-          linear-gradient(145deg, light-dark(#d8e8ff,#102853), light-dark(#f7fbff,#091221));
-        min-height: 100vh;
-        box-sizing: border-box;
-        color: light-dark(#122444,#eef5ff);
-      }
-      h1 {font-size:23px;letter-spacing:-.5px;}
-      h1::before {content:'LiaoLab';display:block;font-size:14px;color:light-dark(#1865e8,#8fc2ff);margin-bottom:12px;}
-      input,button {border-radius:12px;font:inherit;font-size:14px;}
-      input {padding:12px 14px;}
-      button.primary {background:linear-gradient(165deg,#347cf4,#155fdd);box-shadow:0 6px 14px #0e4caa26;}
-      button:hover {filter:brightness(1.06);}
-      .error {color:light-dark(#b42318,#ff8996);}
     </style>
   </head>
   <body>
+    <div class="brand"><img src="renderer/liaolab.png" alt="" width="28" height="28" />LIAOLAB / CONNECTION</div>
     <h1>连接中心服务器</h1>
     <p>输入实验室提供的地址，连接后请重新登录。</p>
     <label for="server-url">服务器地址</label>

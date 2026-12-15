@@ -120,7 +120,7 @@ function AccountBindingCard(): React.JSX.Element {
     <Card title="我的账号绑定" hint="平台登录与服务器账号是两套用户名，绑定后才能看到对应主机数据">
       {error ? <ErrorBanner message={error} /> : null}
       {links ? (
-        <div>
+        <div className="profile-links">
           <p className="muted small">
             平台登录：{links.platform.username} · {links.platform.disabled ? '已停用' : '正常'}
             {links.platform.expires_at ? ` · 到期 ${links.platform.expires_at}` : ''}
@@ -135,7 +135,8 @@ function AccountBindingCard(): React.JSX.Element {
                   <tr key={row.id}>
                     <td>{row.username}</td>
                     <td>{row.host_name}</td>
-                    <td>{row.disabled_at ? '已停用' : (LINK_STATE[row.status] ?? row.status)}</td>
+                    <td><Pill text={row.disabled_at ? '已停用' : (LINK_STATE[row.status] ?? row.status)}
+                      tone={row.disabled_at ? 'warn' : row.status === 'confirmed' ? 'ok' : 'muted'} /></td>
                     <td>{row.expires_at ?? '—'}</td>
                   </tr>
                 ))}

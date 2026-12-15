@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const state = vi.hoisted(() => ({
   windows: [] as FakeWindow[],
   handlers: new Map<string, (event: unknown, payload?: unknown) => unknown>(),
+  appIcon: { asset: 'new-brand-icon' },
 }));
 
 class FakeWebContents extends EventEmitter {}
@@ -13,7 +14,7 @@ class FakeWindow extends EventEmitter {
   destroyed = false;
   visible = true;
 
-  constructor() {
+  constructor(public readonly options: Record<string, unknown>) {
     super();
     state.windows.push(this);
   }
@@ -58,6 +59,9 @@ vi.mock('electron', () => ({
     },
   },
 }));
+vi.mock('../src/main/icon', () => ({
+  loadAppIcon: () => state.appIcon,
+}));
 
 const { showConnectWindow } = await import('../src/main/connect-window');
 
@@ -84,6 +88,11 @@ describe('connect window', () => {
     });
     expect(onSave).not.toHaveBeenCalled();
     expect(win.isDestroyed()).toBe(false);
+  });
+
+  it('uses the application icon for the native server connection window', () => {
+    showConnectWindow({ onSave: vi.fn(), onCancel: vi.fn() });
+    expect(state.windows[0].options.icon).toBe(state.appIcon);
   });
 
   it('saves a normalised URL and closes the dialog', async () => {

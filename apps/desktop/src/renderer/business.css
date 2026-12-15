@@ -131,7 +131,7 @@
     box-shadow 0.16s ease;
 }
 
-.stat-card:not(:disabled):hover {
+button.stat-card:not(:disabled):hover {
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
   box-shadow: var(--surface-shadow-hover,
     0 2px 4px rgba(20, 30, 55, 0.06),

@@ -1,0 +1,113 @@
+.gpu-panel {
+  min-width: 0; display: flex; flex: 1; flex-direction: column; gap: .65em;
+  padding: 1em; font-size: clamp(12px, .98vw, 17px); font-variant-numeric: tabular-nums;
+  color: var(--text); container-type: inline-size;
+}
+.gpu-title, .gpu-caption, .gpu-card header, .gpu-vram {
+  display: flex; justify-content: space-between; gap: .5em; align-items: center; flex-wrap: wrap;
+}
+.gpu-title { flex-wrap: nowrap; }
+.gpu-title > b, .gpu-title button { min-width: 0; font: 600 1.42em var(--display); }
+.gpu-title b, .gpu-name, .gpu-jobs { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.gpu-title svg { color: var(--beam); flex: none; }
+.gpu-status {
+  flex: none; display: inline-flex; align-items: center; gap: .58em;
+  font-size: max(12px, .94em); color: var(--text-muted); white-space: nowrap;
+}
+.gpu-status[data-tone="ok"] { color: var(--ok); }
+.gpu-status[data-tone="warn"] { color: var(--warn); }
+.gpu-status i { width: .55em; height: .55em; border-radius: 50%; background: currentColor; }
+.gpu-status:not([data-tone="stale"]) i.is-new { animation: gpu-sample .58s ease-out; }
+@keyframes gpu-sample {
+  from { box-shadow: 0 0 0 0 currentColor; }
+  to { box-shadow: 0 0 0 .7em transparent; }
+}
+.gpu-caption, .gpu-card, .gpu-plot, .gpu-empty { color: var(--text-muted); }
+.gpu-grid {
+  flex: 1; display: grid; gap: .8em; min-width: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15.8em), 1fr));
+}
+.gpu-card {
+  --channel: var(--beam);
+  min-width: 0; display: flex; flex-direction: column; justify-content: space-between; gap: .6em;
+  padding: .95em; border-radius: 7px; border: 1px solid color-mix(in srgb, var(--channel) 26%, var(--border));
+  background: linear-gradient(155deg, color-mix(in srgb, var(--channel) 8%, transparent), transparent 60%), var(--bg-elevated);
+}
+.gpu-card:nth-child(even) { --channel: var(--spark); }
+.gpu-card[data-missing], .gpu-panel[data-stale] .gpu-card { --channel: var(--text-faint); }
+.gpu-panel[data-stale] .gpu-grid { filter: grayscale(1); }
+.gpu-card header > * { display: inline-flex; gap: .4em; align-items: center; }
+.gpu-card header b { font: 600 1.22em var(--display); color: var(--channel); }
+.gpu-card header span, .gpu-vram b { color: var(--text); font-weight: 550; }
+.gpu-name { font: max(11px, .94em) var(--mono); }
+.gpu-rate { display: flex; gap: .6em; align-items: baseline; flex-wrap: wrap; }
+.gpu-rate strong { font: 600 2.28em/1.1 var(--display); color: var(--channel); letter-spacing: -.04em; }
+.gpu-card meter, .gpu-no-meter { display: block; width: 100%; height: .5em; border: none; appearance: none; }
+.gpu-card meter::-webkit-meter-bar { background: var(--border); border: none; height: 100%; }
+.gpu-card meter::-webkit-meter-optimum-value { background: var(--channel); border-radius: 3px; }
+.gpu-no-meter { background: repeating-linear-gradient(110deg,var(--border) 0 2px, transparent 2px 5px); }
+.gpu-jobs { padding-top: .65em; border-top: 1px solid var(--border); }
+.gpu-sensors { font: max(11px, .94em)/1.6 var(--mono); }
+.gpu-sensors summary { cursor: pointer; color: var(--text); }
+.gpu-inspect { position: absolute; top: 0; right: 0; padding: .3em .5em; border: 1px solid var(--border); border-radius: 5px; background: var(--bg-elevated); color: var(--text); pointer-events: none; }
+.wall .gpu-plot svg { cursor: crosshair; }
+.gpu-empty { min-height: 6em; display: grid; place-items: center; flex: 1; }
+.gpu-plot {
+  position: relative; flex: 1; display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 1fr auto;
+  gap: .5em .7em; padding: .5em .35em 0 0; font: max(11px, .86em) var(--mono);
+}
+.gpu-plot svg { display: block; width: 100%; height: 100%; min-height: clamp(54px, 8vh, 104px); overflow: visible; }
+.gpu-axis, .gpu-ticks { display: flex; justify-content: space-between; }
+.gpu-axis { flex-direction: column; text-align: right; margin-block: -.5em; }
+.gpu-ticks { grid-column: 2; }
+.gpu-wait { position: absolute; left: 54%; top: 44%; transform: translate(-50%, -50%); white-space: nowrap; background: var(--bg-elevated); }
+.wall-center .gpu-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.wall-center .gpu-card:only-child { grid-column: 1 / -1; }
+.wall-panel > .gpu-panel { padding: var(--gap); }
+.gpu-panel + .gpu-panel { border-top: 1px solid var(--border); }
+.gpu-filter { display: inline-flex; align-items: center; gap: 7px; color: var(--text-muted); font-size: 13px; }
+.gpu-filter input { width: 84px; height: 32px; font-variant-numeric: tabular-nums; }
+.gpu-rules { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 20px; padding: 12px 18px; font-size: 13px; }
+.gpu-rules + .gpu-rules { border-top: 1px solid var(--border); }
+.gpu-rules small { color: var(--text-muted); flex-basis: 100%; }
+.gpu-rules :is(input:not([type=checkbox]),select) {
+  height: 32px; padding: 0 9px; border-radius: 8px; border: 1px solid var(--border); font: inherit;
+  color: var(--text); background-color: var(--bg-elevated); font-variant-numeric: tabular-nums;
+}
+.gpu-rules :is(input:not([type=checkbox]),select):focus-visible {
+  border-color: var(--beam); outline: 3px solid color-mix(in srgb, var(--beam) 17%, transparent);
+}
+.gpu-rules input[type=checkbox] { accent-color: var(--beam); vertical-align: middle; }
+.reservation-controls label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; max-width: 100%; }
+.reservation-controls select { max-width: min(320px, 100%); }
+.reservation-controls input[type=number] { width: 76px; }
+.reservation-row, .scan-lane, .coverage-row {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; padding: 12px 18px; border-top: 1px solid var(--border);
+  font-size: 13px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.reservation-row > span:not(.pill) { color: var(--text-muted); }
+.reservation-row > :last-child { margin-left: auto; }
+.scan-lane progress { flex: 1 0 120px; accent-color: var(--beam); height: 9px; }
+.coverage { padding: 14px 18px; font-size: 12px; color: var(--text-muted); border-top: 1px solid var(--border); }
+.coverage-row { padding: 8px 0; border: 0; }
+.coverage-row strong { flex: 0 1 120px; color: var(--text); }
+.coverage-strip { flex: 1 0 230px; display: grid; grid-template-columns: repeat(24,1fr); gap: 3px; }
+.coverage-strip > span { height: 14px; border-radius: 3px; background: var(--border); }
+.coverage-strip > [data-level=good] { background: var(--beam); }
+.coverage-strip > [data-level=fair] { background: var(--warn); }
+.coverage-strip > [data-level=poor] { background: var(--danger); }
+.gpu-recent summary { cursor: pointer; color: var(--beam); padding: 6px 0; font-size: 13px; }
+.wall-detail[data-stale] :is(.wall-history,.wall-local) { filter: grayscale(1); color: var(--text-muted); }
+@container (width < 450px) {
+  .gpu-grid { gap: .55em; }
+  .gpu-card { padding: .72em; gap: .48em; }
+  .gpu-rate strong { font-size: 1.95em; }
+}
+@container (width < 374px) {
+  .wall-center .gpu-grid { grid-template-columns: minmax(0,1fr); }
+}
+@media (max-height: 760px) {
+  .gpu-panel { gap: .52em; padding: .78em; }
+  .gpu-card { gap: .45em; padding: .8em; }
+  .gpu-plot svg { min-height: 52px; }
+}

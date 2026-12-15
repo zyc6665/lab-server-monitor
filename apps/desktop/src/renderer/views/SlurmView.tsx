@@ -1,6 +1,6 @@
 /** Read-only Slurm queue: partitions, node states and queued/running jobs. */
 import { useEffect, useState } from 'react';
-import { Card, EmptyRow, ErrorBanner, Loading } from '../components';
+import { Card, EmptyRow, ErrorBanner, Loading, Pill } from '../components';
 import { fetchJson } from '../bridge';
 
 interface SlurmNode {
@@ -100,7 +100,7 @@ export function SlurmView(): React.JSX.Element {
         </p>
       ) : null}
 
-      <Card title="分区与节点" hint={`${nodes.length} 个分区`}>
+      <Card title="分区与节点" hint={`${new Set(nodes.map(node => node.partition)).size} 个分区`}>
         <div className="table-scroll">
           <table className="data-table">
             <thead><tr><th>分区</th><th>可用性</th><th>节点数</th><th>状态</th><th>节点列表</th></tr></thead>
@@ -109,7 +109,7 @@ export function SlurmView(): React.JSX.Element {
               {nodes.map((node, index) => (
                 <tr key={`${node.partition}-${index}`}>
                   <td>{node.partition}</td>
-                  <td>{node.availability ?? '—'}</td>
+                  <td><Pill text={node.availability ?? '—'} tone={node.availability === 'up' ? 'ok' : node.availability === 'down' ? 'danger' : 'muted'} /></td>
                   <td className="num">{node.nodes ?? '—'}</td>
                   <td>{node.state ?? '—'}</td>
                   <td className="muted small">{node.node_list ?? '—'}</td>
@@ -132,7 +132,7 @@ export function SlurmView(): React.JSX.Element {
                   <td>{job.user ?? '—'}</td>
                   <td>{job.partition ?? '—'}</td>
                   <td>{job.name ?? '—'}</td>
-                  <td>{job.state ?? '—'}</td>
+                  <td><Pill text={job.state ?? '—'} tone={job.state === 'R' || job.state === 'RUNNING' ? 'ok' : job.state === 'PD' || job.state === 'PENDING' ? 'warn' : 'muted'} /></td>
                   <td>{job.time ?? '—'}</td>
                   <td className="muted small">{job.node_list ?? '—'}</td>
                 </tr>

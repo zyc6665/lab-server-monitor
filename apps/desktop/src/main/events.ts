@@ -57,6 +57,7 @@ export function extractFrames(buffer: string): { frames: SseFrame[]; rest: strin
 
 /** Options for {@link EventFeed}. */
 export interface EventFeedOptions {
+  live?: 'self' | 'all';
   /** Server origin, e.g. `https://202.119.189.234:18443`. */
   baseUrl: string;
   /** Builds the `Cookie` header from the session jar at call time. */
@@ -139,7 +140,8 @@ export class EventFeed {
 
   private open(): void {
     if (this.stopped) return;
-    const url = new URL('/api/events', this.options.baseUrl);
+    const url = new URL(this.options.live === 'self' ? '/api/my/events' : '/api/events', this.options.baseUrl);
+    if (this.options.live) url.searchParams.set('live', '1');
     const secure = url.protocol === 'https:';
     const expected = this.options.fingerprint
       ? normaliseFingerprint(this.options.fingerprint)

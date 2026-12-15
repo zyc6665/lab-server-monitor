@@ -1,7 +1,7 @@
 /** Users and permissions: platform accounts, lab members, account links and API tokens. */
 import { useEffect, useState } from 'react';
-import { Card, EmptyRow, ErrorBanner, Loading, Pill } from '../components';
-import { fetchJson, postJson, sendJson } from '../bridge';
+import { Card, EmptyRow, ErrorBanner, Loading, Pill, StatCard } from '../components';
+import { fetchJson, formatTime, postJson, sendJson } from '../bridge';
 import type { AccountLinkRow, ApiTokenRow, LifecycleRow, LinkRequestRow, MemberRow, UsersResponse, WebUserRow } from '../api-types';
 import { memberLabel, MembersTab } from './AccessMembers';
 import { AccountAdminDialog } from './AccountAdminDialog';
@@ -163,8 +163,15 @@ function AccountsTab(props: { onError: (v: string | null) => void; onNotice: (v:
   }
 
   if (rows === null) return <Loading text="正在读取平台账号…" />;
+  const disabledCount = rows.filter(row => row.disabled).length;
   return (
     <>
+      <div className="stat-grid">
+        <StatCard label="管理员" value={String(rows.filter(row => row.role === 'admin').length)} />
+        <StatCard label="运维" value={String(rows.filter(row => row.role === 'operator').length)} />
+        <StatCard label="成员" value={String(rows.filter(row => row.role === 'viewer').length)} />
+        <StatCard label="已停用账号" value={String(disabledCount)} tone={disabledCount ? 'warn' : 'default'} />
+      </div>
       <Card title={`平台账号 · ${rows.length} 个`}
         action={<button type="button" className="btn-primary" onClick={() => edit(null)}>新建账号</button>}>
         <div className="table-scroll">
@@ -176,13 +183,13 @@ function AccountsTab(props: { onError: (v: string | null) => void; onNotice: (v:
                 const names = (bound?.usernames ?? []).filter((name) => name !== row.username);
                 return (
                   <tr key={row.id}>
-                    <td>{row.username}{row.expires_at && <span className="cell-note">{row.expires_at} 到期</span>}</td>
+                    <td><span className="account-name"><b aria-hidden="true">{Array.from(row.username)[0]?.toUpperCase()}</b>{row.username}</span>{row.expires_at && <span className="cell-note">{row.expires_at} 到期</span>}</td>
                     <td>{bound?.display_name ?? '—'}</td>
                     <td>{names.length > 0 ? names.join('、') : '—'}</td>
                     <td>{roleLabel(row.role)}</td>
                     <td>{row.scope === 'self' ? '本人主机' : '全部'}</td>
                     <td>{row.disabled ? <Pill text="已停用" tone="danger" /> : <Pill text="正常" tone="ok" />}</td>
-                    <td>{row.last_login_at ?? '—'}</td>
+                    <td title={row.last_login_at ?? ''}>{formatTime(row.last_login_at)}</td>
                     <td className="cell-actions"><button className="btn-link" onClick={() => edit(row)}>编辑</button><button type="button" className="btn-link btn-link-danger" onClick={() => void remove(row)}>删除</button></td>
                   </tr>
                 );

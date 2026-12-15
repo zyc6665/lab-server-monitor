@@ -8,10 +8,54 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Identity } from '../../shared/types';
 import type { AlertDetailResponse, AlertRow, AlertsResponse, HostsResponse } from '../api-types';
-import { fetchJson, formatTime, postJson } from '../bridge';
+import { fetchJson, formatPercent, formatTime, postJson } from '../bridge';
 import { Card, EmptyRow, ErrorBanner, Loading, Pill } from '../components';
 import { ALERT_STATUS_FILTERS, alertsPath, alertStatusLabel, severityLabel, severityTone, type AlertStatusFilter } from '../nav';
 import { usePolled } from '../usePoll';
+
+interface Incident extends AlertRow {
+  first_seen_at?: string;
+  last_seen_at?: string;
+  duration_seconds?: number;
+  occurrence_count?: number;
+  source_count?: number;
+  notification_attempts?: number;
+}
+
+interface IncidentList extends AlertsResponse {
+  alerts: Incident[];
+  pagination?: { limit: number; offset: number; total: number };
+}
+
+interface IncidentDetail extends AlertDetailResponse {
+  evidence?: { sampled_at: number; cpu: number | null; memory: number | null; max_gpu: number | null; max_vram: number | null; max_temp: number | null } | null;
+  retries?: Array<{ channel: string; attempts: number; next_attempt_at: string; dead: number }>;
+  alert: Incident;
+  sources?: AlertRow[];
+  attempts?: Array<{ at: string; kind: string; severity: string | null; channels: string }>;
+}
+
+const ATTEMPT_LABELS: Record<string, string> = {
+  notification: '首次通知', retry: '重试', escalation: '升级', recovery: '恢复', manual: '手动通知',
+};
+
+export function incidentDuration(seconds: number): string {
+  if (seconds < 60) return `${seconds} 秒`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟`;
+  if (seconds < 86_400) return `${Math.floor(seconds / 3600)} 小时 ${Math.floor(seconds % 3600 / 60)} 分钟`;
+  return `${Math.floor(seconds / 86_400)} 天 ${Math.floor(seconds % 86_400 / 3600)} 小时`;
+}
+
+function IncidentPager({ offset, total, limit = 200, onChange }: {
+  offset: number; total: number; limit?: number; onChange(offset: number): void;
+}) {
+  if (total <= limit && !offset) return null;
+  return <div className="pager">
+    <button type="button" className="btn-secondary" disabled={!offset} onClick={() => onChange(Math.max(offset - limit, 0))}>上一页</button>
+    <span className="pager-note">{Math.floor(offset / limit) + 1} / {Math.max(1, Math.ceil(total / limit))} 页 · 共 {total} 条</span>
+    <button type="button" className="btn-secondary" disabled={offset + limit >= total} onClick={() => onChange(offset + limit)}>下一页</button>
+  </div>;
+}
 
 const RANGES: Array<{ value: string; label: string }> = [
   { value: '24h', label: '24 小时' },
@@ -52,7 +96,7 @@ export function AlertsView(props: {
   onOpenHost(name: string): void;
 }): React.JSX.Element {
   const [status, setStatus] = useState<AlertStatusFilter>('active');
-  const [range, setRange] = useState('24h');
+  const [range, setRange] = useState('');
   const [host, setHost] = useState('');
   const [assignee, setAssignee] = useState('');
   const [selected, setSelected] = useState<number[]>([]);
@@ -65,7 +109,13 @@ export function AlertsView(props: {
     () => alertsPath({ status, range, host, assignee }),
     [status, range, host, assignee],
   );
-  const { data, error, loading, reload } = usePolled<AlertsResponse>(path, 15_000);
+  const [page, setPage] = useState({ path, offset: 0 });
+  const offset = page.path === path ? page.offset : 0;
+  const { data, error, loading, reload } = usePolled<IncidentList>(`${path}&limit=50&offset=${offset}`, 15_000);
+  useEffect(() => {
+    setPage({ path, offset: 0 });
+    setSelected([]);
+  }, [path]);
 
   const [hostNames, setHostNames] = useState<string[]>([]);
   useEffect(() => {
@@ -117,8 +167,7 @@ export function AlertsView(props: {
         <div>
           <h1>{props.canManage ? '告警中心' : '我的告警'}</h1>
           <p className="home-sub">
-            活动 {counts.active ?? 0} · 已确认 {counts.acknowledged ?? 0} · 已解决 {counts.resolved ?? 0} · 共{' '}
-            {counts.total ?? 0} 条
+            共 {counts.total ?? '—'} 个告警事件 · 重复触发与通知尝试分别统计
             {notice ? ` ｜ ${notice}` : ''}
           </p>
         </div>
@@ -135,7 +184,15 @@ export function AlertsView(props: {
       {error ? <ErrorBanner message={error} onRetry={reload} /> : null}
       {actionError ? <ErrorBanner message={actionError} /> : null}
 
-      <Card title="筛选" hint={loading && !data ? '正在加载…' : `${rows.length} 条`}>
+      {data && <div className="alert-distribution">
+        <span>活动 <b>{counts.active ?? 0}</b></span>
+        <span>已确认 <b>{counts.acknowledged ?? 0}</b></span>
+        <span>已解决 <b>{counts.resolved ?? 0}</b></span>
+        <div aria-hidden="true">
+          <i style={{ flex: counts.active ?? 0 }} /><i style={{ flex: counts.acknowledged ?? 0 }} /><i style={{ flex: counts.resolved ?? 0 }} />
+        </div>
+      </div>}
+      <Card title="告警事件" hint={loading && !data ? '正在加载…' : `共 ${data?.pagination?.total ?? rows.length} 条`}>
         <div className="filter-bar">
           <div className="tabs" role="tablist">
             {ALERT_STATUS_FILTERS.map((value) => (
@@ -229,7 +286,7 @@ export function AlertsView(props: {
                   <th>主机</th>
                   <th>负责人</th>
                   <th>状态</th>
-                  <th>创建时间</th>
+                  <th>最近触发</th>
                   <th />
                 </tr>
               </thead>
@@ -253,6 +310,10 @@ export function AlertsView(props: {
             </table>
           </div>
         )}
+        {data?.pagination && <IncidentPager {...data.pagination} onChange={next => {
+          setSelected([]);
+          setPage({ path, offset: next });
+        }} />}
       </Card>
 
       {openId !== null ? (
@@ -386,7 +447,7 @@ function MaintenanceDialog(props: {
 }
 
 function AlertTableRow(props: {
-  row: AlertRow;
+  row: Incident;
   canManage: boolean;
   checkable: boolean;
   checked: boolean;
@@ -405,13 +466,16 @@ function AlertTableRow(props: {
       <td><Pill text={severityLabel(row.severity)} tone={severityTone(row.severity)} /></td>
       <td>
         <span className="cell-strong" title={row.title}>{row.title}</span>
+        {row.occurrence_count != null && <span className="cell-sub">
+          触发 {row.occurrence_count} 次{row.duration_seconds != null && ` · 持续 ${incidentDuration(row.duration_seconds)}`}
+        </span>}
         {unread ? <span className="cell-sub">未读</span> : null}
       </td>
       <td className="cell-muted">{row.host_name ?? '—'}</td>
       <td className="cell-muted">{row.assignee ?? '未指派'}</td>
       <td className="cell-muted">{alertStatusLabel(row.status)}</td>
-      <td className="cell-muted">{formatTime(row.created_at)}</td>
-      <td className="cell-actions">›</td>
+      <td className="cell-muted" title={`首次触发 ${formatTime(row.first_seen_at ?? row.created_at)}`}>{formatTime(row.last_seen_at ?? row.created_at)}</td>
+      <td className="cell-actions"><button type="button" className="btn-link" aria-label={`查看 ${row.title} 详情`}>详情</button></td>
     </tr>
   );
 }
@@ -424,7 +488,9 @@ export function AlertDialog(props: {
   onChanged(message: string): void;
   onOpenHost(name: string): void;
 }): React.JSX.Element {
-  const [detail, setDetail] = useState<AlertDetailResponse | null>(null);
+  const [detail, setDetail] = useState<IncidentDetail | null>(null);
+  const [sourceOffset, setSourceOffset] = useState(0);
+  const [attemptOffset, setAttemptOffset] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
@@ -432,7 +498,8 @@ export function AlertDialog(props: {
 
   useEffect(() => {
     let cancelled = false;
-    fetchJson<AlertDetailResponse>(`/api/alerts/${props.alertId}`)
+    const query = props.canManage ? `?source_offset=${sourceOffset}&attempt_offset=${attemptOffset}` : '';
+    fetchJson<IncidentDetail>(`/api/alerts/${props.alertId}${query}`)
       .then((payload) => {
         if (cancelled) return;
         setDetail(payload);
@@ -444,7 +511,7 @@ export function AlertDialog(props: {
     return () => {
       cancelled = true;
     };
-  }, [props.alertId]);
+  }, [props.alertId, props.canManage, sourceOffset, attemptOffset]);
 
   async function act(label: string, work: () => Promise<unknown>): Promise<void> {
     setBusy(true);
@@ -484,10 +551,19 @@ export function AlertDialog(props: {
                 </button>
               </dd>
               <dt>负责人</dt><dd>{alert.assignee ?? '未指派'}</dd>
-              <dt>创建</dt><dd>{formatTime(alert.created_at)}</dd>
+              <dt>首次触发</dt><dd>{formatTime(alert.first_seen_at ?? alert.created_at)}</dd>
+              {alert.last_seen_at && <><dt>最近触发</dt><dd>{formatTime(alert.last_seen_at)}</dd></>}
+              {alert.occurrence_count != null && <><dt>累计触发</dt><dd>{alert.occurrence_count} 次
+                {alert.duration_seconds != null && ` · 持续 ${incidentDuration(alert.duration_seconds)}`}</dd></>}
               <dt>确认</dt><dd>{formatTime(alert.ack_at)}</dd>
               <dt>解决</dt><dd>{formatTime(alert.resolved_at)}</dd>
             </dl>
+            {detail?.evidence && <dl className="kv">
+              <dt>现场窗口</dt><dd>截至 {formatTime(new Date(detail.evidence.sampled_at).toISOString())} 的最近 10 分钟内峰值</dd>
+              <dt>CPU / 内存</dt><dd>{formatPercent(detail.evidence.cpu)} / {formatPercent(detail.evidence.memory)}</dd>
+              <dt>GPU / 显存</dt><dd>{formatPercent(detail.evidence.max_gpu)} / {formatPercent(detail.evidence.max_vram)} · {detail.evidence.max_temp ?? '—'} °C</dd>
+            </dl>}
+            {detail?.retries?.map((retry, index) => <p key={index} className="alert-message">{retry.channel} · {retry.attempts} 次尝试 · {retry.dead ? '重试已耗尽' : `下次重试 ${formatTime(retry.next_attempt_at)}`}</p>)}
             {alert.message ? <p className="alert-message">{alert.message}</p> : null}
 
             <div className="modal-actions">
@@ -545,6 +621,8 @@ export function AlertDialog(props: {
               </div>
             ) : null}
 
+            {props.canManage && detail && <IncidentHistory detail={detail} sourceOffset={sourceOffset} attemptOffset={attemptOffset}
+              onSources={setSourceOffset} onAttempts={setAttemptOffset} />}
             <h3 className="dialog-subtitle">处理记录</h3>
             {detail && detail.timeline.length > 0 ? (
               <ul className="timeline">
@@ -566,4 +644,34 @@ export function AlertDialog(props: {
       </div>
     </div>
   );
+}
+
+export function IncidentHistory({ detail, sourceOffset, attemptOffset, onSources, onAttempts }: {
+  detail: IncidentDetail; sourceOffset: number; attemptOffset: number;
+  onSources(offset: number): void; onAttempts(offset: number): void;
+}) {
+  const { alert, sources, attempts } = detail;
+  const sourceCount = alert.source_count ?? sources?.length ?? 0;
+  const attemptCount = alert.notification_attempts ?? attempts?.length ?? 0;
+  return <>
+    {sources && <details>
+      <summary className="dialog-subtitle">原始记录 · {sourceCount} 条</summary>
+      <IncidentPager total={sourceCount} offset={sourceOffset} onChange={onSources} />
+      <ul className="timeline">{sources.map(source => <li key={source.id}>
+        <span className="timeline-at">{formatTime(source.created_at)}</span>
+        <span className="timeline-text">#{source.id} · {severityLabel(source.severity)} · {source.title} · {alertStatusLabel(source.status)}
+          {source.message && <span className="cell-sub">{source.message}</span>}</span>
+      </li>)}</ul>
+    </details>}
+    {attempts && <details>
+      <summary className="dialog-subtitle">通知尝试 · {attemptCount} 次</summary>
+      <IncidentPager total={attemptCount} offset={attemptOffset} onChange={onAttempts} />
+      {attemptCount === 0 && <p className="cell-muted">暂无通知尝试</p>}
+      <ul className="timeline">{attempts.map((attempt, index) => <li key={index}>
+        <span className="timeline-at">{formatTime(attempt.at)}</span>
+        <span className="timeline-text">{ATTEMPT_LABELS[attempt.kind] ?? attempt.kind}
+          {attempt.severity && ` · ${severityLabel(attempt.severity)}`} · {attempt.channels || '无成功渠道'}</span>
+      </li>)}</ul>
+    </details>}
+  </>;
 }

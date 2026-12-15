@@ -49,6 +49,7 @@ export interface AlertDetailResponse {
 /** One row of `GET /api/overview` (also `/api/my/hosts`). */
 export interface HostSummaryRow {
   name: string;
+  silenced?: boolean;
   host: string | null;
   online: boolean;
   collected_at: string | null;
@@ -58,6 +59,7 @@ export interface HostSummaryRow {
   gpu_memory_percent: number | null;
   logged_in_user_count: number | null;
   active_alert_count: number | null;
+  spark?: { cpu: number[]; memory: number[] };
   group: string | null;
   owner: string | null;
   tags: string[] | null;
@@ -251,6 +253,8 @@ export interface CollectionStatusResponse {
 
 /** `GET /api/operations` summary counters. */
 export interface OperationsSummary {
+  alerts_unconfirmed?: number;
+  alerts_retrying_or_failed?: number;
   alerts_active: number;
   alerts_unassigned: number;
   alerts_overdue: number;
@@ -308,7 +312,61 @@ export interface OperationsAuditRow {
 }
 
 /** `GET /api/operations` payload. */
+export interface ResourceSummary {
+  host: string;
+  samples: number;
+  valid: number;
+  expected: number;
+  reconnects: number;
+  lag_ms: number | null;
+  cpu: number | null;
+  gpu: number | null;
+  power: number | null;
+  max_temp: number | null;
+}
+
+export interface CompletedHours {
+  coverage?: Array<number | null>;
+  hours: number;
+  valid: number;
+  expected: number;
+  timeline: Array<number | null>;
+}
+
+export interface ReservationUsage {
+  reserved_ms: number; observed_ms: number; used_ms: number;
+  completed: number; used: number; unused: number; unknown: number; cancelled: number;
+}
+export interface ReservationLimits {
+  daily_minutes?: number | null; weekly_minutes?: number | null;
+  day_used?: number; week_used?: number; usage?: ReservationUsage;
+}
+export interface CalendarBlock {
+  host: string; uuid: string | null; gpu_index: number | null; starts_at: number; ends_at: number;
+  kind: 'busy' | 'mine' | 'maintenance' | 'queued';
+}
+export interface ReservationData extends ReservationLimits {
+  now?: number; timezone?: string;
+  devices?: Array<{ host: string; uuid: string; gpu_index: number; name: string }>;
+  calendar?: CalendarBlock[];
+  conflicts?: Array<{host: string; uuid: string; gpu_index: number}>;
+  quota?: number;
+  members?: Array<ReservationLimits & { member_id: number; display_name: string; quota: number }>;
+  items: Array<{
+    id: number; host: string; gpu_index: number; uuid: string; starts_at: number; ends_at: number;
+    conflict?: boolean | null; available_from?: number;
+    status: 'confirmed' | 'queued' | 'inactive' | 'maintenance'; ahead: number; display_name?: string; member_id?: number;
+  }>;
+}
+
 export interface OperationsResponse {
+  reservations?: ReservationData;
+  telemetry?: { day: ResourceSummary[]; week: ResourceSummary[]; completed_until?: number;
+    completed_day?: Array<CompletedHours & { host: string }> };
+  live_status?: { clients: number; hosts: Array<{
+    host: string; source?: string; received_at?: number; quality?: string; interval_ms?: number;
+    jobs_quality?: string; cards?: number; points?: number; probe_cpu?: number | null; probe_peak_kib?: number | null;
+  }> };
   generated_at: string;
   summary: OperationsSummary;
   alerts: { active_count: number; unassigned_count: number; overdue_count: number; items: AlertRow[] };
@@ -377,6 +435,10 @@ export interface UserHostRow {
 
 export interface UsageScanState {
   running?: boolean;
+  hosts_failed?: number;
+  errors?: Record<string, string>;
+  next_account?: string | null;
+  active_hosts?: UsageScanState[];
   hosts_done?: number;
   hosts_total?: number;
   accounts_done?: number;

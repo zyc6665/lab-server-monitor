@@ -8,6 +8,7 @@
  * page.
  */
 import { contextBridge, ipcRenderer } from 'electron';
+import type { MemberNotice } from '../shared/member-notices';
 
 function subscribe(channel: string, callback: (payload: unknown) => void): () => void {
   const listener = (_event: unknown, payload: unknown) => callback(payload);
@@ -50,6 +51,7 @@ const api = {
 
 contextBridge.exposeInMainWorld('desktopBridge', {
   isDesktop: true,
+  memberNotice: (kind: MemberNotice) => ipcRenderer.invoke('member:notice', kind),
   windowAction: (action: 'minimize' | 'maximize' | 'close') =>
     ipcRenderer.invoke('window:action', action),
   checkForUpdate: (force?: boolean) => ipcRenderer.invoke('update:check', Boolean(force)),

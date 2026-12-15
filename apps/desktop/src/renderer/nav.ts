@@ -22,6 +22,7 @@ export type Screen =
   | 'slurm'
   | 'audit'
   | 'operations'
+  | 'queue'
   | 'access'
   | 'settings'
   | 'terminal'
@@ -44,7 +45,7 @@ export function navItems(identity: Identity): NavItem[] {
     ];
   }
   const items: NavItem[] = [
-    { id: 'home', label: kind === 'operator' ? '集群状态' : '待办总览' },
+    { id: 'home', label: kind === 'operator' ? '集群状态' : '监控大屏' },
     { id: 'alerts', label: '告警' },
     { id: 'hosts', label: '主机' },
     { id: 'users', label: '服务器用户' },
@@ -61,6 +62,7 @@ export function navItems(identity: Identity): NavItem[] {
     items.push(
       { id: 'audit', label: '审计日志' },
       { id: 'operations', label: '操作中心' },
+      { id: 'queue', label: '待办总览' },
       { id: 'access', label: '用户与权限' },
       { id: 'settings', label: '设置' },
       { id: 'terminal', label: '终端' },
@@ -70,7 +72,7 @@ export function navItems(identity: Identity): NavItem[] {
 }
 
 const groups: { label: string; screens: Screen[]; section?: string }[] = [
-  { label: '工作台', screens: ['home', 'operations'] },
+  { label: '工作台', screens: ['queue', 'operations'] },
   { label: '告警中心', screens: ['alerts'] },
   { section: '集群', label: '主机清单', screens: ['hosts', 'users', 'terminal'] },
   { label: '资源监控', screens: ['compute', 'disk', 'inventory', 'slurm'] },
@@ -88,10 +90,11 @@ export interface NavGroup {
 export function navigationFor(identity: Identity): NavGroup[] {
   const allowed = navItems(identity);
   if (!isFleetWide(identity)) return allowed.map(item => ({ label: item.label, items: [item] }));
-  return groups.map(({ screens, ...group }) => ({
+  const [landing] = allowed;
+  return [{ label: landing.label, items: [landing] }, ...groups.map(({ screens, ...group }) => ({
     ...group,
     items: screens.flatMap(id => allowed.filter(item => item.id === id)),
-  })).filter(group => group.items.length);
+  })).filter(group => group.items.length)];
 }
 
 /** Whether the identity may see the fleet-wide screens. */

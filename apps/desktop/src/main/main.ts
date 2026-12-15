@@ -18,6 +18,7 @@ import {
   session as electronSession,
 } from 'electron';
 import { release } from 'node:os';
+import { memberNotices, type MemberNotice } from '../shared/member-notices';
 import { LAB_SERVER, RememberedSession } from './remember-session';
 import { mkdirSync, readlinkSync } from 'node:fs';
 import path from 'node:path';
@@ -396,6 +397,11 @@ function initUpdater(): void {
 
 /** Wire the custom title bar's window buttons (minimize/maximize/close). */
 function registerWindowControls(): void {
+  ipcMain.handle('member:notice', (event, kind: unknown) => {
+    if (!isTrustedSender(event) || !session || !Notification.isSupported() || win?.isFocused()) return;
+    if (typeof kind !== 'string' || !Object.hasOwn(memberNotices,kind)) return;
+    new Notification({ title: 'LiaoLab · 我的服务器', body: memberNotices[kind as MemberNotice] }).show();
+  });
   ipcMain.handle('window:action', (event, action: unknown) => {
     if (!isTrustedSender(event)) {
       return { ok: false };
@@ -1106,9 +1112,10 @@ function singleInstanceRole(): SingleInstanceRole {
   try {
     lockAcquired = app.requestSingleInstanceLock();
   } catch {
-    lockAcquired = false;
+    return 'degraded';
   }
   const role = decideSingleInstance({
+    platform: process.platform,
     lockAcquired,
     lockPid: lockAcquired ? null : readSingletonLockPid(),
     selfPid: process.pid,

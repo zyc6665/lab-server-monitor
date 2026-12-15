@@ -1,5 +1,5 @@
 /** Hardware inventory: GPU models, drivers and drift between collections. */
-import { Card, ErrorBanner, Loading } from '../components';
+import { Card, ErrorBanner, Loading, StatCard } from '../components';
 import { formatTime } from '../bridge';
 import { usePolled } from '../usePoll';
 
@@ -44,6 +44,7 @@ export function InventoryView(): React.JSX.Element {
 
   const hosts = data.hosts ?? [];
   const items = hosts.reduce((sum, host) => sum + host.items.length, 0);
+  const changes = hosts.reduce((sum, host) => sum + (host.changes?.length ?? 0), 0);
 
   return (
     <div className="page">
@@ -55,6 +56,12 @@ export function InventoryView(): React.JSX.Element {
       </header>
 
       {error ? <ErrorBanner message={error} onRetry={reload} /> : null}
+      <div className="stat-grid">
+        <StatCard label="盘点主机" value={String(hosts.length)} />
+        <StatCard label="资产条目" value={String(items)} />
+        <StatCard label="有变化的主机" value={String(hosts.filter(host => host.changes?.length).length)} tone={changes ? 'warn' : 'default'} />
+        <StatCard label="变动条目" value={String(changes)} tone={changes ? 'warn' : 'default'} />
+      </div>
 
       {hosts.length === 0 ? (
         <Card title="硬件清单" hint="0 台主机">
@@ -84,7 +91,6 @@ export function InventoryView(): React.JSX.Element {
           </Card>
         ))
       )}
-      <p className="muted small">共 {hosts.length} 台主机 / {items} 项资产</p>
     </div>
   );
 }

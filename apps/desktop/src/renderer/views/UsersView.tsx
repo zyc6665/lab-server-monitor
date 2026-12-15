@@ -5,7 +5,7 @@
  * Administrators can also provision accounts here: the dialog previews the
  * server-built plan and confirms by typing the account name.
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { UsageScanState, UserAccountRow, UsersResponse } from '../api-types';
 import { formatBytes, formatNumber, formatTime, postJson } from '../bridge';
 import { Card, EmptyRow, ErrorBanner, Loading, Pill, StatCard } from '../components';
@@ -13,16 +13,7 @@ import { usePolled } from '../usePoll';
 import { AccountAdminDialog } from './AccountAdminDialog';
 import { hostWritable, type UserOperation } from '../users-admin';
 
-interface RefreshStatus {
-  running?: boolean;
-  hosts_done?: number;
-  hosts_total?: number;
-  accounts_done?: number;
-  accounts_total?: number;
-  current_host?: string | null;
-  current_account?: string | null;
-  started_at?: string | null;
-}
+import { ScanProgress } from './MonitoringProgress';
 
 /** `2.0 GB`, or an em dash when the scan could not read the directory. */
 export function sizeLabel(value: number | null | undefined): string {
@@ -39,16 +30,9 @@ export function accountStateLabel(state: string | null | undefined): {
   return { text: state ?? '—', tone: 'muted' };
 }
 
-function scanSummary(scan: UsageScanState | RefreshStatus | null | undefined): string | null {
-  if (!scan || scan.running !== true) return null;
-  const done = scan.accounts_total ? `${scan.accounts_done ?? 0}/${scan.accounts_total}` : `${scan.hosts_done ?? 0}/${scan.hosts_total ?? 0}`;
-  const where = scan.current_host ? ` · ${scan.current_host}${scan.current_account ? `/${scan.current_account}` : ''}` : '';
-  return `正在扫描占用统计 ${done}${where}`;
-}
-
 export function UsersView(props: { canRefresh: boolean; canWrite?: boolean }): React.JSX.Element {
   const { data, error, loading, reload } = usePolled<UsersResponse>('/api/users', 30_000);
-  const scan = usePolled<RefreshStatus>('/api/users/refresh-status', 4_000, props.canRefresh);
+  const scan = usePolled<UsageScanState>('/api/users/refresh-status', 4_000, props.canRefresh);
   const [host, setHost] = useState('');
   const [state, setState] = useState('all');
   const [query, setQuery] = useState('');
@@ -71,15 +55,23 @@ export function UsersView(props: { canRefresh: boolean; canWrite?: boolean }): R
   }, [accounts, host, query, state]);
 
   const summary = data?.summary ?? {};
-  const running = scan.data?.running === true || data?.usage_scan?.running === true;
-  const progress = scanSummary(scan.data) ?? scanSummary(data?.usage_scan);
+  const progress = scan.data ?? data?.usage_scan;
+  const running = progress?.running === true;
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    if (wasRunning.current && !running) {
+      setNotice(null);
+      reload();
+    }
+    wasRunning.current = running;
+  }, [running, reload]);
 
   async function refresh(forceUsage: boolean): Promise<void> {
     setBusy(true);
     setNotice(null);
     try {
-      await postJson('/api/users/refresh', forceUsage ? { usage: true } : {});
-      setNotice(forceUsage ? '已触发刷新，正在重新统计目录占用…' : '已触发刷新，正在重新扫描账号…');
+      const result = await postJson<{started?: boolean}>('/api/users/refresh', forceUsage ? { usage: true } : {});
+      setNotice(result.started === false ? '已有扫描在运行，已同步进度。' : '已提交扫描请求。');
       reload();
       scan.reload();
     } catch (cause) {
@@ -141,7 +133,8 @@ export function UsersView(props: { canRefresh: boolean; canWrite?: boolean }): R
       </header>
 
       {notice ? <p className="home-sub">{notice}</p> : null}
-      {progress ? <p className="home-sub">{progress}</p> : null}
+      {scan.error && <ErrorBanner message={`扫描进度更新失败 · ${scan.error}`} onRetry={scan.reload} />}
+      {progress && <ScanProgress status={progress} />}
       {data?.usage_hint ? <p className="home-sub">{data.usage_hint}</p> : null}
 
       <div className="stat-grid">

@@ -201,6 +201,11 @@ describe('single-instance lock', () => {
     );
   });
 
+  it('yields on a Windows lock refusal even without a symlink pid', () => {
+    expect(decideSingleInstance({ platform: 'win32', lockAcquired: false, lockPid: null, selfPid: 10 })).toBe('secondary');
+    expect(decideSingleInstance({ platform: 'win32', lockAcquired: true, lockPid: null, selfPid: 10 })).toBe('primary');
+  });
+
   it('falls back to a degraded start when the lock cannot be created', () => {
     // Restricted tokens cannot create Chromium's symlink-backed lock, so no pid
     // is readable even though we are the only instance.

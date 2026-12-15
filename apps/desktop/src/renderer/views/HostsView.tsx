@@ -7,8 +7,9 @@
 import { useMemo, useState } from 'react';
 import { formatPercent, formatTime, postJson } from '../bridge';
 import type { HostsResponse } from '../api-types';
-import { Card, EmptyRow, ErrorBanner, Loading, Meter, Pill } from '../components';
+import { Card, EmptyRow, ErrorBanner, Loading, Meter, Pill, StatCard } from '../components';
 import { usePolled } from '../usePoll';
+import { averageLoad } from './wall-data';
 
 export function HostsView(props: {
   canManage: boolean;
@@ -16,6 +17,7 @@ export function HostsView(props: {
 }): React.JSX.Element {
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [filter, setFilter] = useState<'all' | 'online' | 'offline' | 'alert'>('all');
   const path = useMemo(() => (props.canManage ? '/api/overview' : '/api/my/hosts'), [props.canManage]);
   const { data, error, loading, reload } = usePolled<HostsResponse>(path, 30_000);
 
@@ -33,7 +35,13 @@ export function HostsView(props: {
   }
 
   const rows = data?.hosts ?? [];
-  const summary = data?.summary ?? {};
+  const groups = {
+    all: rows,
+    online: rows.filter(row => row.online),
+    offline: rows.filter(row => !row.online),
+    alert: rows.filter(row => row.active_alert_count),
+  };
+  const visible = groups[filter];
 
   return (
     <div className="home ll-hosts-page">
@@ -41,7 +49,7 @@ export function HostsView(props: {
         <div>
           <h1>{props.canManage ? '主机' : '我的服务器'}</h1>
           <p className="home-sub">
-            在线 {summary.online ?? 0} · 离线 {summary.offline ?? 0} · 活动告警 {summary.active_alerts ?? 0}
+            在线主机均值 · CPU {formatPercent(averageLoad(rows, 'cpu_percent'))} · 内存 {formatPercent(averageLoad(rows, 'memory_percent'))}
             {notice ? ` ｜ ${notice}` : ''}
           </p>
         </div>
@@ -57,7 +65,18 @@ export function HostsView(props: {
 
       {error ? <ErrorBanner message={error} onRetry={reload} /> : null}
 
-      <Card title="主机列表" hint={`${rows.length} 台`}>
+      {data && <div className="stat-grid" role="group" aria-label="主机状态筛选">
+        <StatCard label="全部主机" value={String(rows.length)} actionLabel="显示全部主机"
+          selected={filter === 'all'} onClick={() => setFilter('all')} />
+        <StatCard label="在线" value={String(groups.online.length)} actionLabel="仅看在线主机" tone="ok"
+          selected={filter === 'online'} onClick={() => setFilter('online')} />
+        <StatCard label="离线" value={String(groups.offline.length)} actionLabel="仅看离线主机" tone={groups.offline.length ? 'danger' : 'default'}
+          selected={filter === 'offline'} onClick={() => setFilter('offline')} />
+        <StatCard label="有活动告警" value={String(groups.alert.length)} actionLabel="仅看有告警主机" tone={groups.alert.length ? 'warn' : 'default'}
+          selected={filter === 'alert'} onClick={() => setFilter('alert')} />
+      </div>}
+
+      <Card title="主机列表" hint={`显示 ${visible.length} / ${rows.length} 台`}>
         {loading && !data ? (
           <Loading />
         ) : (
@@ -78,10 +97,10 @@ export function HostsView(props: {
                 </tr>
               </thead>
               <tbody>
-                {rows.length === 0 ? (
-                  <EmptyRow colSpan={10} text="没有可见的主机" />
+                {visible.length === 0 ? (
+                  <EmptyRow colSpan={10} text={rows.length ? '当前筛选没有匹配的主机' : '没有可见的主机'} />
                 ) : (
-                  rows.map((row) => (
+                  visible.map((row) => (
                     <tr key={row.name} className="row-clickable" onClick={() => props.onOpenHost(row.name)}>
                       <td>
                         <button type="button" className="cell-strong ll-host-link" aria-label={'查看主机 ' + row.name}>{row.name}</button>
@@ -92,11 +111,11 @@ export function HostsView(props: {
                       <td>
                         <Pill text={row.online ? '在线' : '离线'} tone={row.online ? 'ok' : 'danger'} />
                       </td>
-                      <td><Meter value={row.cpu_percent ?? null} /></td>
-                      <td><Meter value={row.memory_percent ?? null} /></td>
-                      <td><Meter value={row.disk_percent ?? null} /></td>
-                      <td><Meter value={row.gpu_memory_percent ?? null} /></td>
-                      <td className="cell-muted">{row.logged_in_user_count ?? 0} 人</td>
+                      <td><Meter value={row.online ? row.cpu_percent : null} /></td>
+                      <td><Meter value={row.online ? row.memory_percent : null} /></td>
+                      <td><Meter value={row.online ? row.disk_percent : null} /></td>
+                      <td><Meter value={row.online ? row.gpu_memory_percent : null} /></td>
+                      <td className="cell-muted">{row.online ? `${row.logged_in_user_count ?? 0} 人` : '—'}</td>
                       <td className="cell-muted">
                         {row.active_alert_count ? (
                           <Pill text={String(row.active_alert_count)} tone="warn" />
@@ -115,19 +134,6 @@ export function HostsView(props: {
         )}
       </Card>
 
-      {props.canManage ? (
-        <p className="home-sub">
-          平均 CPU {formatPercent(average(rows.map((row) => row.cpu_percent)))} · 平均内存{' '}
-          {formatPercent(average(rows.map((row) => row.memory_percent)))}
-        </p>
-      ) : null}
     </div>
   );
-}
-
-/** Mean of the finite values, or null when there is nothing to average. */
-function average(values: Array<number | null>): number | null {
-  const finite = values.filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
-  if (finite.length === 0) return null;
-  return finite.reduce((sum, value) => sum + value, 0) / finite.length;
 }

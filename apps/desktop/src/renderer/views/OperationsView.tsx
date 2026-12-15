@@ -8,19 +8,55 @@
 import { useState } from 'react';
 import type { AlertRow, OperationsResponse } from '../api-types';
 import type { Identity } from '../../shared/types';
-import { formatNumber, formatTime, postJson } from '../bridge';
+import { formatNumber, formatPercent, formatTime, postJson } from '../bridge';
+import { ageLabel } from './live-data';
 import { Card, EmptyRow, ErrorBanner, Loading, Pill, StatCard } from '../components';
 import { severityLabel, severityTone } from '../nav';
 import { usePolled } from '../usePoll';
 import { AlertDialog } from './AlertsView';
+import { HourStrip } from './MonitoringProgress';
+import { Reservations } from './Reservations';
 
 /** Alert rows in `/api/operations` use `host`; `/api/alerts` uses `host_name`. */
 type OperationsAlertRow = AlertRow & { host?: string | null };
 
+const qualityLabels: Record<string, string> = { ok: '正常', partial: '部分缺测', stale: '过期', error: '失败', unsupported: '不支持' };
+
+function CollectionHealth({ data, open }: { data: OperationsResponse; open(host: string): void }) {
+  const rows = new Map(data.telemetry?.day.map(row => [row.host, row]));
+  const completed = new Map(data.telemetry?.completed_day?.map(row => [row.host, row]));
+  const end = data.telemetry?.completed_until;
+  const now = Date.parse(data.generated_at);
+  return <Card title="采集健康" hint={`事件流连接 ${formatNumber(data.live_status?.clients)} · 表格包含当前小时 · 仅统计采集期间的预期点数`}>
+    <div className="table-scroll"><table className="data-table">
+      <thead><tr><th>主机 / 采集源</th><th>采样状态</th><th>作业查询</th><th>GPU / 缓存</th><th>有效率 / 缺口</th><th>重连 / 平均时差</th><th>探针单核 / 峰值内存</th></tr></thead>
+      <tbody>{data.live_status?.hosts.map(point => {
+        const row = rows.get(point.host);
+        const stale = point.received_at != null && now - point.received_at > 3 * (point.interval_ms ?? 1000);
+        return <tr key={point.host}>
+          <td><button type="button" className="btn-link" onClick={() => open(point.host)}>{point.host}</button><div className="muted small">{point.source ?? '—'} {point.interval_ms && `· ${point.interval_ms / 1000} 秒`}</div></td>
+          <td><Pill text={stale ? '过期' : qualityLabels[point.quality ?? ''] ?? '无数据'} tone={!stale && point.quality === 'ok' ? 'ok' : 'warn'} /> {point.received_at && ageLabel(point.received_at, now)}</td>
+          <td>{stale ? '过期' : qualityLabels[point.jobs_quality ?? ''] ?? '等待更新'}</td>
+          <td>{formatNumber(point.cards)} 张 / {formatNumber(point.points)} 点</td>
+          <td>{row?.expected ? `${formatPercent(100 * row.valid / row.expected)} / ${row.expected - row.samples} 点` : '—'}</td>
+          <td title="中心收数时间减去主机采样时间，包含两端时钟偏差">{formatNumber(row?.reconnects)} / {formatNumber(row?.lag_ms)} ms</td>
+          <td>{formatNumber(point.probe_cpu, 2)}% / {point.probe_peak_kib == null ? '—' : `${formatNumber(point.probe_peak_kib / 1024, 1)} MiB`}</td>
+        </tr>;
+      })}{!data.live_status?.hosts.length && <EmptyRow colSpan={7} text="暂无主机" />}</tbody>
+    </table></div>
+    {end && <div className="coverage">
+      <div>截至 {formatTime(new Date(end).toISOString())} 的 24 个整点时段 · 从左到右由早到晚</div>
+      {data.live_status?.hosts.map(point => <HourStrip key={point.host} host={point.host} report={completed.get(point.host)} end={end} />)}
+      <div>按有效率和整小时采样覆盖率的较低值着色，旧数据仅看有效率。悬停查看详情。</div>
+      <div>灰色无记录 · 青色 ≥ 99% · 黄色 ≥ 95% · 红色低于 95%</div>
+    </div>}
+  </Card>;
+}
+
 export function OperationsView(props: {
   identity: Identity;
   onOpenHost(name: string): void;
-  onNavigate(screen: 'alerts' | 'hosts' | 'tasks'): void;
+  onNavigate(screen: 'alerts' | 'hosts' | 'tasks' | 'disk' | 'access'): void;
 }): React.JSX.Element {
   const { data, error, loading, reload } = usePolled<OperationsResponse>('/api/operations', 30_000);
   const [openAlert, setOpenAlert] = useState<number | null>(null);
@@ -86,39 +122,53 @@ export function OperationsView(props: {
       <div className="stat-grid">
         <StatCard
           label="待处理告警"
+          tone={summary?.alerts_active ? 'warn' : 'default'}
+          onClick={() => props.onNavigate('alerts')}
           value={formatNumber(summary?.alerts_active)}
           foot={`${formatNumber(summary?.alerts_unassigned)} 条未指派`}
         />
         <StatCard
           label="超 SLA 告警"
+          tone={summary?.alerts_overdue ? 'danger' : 'default'}
+          onClick={() => props.onNavigate('alerts')}
           value={formatNumber(summary?.alerts_overdue)}
           foot="超过处理时限"
         />
         <StatCard
           label="异常任务"
+          tone={summary?.tasks_failed ? 'danger' : summary?.tasks_overdue ? 'warn' : 'default'}
+          onClick={() => props.onNavigate('tasks')}
           value={formatNumber((summary?.tasks_failed ?? 0) + (summary?.tasks_overdue ?? 0))}
           foot={`${formatNumber(summary?.tasks_failed)} 失败 · ${formatNumber(summary?.tasks_overdue)} 超时`}
         />
         <StatCard
           label="磁盘风险"
+          tone={summary?.disk_critical ? 'danger' : summary?.disk_warning ? 'warn' : 'default'}
+          onClick={() => props.onNavigate('disk')}
           value={formatNumber((summary?.disk_warning ?? 0) + (summary?.disk_critical ?? 0))}
           foot={`${formatNumber(summary?.disk_critical)} 严重 · ${formatNumber(summary?.disk_warning)} 警告`}
         />
         <StatCard
           label="账号不一致"
+          tone={summary?.links_conflict || summary?.links_unmatched ? 'warn' : 'default'}
+          onClick={() => props.onNavigate('access')}
           value={formatNumber((summary?.links_conflict ?? 0) + (summary?.links_unmatched ?? 0))}
           foot={`${formatNumber(summary?.links_conflict)} 冲突 · ${formatNumber(summary?.links_unmatched)} 未匹配`}
         />
         <StatCard
           label="成员未开通登录"
+          tone={summary?.members_without_login ? 'warn' : 'default'}
+          onClick={() => props.onNavigate('access')}
           value={formatNumber(summary?.members_without_login)}
           foot="活跃但无登录账号"
         />
       </div>
 
+      {data?.live_status && <CollectionHealth data={data} open={props.onOpenHost} />}
+      {data?.reservations && <Reservations data={data.reservations} reload={reload} />}
       <Card
         title="待处理告警"
-        hint={`${data?.alerts.active_count ?? 0} 条活动`}
+        hint={`${data?.alerts.active_count ?? 0} 条活动 · ${formatNumber(summary?.alerts_unconfirmed)} 条送达未确认 · ${formatNumber(summary?.alerts_retrying_or_failed)} 条重试中或重试耗尽`}
         action={<button type="button" className="btn-link" onClick={() => props.onNavigate('alerts')}>查看全部</button>}
       >
         <div className="table-scroll">

@@ -149,7 +149,11 @@ export function TerminalView(): React.JSX.Element {
           </div>
         }>
           {sessionId ? <div className="terminal-box" ref={boxRef} /> : (
-            <p className="empty-note">选择一台主机并点击「连接」，会话会在这里打开。</p>
+            <div className="terminal-standby" role="status">
+              <span aria-hidden="true">&gt;<i /></span>
+              <strong>{connecting ? '正在连接主机…' : '终端未连接'}</strong>
+              <p>{connecting ? host : '选择主机并点击「连接」以开始会话'}</p>
+            </div>
           )}
         </Card>
       )}

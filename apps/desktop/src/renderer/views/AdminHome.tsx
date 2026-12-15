@@ -9,10 +9,12 @@ import {
   RefreshCw,
   Users,
 } from 'lucide-react';
-import type { HostsResponse } from '../api-types';
+import type { HostsResponse, ReservationData } from '../api-types';
+import type { FeedState } from '../events';
 import type { Identity } from '../../shared/types';
 import { postJson, formatNumber, formatTime } from '../bridge';
 import { LaunchProgress } from './LoginView';
+import { MonitorWall, type WallCompute } from './MonitorWall';
 import { ErrorBanner } from '../components';
 import { usePolled } from '../usePoll';
 import {
@@ -55,10 +57,12 @@ interface OperationDiskHost {
   collected_at?: string | null;
 }
 
-interface OperationsPayload {
+export interface OperationsPayload {
+  reservations?: ReservationData;
   generated_at?: string;
   summary: {
     alerts_active: number;
+    alerts_unconfirmed?: number;
     alerts_unassigned: number;
     alerts_overdue: number;
     tasks_failed: number;
@@ -93,12 +97,14 @@ const MAX_TASKS = 3;
 
 export function AdminHome(props: {
   identity: Identity;
-  onNavigate?(screen: 'alerts' | 'hosts' | 'access' | 'tasks' | 'disk' | 'compute'): void;
-  onOpenHost?: (name: string) => void;
+  wall: boolean;
+  feedState: FeedState;
+  onNavigate(screen: 'alerts' | 'hosts' | 'access' | 'tasks' | 'disk' | 'compute'): void;
+  onOpenHost(name: string): void;
 }): React.JSX.Element {
   const { data, error, reload } = usePolled<OperationsPayload>('/api/operations');
   const fleet = usePolled<HostsResponse>('/api/overview');
-  const compute = usePolled<{ idle_hosts: unknown[] }>('/api/compute', 60_000);
+  const compute = usePolled<WallCompute>('/api/compute', 60_000);
   const hosts = fleet.data?.hosts ?? [];
   const [actionError, setActionError] = useState('');
   const [acking, setAcking] = useState<number | null>(null);
@@ -135,6 +141,13 @@ export function AdminHome(props: {
   const visibleTasks = tasks.slice(0, MAX_TASKS);
   const attentionEmpty = visibleAlerts.length === 0 && visibleTasks.length === 0 && accountReminders.length === 0 && !diskRisk;
 
+  if (props.wall) return <MonitorWall
+    hosts={fleet.data?.hosts ?? null} operations={data} compute={compute.data}
+    feedState={props.feedState} onNavigate={props.onNavigate} onOpenHost={props.onOpenHost}
+    failures={[fleet.error && '主机', error && '告警', compute.error && '算力'].filter((label): label is string => !!label)}
+    onRetry={() => { reload(); fleet.reload(); compute.reload(); }}
+  />;
+
   if (!data) return error
     ? <ErrorBanner message={error} onRetry={reload} />
     : <div className="ll-content"><LaunchProgress message="正在同步工作台…" /></div>;
@@ -143,7 +156,7 @@ export function AdminHome(props: {
     <div className="ll-dash">
       <header className="ll-dash-head">
         <div>
-          <h1>集群概览</h1>
+          <h1>待办总览</h1>
           <p className="ll-dash-sub">任务异常 {taskIssues} 项 · 磁盘风险 {diskRisk} 项 · 更新于 {formatTime(data.generated_at)}</p>
         </div>
         <div className="ll-dash-actions">

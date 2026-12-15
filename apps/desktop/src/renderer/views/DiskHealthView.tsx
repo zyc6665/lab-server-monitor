@@ -112,6 +112,7 @@ export function DiskHealthView(): React.JSX.Element {
   if (!data) return <Loading />;
 
   const totals = data.totals;
+  const share = (count: number) => totals.drives > 0 ? count * 100 / totals.drives : null;
   const temp = data.temperature_stats;
   return (
     <div className="page">
@@ -126,9 +127,9 @@ export function DiskHealthView(): React.JSX.Element {
 
       <div className="stat-grid">
         <StatCard label="物理盘总数" value={String(totals.drives)} />
-        <StatCard label="健康盘" value={String(totals.healthy)} />
-        <StatCard label="告警盘" value={String(totals.warning)} tone={totals.warning > 0 ? 'warn' : 'default'} />
-        <StatCard label="严重盘" value={String(totals.critical)} tone={totals.critical > 0 ? 'danger' : 'default'} />
+        <StatCard label="健康盘" value={String(totals.healthy)} percent={share(totals.healthy)} tone="ok" />
+        <StatCard label="告警盘" value={String(totals.warning)} percent={share(totals.warning)} tone={totals.warning > 0 ? 'warn' : 'default'} />
+        <StatCard label="严重盘" value={String(totals.critical)} percent={share(totals.critical)} tone={totals.critical > 0 ? 'danger' : 'default'} />
       </div>
 
       <Card
@@ -150,11 +151,11 @@ export function DiskHealthView(): React.JSX.Element {
           </div>
         }
       >
-        {hosts.length === 0 ? (
+        {data.hosts.length === 0 ? (
           <p className="empty">还没有磁盘健康快照，等待下一次定时采集。</p>
         ) : (
           hosts.map((host) => (
-            <details key={host.name} className="disk-host" open={host.needs_attention}>
+            <details key={host.name} className="disk-host" data-tone={diskStatusTone(host.status)} open={host.needs_attention}>
               <summary className="disk-host-head">
                 <span className="disk-host-name">{host.name}</span>
                 <span className="muted small">{host.group}{host.host ? ` · ${host.host}` : ''}</span>
@@ -173,25 +174,23 @@ export function DiskHealthView(): React.JSX.Element {
                   <table className="data-table">
                     <thead>
                       <tr>
-                        <th>控制器</th><th>Slot</th><th>型号</th><th>序列号</th><th>状态</th>
+                        <th>盘位</th><th>健康</th><th className="num">温度</th><th>型号 / 序列号</th><th>状态</th>
                         <th className="num">介质错误</th><th className="num">其他错误</th><th>Predictive</th>
-                        <th>SMART</th><th className="num">温度</th><th>健康</th>
+                        <th>SMART</th>
                       </tr>
                     </thead>
                     <tbody>
                       {host.drives.map((drive, index) => (
-                        <tr key={`${host.name}-${String(drive.slot ?? index)}`}>
-                          <td className="muted small">{String(drive.controller ?? '—')}</td>
-                          <td className="mono">{String(drive.slot ?? '—')}</td>
-                          <td>{String(drive.model ?? '—')}</td>
-                          <td className="mono small">{String(drive.serial ?? '—')}</td>
+                        <tr key={`${drive.controller}-${drive.enclosure}-${drive.slot}-${index}`}>
+                          <td className="mono">Slot {drive.slot ?? '—'}<span className="cell-sub">控制器 {drive.controller ?? '—'}</span></td>
+                          <td><Pill text={driveHealthLabel(drive.health)} tone={drive.health === 'failed' ? 'danger' : diskStatusTone(drive.health ?? '')} /></td>
+                          <td className="num">{drive.temperature_c == null ? '—' : `${drive.temperature_c} °C`}</td>
+                          <td>{drive.model ?? '—'}<span className="cell-sub mono">{drive.serial ?? '—'}</span></td>
                           <td>{String(drive.state ?? drive.status ?? '—')}</td>
                           <td className="num">{String(drive.media_errors ?? '—')}</td>
                           <td className="num">{String(drive.other_errors ?? '—')}</td>
                           <td>{String(drive.predictive_failure ?? '—')}</td>
                           <td>{String(drive.smart_alert ?? '—')}</td>
-                          <td className="num">{drive.temperature_c === null || drive.temperature_c === undefined ? '—' : `${drive.temperature_c} °C`}</td>
-                          <td>{driveHealthLabel(drive.health)}</td>
                         </tr>
                       ))}
                     </tbody>

@@ -38,7 +38,7 @@ describe('navigation model', () => {
         .toEqual(navItems(user).map(item => item.id).sort());
     }
     expect(navigationFor(identity()).map(group => group.label))
-      .toEqual(['工作台', '告警中心', '主机清单', '资源监控', '任务与报表', '系统管理']);
+      .toEqual(['监控大屏', '工作台', '告警中心', '主机清单', '资源监控', '任务与报表', '系统管理']);
   });
 
   it('gives administrators and operators the fleet screens', () => {
@@ -55,11 +55,12 @@ describe('navigation model', () => {
       'slurm',
       'audit',
       'operations',
+      'queue',
       'access',
       'settings',
       'terminal',
     ]);
-    expect(navItems(identity({ role: 'admin' }))[0].label).toBe('待办总览');
+    expect(navItems(identity({ role: 'admin' }))[0].label).toBe('监控大屏');
     expect(navItems(identity({ role: 'operator' }))[0].label).toBe('集群状态');
     expect(isFleetWide(identity({ role: 'operator' }))).toBe(true);
   });
@@ -79,6 +80,19 @@ describe('navigation model', () => {
     const admin = navItems(identity({ role: 'admin' }));
     expect(admin.map((item) => item.id)).toContain('operations');
     expect(admin.slice(-3).map((item) => item.id)).toEqual(['access', 'settings', 'terminal']);
+  });
+
+  it('lands on the wall without repeating it in the work queue tabs', () => {
+    const [landing, work] = navigationFor(identity());
+    expect(landing.items).toEqual([{ id: 'home', label: '监控大屏' }]);
+    expect(work.items.map(item => item.id)).toEqual(['queue', 'operations']);
+  });
+
+  it('keeps the admin landing page and queue out of restricted navigation', () => {
+    for (const user of [identity({ role: 'operator' }), identity({ scope: 'self' }), identity({ view_mode: 'user' })]) {
+      expect(navItems(user).map(item => item.label)).not.toContain('监控大屏');
+      expect(navItems(user).map(item => item.id)).not.toContain('queue');
+    }
   });
 
   it('limits self-scoped members to their own server, alerts and account settings', () => {

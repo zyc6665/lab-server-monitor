@@ -1,6 +1,7 @@
 import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron';
 import path from 'node:path';
 
+import { loadAppIcon } from './icon';
 import { normalizeServerUrl } from './lifecycle';
 
 /**
@@ -46,6 +47,7 @@ export function showConnectWindow(options: ShowConnectWindowOptions): BrowserWin
     show: false,
     autoHideMenuBar: true,
     title: '连接中心服务器',
+    icon: loadAppIcon() ?? undefined,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,

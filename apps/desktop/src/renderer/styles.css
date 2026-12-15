@@ -272,7 +272,7 @@ p {
   transition: border-color 0.15s ease, transform 0.15s ease;
 }
 
-.stat-card:not(:disabled):hover {
+button.stat-card:not(:disabled):hover {
   border-color: var(--accent);
   transform: translateY(-1px);
 }
@@ -1024,6 +1024,7 @@ p {
 }
 
 .toast-stack {
+  pointer-events: none;
   position: fixed;
   right: 18px;
   bottom: 18px;

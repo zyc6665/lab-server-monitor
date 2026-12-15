@@ -3,7 +3,7 @@
  *
  * The server enforces the same split: restricted `user` mode and `self` scope
  * only reach the member pages, `operator` cannot open the admin-only operation
- * center, and administrators get the work queue.
+ * center, and administrators get the live cluster overview.
  */
 import type { Identity } from '../shared/types';
 

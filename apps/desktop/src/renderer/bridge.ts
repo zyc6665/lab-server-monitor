@@ -6,12 +6,14 @@
  * access of its own (CSP `connect-src 'none'`).
  */
 import { noteSync } from './sync';
+import type { MemberNotice } from '../shared/member-notices';
 import type { ApiResult, Identity, LoginResult, TrustedCertificateView } from '../shared/types';
 
 /** The bridge exposed by `src/main/preload.ts`. */
 export interface DesktopBridge {
   isDesktop: true;
   windowAction(action: 'minimize' | 'maximize' | 'close'): Promise<{ ok: boolean }>;
+  memberNotice?(kind: MemberNotice): Promise<void>;
   api: {
     identity(): Promise<Identity | null>;
     login(username: string, password: string, remember: boolean, serverUrl: string): Promise<LoginResult>;

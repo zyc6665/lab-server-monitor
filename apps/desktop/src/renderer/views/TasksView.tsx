@@ -5,7 +5,7 @@
 import { useState } from 'react';
 import type { CollectionStatusResponse, TaskRow, TaskRunRow } from '../api-types';
 import { formatNumber, formatTime, postJson } from '../bridge';
-import { Card, EmptyRow, ErrorBanner, Loading, Pill } from '../components';
+import { Card, EmptyRow, ErrorBanner, Loading, Pill, StatCard } from '../components';
 import { usePolled } from '../usePoll';
 
 interface TasksResponse {
@@ -38,6 +38,7 @@ export function TasksView(): React.JSX.Element {
   }
 
   const tasks = data?.tasks ?? [];
+  const failed = tasks.filter(task => task.last_ok === false).length;
 
   return (
     <div className="home">
@@ -45,7 +46,7 @@ export function TasksView(): React.JSX.Element {
         <div>
           <h1>任务</h1>
           <p className="home-sub">
-            {tasks.length} 个定时任务
+            调度状态每 15 秒刷新，主机采集状态每 10 秒刷新
             {notice ? ` ｜ ${notice}` : ''}
           </p>
         </div>
@@ -56,7 +57,13 @@ export function TasksView(): React.JSX.Element {
 
       {error ? <ErrorBanner message={error} onRetry={reload} /> : null}
 
-      <Card title="定时任务" hint="每 15 秒刷新">
+      {data && <div className="stat-grid">
+        <StatCard label="定时任务" value={String(tasks.length)} />
+        <StatCard label="运行中" value={String(tasks.filter(task => task.running).length)} />
+        <StatCard label="上次成功" value={String(tasks.filter(task => task.last_ok === true).length)} tone="ok" />
+        <StatCard label="上次失败" value={String(failed)} tone={failed ? 'danger' : 'default'} />
+      </div>}
+      <Card title="定时任务" hint={`${tasks.length} 项`}>
         {loading && !data ? (
           <Loading />
         ) : (
@@ -161,7 +168,7 @@ function TaskRuns(props: { task: string }): React.JSX.Element {
                     <td className="cell-muted">{formatTime(run.started_at)}</td>
                     <td className="cell-muted">{formatTime(run.finished_at)}</td>
                     <td>
-                      <Pill text={run.status === 'ok' ? '成功' : run.status === 'error' ? '失败' : run.status ?? '—'} tone={run.status === 'ok' ? 'ok' : run.status === 'error' ? 'danger' : 'muted'} />
+                      <Pill text={run.status === 'ok' ? '成功' : run.status === 'running' ? '运行中' : run.status === 'error' && !run.finished_at ? '已中断' : run.status === 'error' ? '失败' : run.status ?? '—'} tone={run.status === 'ok' ? 'ok' : run.status === 'error' ? 'danger' : 'muted'} />
                     </td>
                     <td className="cell-muted">{run.duration_ms === null || run.duration_ms === undefined ? '—' : `${formatNumber(run.duration_ms)} ms`}</td>
                     <td className={run.error ? 'cell-error' : 'cell-muted'} title={run.error ?? ''}>{run.error ?? '—'}</td>

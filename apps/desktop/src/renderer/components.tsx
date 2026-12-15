@@ -1,5 +1,6 @@
 /** Small presentational pieces shared by the home screens. */
 import type { ReactNode } from 'react';
+import { AlertTriangle, Inbox } from 'lucide-react';
 import { Mark } from './Brand';
 import { bridge } from './bridge';
 
@@ -53,15 +54,36 @@ export function StatCard(props: {
   label: string;
   value: string;
   foot?: string;
-  tone?: 'default' | 'warn' | 'danger';
+  tone?: 'default' | 'ok' | 'warn' | 'danger';
+  percent?: number | null;
+  selected?: boolean;
+  actionLabel?: string;
   onClick?: () => void;
 }): React.JSX.Element {
-  const tone = props.tone ?? 'default';
-  return (
-    <button type="button" className={`stat-card stat-${tone}`} onClick={props.onClick} disabled={!props.onClick}>
+  const className = `stat-card stat-${props.tone ?? 'default'}`;
+  const percent = typeof props.percent === 'number' && Number.isFinite(props.percent)
+    ? Math.max(0, Math.min(100, props.percent)) : null;
+  const content = (
+    <>
       <span className="stat-label">{props.label}</span>
       <strong className="stat-value">{props.value}</strong>
       {props.foot ? <span className="stat-foot">{props.foot}</span> : null}
+      {percent !== null && (
+        <span className="stat-dial" role="meter" aria-label={props.label} aria-valuenow={percent}
+          aria-valuemin={0} aria-valuemax={100} title={`${percent.toFixed(1)}%`}>
+          <svg viewBox="0 0 40 40" fill="none" strokeWidth="4" aria-hidden="true">
+            <circle cx="20" cy="20" r="17" stroke="var(--border)" />
+            <circle cx="20" cy="20" r="17" stroke="currentColor" pathLength="100" strokeDasharray={`${percent} 100`} />
+            <circle cx="20" cy="20" r="11" stroke="currentColor" pathLength="100" strokeWidth="2" strokeDasharray="1 4" />
+          </svg>
+        </span>
+      )}
+    </>
+  );
+  if (!props.onClick) return <div className={className}>{content}</div>;
+  return (
+    <button type="button" className={className} aria-pressed={props.selected} aria-label={props.actionLabel} onClick={props.onClick}>
+      {content}
     </button>
   );
 }
@@ -88,7 +110,9 @@ export function Meter(props: { value: number | null; label?: string }): React.JS
 export function EmptyRow(props: { colSpan: number; text: string }): React.JSX.Element {
   return (
     <tr>
-      <td className="empty" colSpan={props.colSpan}>{props.text}</td>
+      <td className="empty" colSpan={props.colSpan}>
+        <span className="ll-empty-state"><Inbox size={18} strokeWidth={1.7} /><span>{props.text}</span></span>
+      </td>
     </tr>
   );
 }
@@ -97,7 +121,8 @@ export function EmptyRow(props: { colSpan: number; text: string }): React.JSX.El
 export function ErrorBanner(props: { message: string; onRetry?: () => void }): React.JSX.Element {
   return (
     <div className="error-banner" role="alert">
-      <span>{props.message}</span>
+      <AlertTriangle className="ll-error-icon" size={17} strokeWidth={2} aria-hidden="true" />
+      <span className="ll-error-text">{props.message}</span>
       {props.onRetry ? (
         <button type="button" className="btn-secondary" onClick={props.onRetry}>重试</button>
       ) : null}
@@ -106,6 +131,17 @@ export function ErrorBanner(props: { message: string; onRetry?: () => void }): R
 }
 
 /** Skeleton shown while the first payload loads. */
-export function Loading(props: { text?: string }): React.JSX.Element {
-  return <div className="loading">{props.text ?? '正在加载…'}</div>;
+export function Loading(props: { text?: string; rows?: number }): React.JSX.Element {
+  const rows = Math.max(1, props.rows ?? 4);
+  return (
+    <div className="ll-loading-block" role="status" aria-live="polite" aria-label={props.text ?? '正在加载'}>
+      <span className="sr-only">{props.text ?? '正在加载…'}</span>
+      <div className="ll-skeleton-title" />
+      {Array.from({ length: rows }).map((_, index) => (
+        <div className="ll-skeleton-row" key={index} style={{ animationDelay: `${index * 70}ms` }}>
+          <span /><span /><span />
+        </div>
+      ))}
+    </div>
+  );
 }

@@ -50,6 +50,7 @@ await build({
 });
 
 mkdirSync(path.join(desktopDir, 'dist/renderer'), { recursive: true });
+copyFileSync(path.join(desktopDir, 'src/renderer/liaolab.png'), path.join(desktopDir, 'dist/renderer/liaolab.png'));
 copyFileSync(
   path.join(desktopDir, 'src/renderer/index.html'),
   path.join(desktopDir, 'dist/renderer/index.html'),

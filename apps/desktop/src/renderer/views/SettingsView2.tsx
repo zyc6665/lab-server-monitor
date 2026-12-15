@@ -1,6 +1,6 @@
 /** Fleet settings: hosts, silent windows and the monitoring basics. */
 import { useEffect, useState } from 'react';
-import { Card, EmptyRow, ErrorBanner, Loading, Pill } from '../components';
+import { Card, EmptyRow, ErrorBanner, Loading, Pill, StatCard } from '../components';
 import { fetchJson, postJson, sendJson } from '../bridge';
 import { ExportButton } from './ExportButton';
 import { HostMonitoring, parseChecks, parseRules } from './HostMonitoring';
@@ -232,6 +232,12 @@ function HostsTab(props: { onError: (value: string | null) => void; onNotice: (v
 
   return (
     <>
+      <div className="stat-grid">
+        <StatCard label="已配置主机" value={String(hosts.length)} />
+        <StatCard label="主机分组" value={String(new Set(hosts.map(host => host.group).filter(Boolean)).size)} />
+        <StatCard label="服务检查项" value={String(hosts.reduce((sum, host) => sum + (host.checks?.length ?? 0), 0))} />
+        <StatCard label="允许账号写入" value={String(hosts.filter(host => host.allow_user_write).length)} />
+      </div>
       <Card
         title={`主机清单 · ${hosts.length} 台`}
         hint="编辑主机可调整服务检查和告警阈值"
