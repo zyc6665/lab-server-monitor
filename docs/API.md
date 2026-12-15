@@ -3,9 +3,11 @@
 > 自动生成，请勿手工编辑。运行 `pnpm --filter servermonitor-backend run api:doc` 重新生成。
 > 端点注册表来源：`apps/server/src/web/routes/registry.ts`。
 
-- API 端点：130 个
+- API 端点：135 个
 - 页面路由：23 个（仅 `SERVERMONITOR_API_ONLY=0` 兼容模式提供；生产默认纯 API 模式会返回 JSON 404）
 - 运行时可通过 `GET /api/system/endpoints` 获取 JSON 版本，`GET /api/version` 可在登录前检查服务端版本。
+- [实时监控接口与数据保留](architecture/realtime-monitoring.md#实时监控接口) 包含采样字段、订阅范围、作业历史和告警证据。
+- [GPU 预约与使用统计](architecture/realtime-monitoring.md#11-0200-gpu-预约与使用统计) 包含预约日历、候补、额度、观测口径与升级说明。
 
 ## API 端点
 
@@ -18,6 +20,7 @@
 | `api_auth_logout` | `/api/auth/logout` |
 | `api_change_password` | `/api/settings/password` |
 | `api_operations` | `/api/operations` |
+| `api_operations_reservations` | `/api/operations/reservations` |
 | `api_overview` | `/api/overview` |
 | `api_overview_capacity` | `/api/overview/capacity` |
 | `api_overview_history` | `/api/overview/history` |
@@ -25,6 +28,7 @@
 | `api_overview_report` | `/api/overview/report` |
 | `api_compute` | `/api/compute` |
 | `api_my_summary` | `/api/my/summary` |
+| `api_my_reservations` | `/api/my/reservations` |
 | `api_my_profile` | `/api/my/profile` |
 | `api_my_change_password` | `/api/my/password` |
 | `api_my_export` | `/api/my/export` |
@@ -115,6 +119,9 @@
 | `api_system_task_runs` | `/api/system/tasks/{name}/runs` |
 | `api_run_system_task` | `/api/system/tasks/{name}/run` |
 | `api_events` | `/api/events` |
+| `api_my_events` | `/api/my/events` |
+| `api_my_telemetry` | `/api/my/telemetry` |
+| `api_telemetry` | `/api/telemetry` |
 | `api_reports_preview` | `/api/reports/preview` |
 | `api_reports_history` | `/api/reports/history` |
 | `api_reports_send` | `/api/reports/send` |

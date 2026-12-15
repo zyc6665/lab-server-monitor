@@ -76,6 +76,21 @@ pnpm --dir apps/desktop build:main
 pnpm audit --prod --audit-level high --registry=https://registry.npmjs.org
 ```
 
+### Windows 本地内测打包
+
+如果 NSIS 在生成卸载程序时执行临时 `Setup.exe` 失败，日志出现 `ERR_ELECTRON_BUILDER_CANNOT_EXECUTE` 和 `Exit code: null`，可将输出目录直接指定为短英文路径。映射盘可能被构建工具还原到原始路径。以下命令从仓库根目录执行，假设临时目录是可写的英文路径。
+
+```powershell
+$out = Join-Path $env:TEMP ("LiaoLab-" + [guid]::NewGuid().ToString("N"))
+pnpm.cmd --dir apps/desktop build:main
+if ($LASTEXITCODE) { throw "桌面端构建失败" }
+pnpm.cmd --dir apps/desktop exec electron-builder --win nsis --x64 --publish never "--config.directories.output=$out"
+if ($LASTEXITCODE) { throw "NSIS 打包失败，请勿分发临时文件" }
+Get-ChildItem -LiteralPath $out
+```
+
+按 `release-windows.yml` 校验 `latest.yml` 中的文件名和 SHA-512，确认同名 `.blockmap` 已生成。将同一次构建的安装包、差分文件和更新清单一起保留。验证图标时，可直接解包检查安装器、卸载器和主程序的 Windows 图标资源，以及 `app.asar` 内的 `dist/renderer/liaolab.png`。
+
 ## 6. 常见失败
 
 | 现象 | 处理 |
