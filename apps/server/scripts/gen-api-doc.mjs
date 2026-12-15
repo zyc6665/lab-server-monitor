@@ -34,6 +34,8 @@ const doc = `# HTTP API 文档
 - API 端点：${api.length} 个
 - 页面路由：${pages.length} 个（仅 \`SERVERMONITOR_API_ONLY=0\` 兼容模式提供；生产默认纯 API 模式会返回 JSON 404）
 - 运行时可通过 \`GET /api/system/endpoints\` 获取 JSON 版本，\`GET /api/version\` 可在登录前检查服务端版本。
+- [实时监控接口与数据保留](architecture/realtime-monitoring.md#实时监控接口) 包含采样字段、订阅范围、作业历史和告警证据。
+- [GPU 预约与使用统计](architecture/realtime-monitoring.md#11-0200-gpu-预约与使用统计) 包含预约日历、候补、额度、观测口径与升级说明。
 
 ## API 端点
 

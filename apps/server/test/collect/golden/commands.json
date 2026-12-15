@@ -15,7 +15,7 @@
       "memory": "free -m",
       "net": "awk -F'[: ]+' 'NR>2 && $2 != \"lo\" {rx += $3; tx += $11} END {printf \"%.0f %.0f\\n\", rx, tx}' /proc/net/dev",
       "os_release": "awk -F= '/^PRETTY_NAME=/{gsub(/\"/,\"\",$2); print $2}' /etc/os-release",
-      "pid_container_map": "sh -c 'for proc in /proc/[0-9]*; do pid=${proc#/proc/}; [ -r \"$proc/cgroup\" ] || continue; line=$(grep -m1 -E \"/docker/[0-9a-f]{12,64}|docker-[0-9a-f]{12,64}\\\\.scope\" \"$proc/cgroup\" 2>/dev/null || true); [ -n \"$line\" ] || continue; printf \"%s\\t%s\\n\" \"$pid\" \"$line\"; done'",
+      "pid_container_map": "printf '%s\\n' /proc/[0-9]*/cgroup | awk -F/ '{file=$0; while ((getline line < file) > 0) {if (line ~ /\\/docker\\/[0-9a-f]+|docker-[0-9a-f]+\\.scope/) {print $3 \"\\t\" line; break}} close(file)}'",
       "pid_user_map": "ps -eo pid=,user=,args=",
       "process_counts": "ps -eo user= | sort | uniq -c | sort -nr",
       "thermal": "for f in /sys/class/thermal/thermal_zone*/temp; do [ -r \"$f\" ] && printf '%s\t%s\n' \"$(cat \"$(dirname \"$f\")/type\" 2>/dev/null)\" \"$(cat \"$f\")\"; done 2>/dev/null",

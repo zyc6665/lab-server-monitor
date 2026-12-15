@@ -252,11 +252,16 @@ function gpuMemoryPercent(metrics: HostMetrics): number | null {
   if (rows.length === 0) {
     return null;
   }
-  const total = rows.reduce((sum, row) => sum + row.memoryTotalMb, 0);
+  let total = 0;
+  let used = 0;
+  for (const row of rows) {
+    if (row.memoryTotalMb == null || row.memoryUsedMb == null) return null;
+    total += row.memoryTotalMb;
+    used += row.memoryUsedMb;
+  }
   if (!total) {
     return null;
   }
-  const used = rows.reduce((sum, row) => sum + row.memoryUsedMb, 0);
   return (used / total) * 100;
 }
 

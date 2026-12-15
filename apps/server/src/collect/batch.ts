@@ -7,20 +7,18 @@
  * markers, so the collector can run all stages in one `exec` while preserving
  * per-stage output, exit status and wall-clock timing.
  *
- * The command templates themselves stay unchanged; only the wrapper is new.
- * Absent Docker/NVIDIA tooling is reported as a capability and those stages are
- * omitted on later cycles by the capability cache.
+ * The latest NVIDIA probe gates both GPU commands in the same shell.
  */
 import { randomBytes } from 'node:crypto';
 
 import type { HostCapabilities } from './capabilities';
-import type { Stage } from './commands';
+import { NVIDIA_SMI, type Stage } from './commands';
 import type { CommandResult } from './types';
 
 export interface BatchBuildOptions {
   /**
    * Cached capabilities. `null` means unknown: the script checks the tools and
-   * reports what it found; `false` for a tool omits its stages entirely.
+   * reports what it found; `false` for Docker omits its stages entirely.
    */
   capabilities?: HostCapabilities | null;
   /** Explicit marker token (tests); defaults to a random per-run token. */
@@ -95,17 +93,17 @@ export function buildBatchCommand(
     `  printf '\\n__${token}_E_%s %s %s\\n' "$__sm_stage" "$__sm_rc" "$(__sm_now)"`,
     `}`,
     '__sm_cap docker docker',
-    '__sm_cap nvidia nvidia',
+    `__sm_cap ${NVIDIA_SMI} nvidia`,
+    '__sm_have_gpu=$__sm_v',
   ];
 
   for (const [stage, command] of Object.entries(commands) as Array<[Stage, string]>) {
     if (isDockerStage(stage) && caps?.docker === false) continue;
-    if (isGpuStage(stage) && caps?.nvidia === false) continue;
     const run = `__sm_run ${stage} ${shellQuote(command)} ${timeoutSec}`;
     if (isDockerStage(stage)) {
       lines.push('if command -v docker >/dev/null 2>&1; then', `  ${run}`, 'fi');
     } else if (isGpuStage(stage)) {
-      lines.push('if command -v nvidia-smi >/dev/null 2>&1; then', `  ${run}`, 'fi');
+      lines.push('if [ "$__sm_have_gpu" = 1 ]; then', `  ${run}`, 'fi');
     } else {
       lines.push(run);
     }

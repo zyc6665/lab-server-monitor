@@ -80,6 +80,7 @@ export interface WeeklyHostSummary {
 
 /** `servermanage/models.py:506-514` — `WeeklyReport`. */
 export interface WeeklyReport {
+  resources?: string;
   generatedAt: string;
   weekStart: string;
   weekEnd: string;

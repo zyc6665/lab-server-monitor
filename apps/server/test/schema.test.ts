@@ -65,6 +65,9 @@ const EXPECTED_TABLES = [
   'account_notice_log',
   'alert_delivery_failures',
   'alert_delivery_retries',
+  'alert_evidence',
+  'alert_incident_state',
+  'alert_notification_attempts',
   'alert_reads',
   'alert_silences',
   'alerts',
@@ -77,6 +80,8 @@ const EXPECTED_TABLES = [
   'disk_health_snapshot',
   'disk_pd_snapshot',
   'disk_vd_snapshot',
+  'gpu_quotas',
+  'gpu_reservations',
   'host_check_history',
   'host_check_snapshot',
   'host_daily_summary',
@@ -87,6 +92,8 @@ const EXPECTED_TABLES = [
   'host_user_snapshot',
   'host_user_usage_history',
   'inventory_snapshot',
+  'live_hourly',
+  'live_job_history',
   'member_aliases',
   'members',
   'report_runs',
@@ -96,6 +103,7 @@ const EXPECTED_TABLES = [
   'storage_samples',
   'task_runs',
   'task_state',
+  'usage_checkpoints',
   'user_operations',
   'web_users',
 ];
@@ -105,6 +113,7 @@ const EXPECTED_INDEXES = [
   'idx_alert_delivery_failures_alert',
   'idx_alert_delivery_failures_at',
   'idx_alert_delivery_retries_due',
+  'idx_alert_notification_attempts_alert',
   'idx_alert_silences_ends_at',
   'idx_alerts_assignee_status',
   'idx_alerts_created_at',
@@ -117,6 +126,7 @@ const EXPECTED_INDEXES = [
   'idx_disk_controller_snapshot_host_time',
   'idx_disk_pd_snapshot_host_time',
   'idx_disk_vd_snapshot_host_time',
+  'idx_gpu_reservations_end',
   'idx_host_check_history_lookup',
   'idx_host_check_snapshot_host',
   'idx_host_daily_summary_day',
@@ -145,21 +155,21 @@ const EXPECTED_INDEXES = [
 ];
 
 describe('schema DDL constants', () => {
-  it('contains 37 CREATE TABLE and 31 CREATE INDEX statements (69 total)', () => {
+  it('contains the base tables, indexes and grouped incident views', () => {
     const tables = CREATE_STATEMENTS.filter((sql) =>
       /^CREATE TABLE IF NOT EXISTS/i.test(sql.trim()),
     );
     const indexes = CREATE_STATEMENTS.filter((sql) =>
       /^CREATE INDEX IF NOT EXISTS/i.test(sql.trim()),
     );
-    expect(CREATE_STATEMENTS).toHaveLength(69);
-    expect(tables).toHaveLength(37);
-    expect(indexes).toHaveLength(31);
+    expect(CREATE_STATEMENTS).toHaveLength(81);
+    expect(tables).toHaveLength(45);
+    expect(indexes).toHaveLength(33);
   });
 });
 
 describe('initSchema on a fresh database', () => {
-  it('creates exactly the 37 expected tables', () => {
+  it('creates exactly the expected tables', () => {
     const db = freshDb();
     initSchema(db);
     const rows = db
@@ -184,7 +194,7 @@ describe('initSchema on a fresh database', () => {
   it('sets PRAGMA user_version to SCHEMA_VERSION', () => {
     const db = freshDb();
     initSchema(db);
-    expect(SCHEMA_VERSION).toBe(14);
+    expect(SCHEMA_VERSION).toBe(19);
     expect(db.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION);
   });
 });

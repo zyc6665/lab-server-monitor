@@ -144,6 +144,12 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Starte
         if (handle) {
           stopScheduler = handle.stop;
           schedulerForTasks = handle.scheduler;
+          const { startLiveCollector } = await import('./runtime/live-collector');
+          const stopLive = startLiveCollector(opts.db, opts.config, eventBus);
+          stopScheduler = () => {
+            stopLive();
+            handle.stop();
+          };
         }
       } catch (err) {
         console.error('[server] failed to start scheduler:', err);

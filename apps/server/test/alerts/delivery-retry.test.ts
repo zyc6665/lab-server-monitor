@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { runDeliveryRetries } from '../../src/alerts/delivery-retry';
 import type { AlertsConfig, NotifierProtocol } from '../../src/alerts/engine';
-import { insertAlert } from '../../src/storage/alerts';
+import { getAlert, insertAlert } from '../../src/storage/alerts';
 import {
   listDeliveryRetries,
   scheduleDeliveryRetry,
@@ -75,6 +75,7 @@ describe('runDeliveryRetries', () => {
     expect(seen).toEqual(['email']);
     expect(result).toMatchObject({ due: 1, retried: 1, succeeded: 1, failed: 0, dead: 0 });
     expect(listDeliveryRetries(db, { includeDead: true })).toEqual([]);
+    expect(getAlert(db, alertId)).toMatchObject({ notified_channels: 'email', notification_attempts: 1 });
   });
 
   it('advances the backoff when the channel fails again', async () => {

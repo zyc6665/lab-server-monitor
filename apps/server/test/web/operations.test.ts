@@ -110,6 +110,39 @@ function setup(options: { role?: 'admin' | 'viewer'; scope?: 'all' | 'self'; sch
 }
 
 describe('operations center', () => {
+  it('lets administrators set the advisory booking limit and release a reservation', async () => {
+    const { db, app, cookie } = setup();
+    const member = createMember(db, { displayName: '实验成员' });
+    const submit = (body: object) => request(app).post('/api/operations/reservations').set('Cookie', cookie)
+      .set('X-CSRF-Token', CSRF_TOKEN).send(body);
+    await submit({ action: 'quota', member_id: member.id, quota: -1 }).expect(400);
+    await submit({ action: 'quota', member_id: member.id, quota: 4 }).expect(200);
+    const now = Date.now();
+    const row = db.prepare(`INSERT INTO gpu_reservations(member_id,host,uuid,gpu_index,starts_at,ends_at)
+      VALUES (?,'lab','card-a',0,?,?)`).run(member.id, now, now + 60000);
+    const result = await request(app).get('/api/operations').set('Cookie', cookie).expect(200);
+    expect(result.body.reservations.members).toMatchObject([{ member_id: member.id, quota: 4 }]);
+    expect(result.body.reservations.items).toHaveLength(1);
+    const released = await submit({ action: 'cancel', id: row.lastInsertRowid }).expect(200);
+    expect(released.body.items).toEqual([]);
+  });
+
+  it('includes incidents outside the newest 500 in counts and the critical-first preview', async () => {
+    const { db, app, cookie } = setup();
+    db.exec(`WITH RECURSIVE sequence(value) AS (
+      SELECT 1 UNION ALL SELECT value + 1 FROM sequence WHERE value < 503
+    ) INSERT INTO alerts (created_at, host_name, fingerprint, severity, sla_due_at)
+      SELECT '2026-01-01', 'gpu-1', 'disk-' || value,
+             CASE WHEN value = 1 THEN 'critical' ELSE 'warning' END,
+             CASE WHEN value = 1 THEN '2025-01-01' END FROM sequence`);
+    const result = await request(app).get('/api/operations').set('Cookie', cookie);
+    expect(result.body.summary).toMatchObject({ alerts_active: 503, alerts_overdue: 1, alerts_unassigned: 503 });
+    expect(result.body.summary.alerts_unconfirmed).toBe(503);
+    expect(result.body.telemetry.week).toEqual([]);
+    expect(result.body.alerts.items).toHaveLength(6);
+    expect(result.body.alerts.items[0]).toMatchObject({ id: 1, severity: 'critical' });
+  });
+
   it('requires authentication and admin role', async () => {
     const anonymous = setup();
     expect((await request(anonymous.app).get('/api/operations')).status).toBe(401);

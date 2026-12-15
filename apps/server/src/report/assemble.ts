@@ -279,7 +279,22 @@ export function generateWeeklyReport(
   busyHosts.sort((a, b) => computeIntensityScore(b) - computeIntensityScore(a));
   idleHosts.sort((a, b) => computeIntensityScore(a) - computeIntensityScore(b));
 
+  const midnight = (wall: number) => {
+    let instant = wall;
+    for (let pass = 0; pass < 2; pass++) instant += wall - toLocalWall(new Date(instant), tz).getTime();
+    return instant;
+  };
+  const start = midnight(Date.parse(weekStart));
+  const end = midnight(Date.parse(weekEnd) + DAY_MS);
+  const readings = db.prepare(`SELECT SUM(samples) samples,
+    ROUND(SUM(gpu_sum)/SUM(gpu_count),1) gpu, ROUND(SUM(power_sum)/SUM(power_count),1) power,
+    ROUND(100.0*SUM(valid)/SUM(expected),2) valid FROM live_hourly WHERE hour>=? AND hour<?`)
+    .get(start, end) as { samples: number; gpu: number | null; valid: number | null; power: number | null };
+  const incidents = db.prepare(`SELECT COUNT(*) FROM alert_incidents WHERE unixepoch(created_at)>=? AND unixepoch(created_at)<?`)
+    .pluck().get(start / 1000, end / 1000);
+  const resources = readings.samples ? `实时采样有效率 ${readings.valid ?? '—'}% · 平均 GPU 利用率 ${readings.gpu ?? '—'}% · 平均单卡功耗 ${readings.power ?? '—'} W · 新增告警 ${incidents} 起` : undefined;
   return {
+    ...(resources ? { resources } : {}),
     generatedAt: new Date().toISOString(),
     weekStart,
     weekEnd,

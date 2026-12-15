@@ -579,6 +579,19 @@ const COLLECT_SCAN = [
 ].join('\n');
 
 describe('collectHostUsers', () => {
+  it('discards partial totals on a failed du, preserving checkpoints for other accounts', async () => {
+    const checkpoints: string[] = [];
+    const { runner } = makeRunner({ scan: ok(COLLECT_SCAN), sudo: command => command.includes('/home/alice')
+      ? { stdout: '2048\t/home/alice\n4096\t/data/alice\n', stderr: 'unreadable subtree', exitStatus: 1 }
+      : ok('512\t/home/bob\n') });
+    const result = await collectHostUsers(makeHost(), runner, { now: NOW, usageDue: true, sudoAvailable: true,
+      checkpoint: row => checkpoints.push(row.username) });
+    expect(result.usageRefreshed).toBe(false);
+    expect(result.accounts[0]).toMatchObject({ homeSizeBytes: null, dataSizeBytes: null, usageCollectedAt: null });
+    expect(result.accounts[1].homeSizeBytes).toBe(512);
+    expect(checkpoints).toEqual(['bob']);
+  });
+
   it('builds accounts with groups, docker/sudo flags and metadata (no usage)', async () => {
     const { runner, runCalls, sudoCalls } = makeRunner({ scan: ok(COLLECT_SCAN) });
     const result = await collectHostUsers(makeHost('host-a'), runner, {

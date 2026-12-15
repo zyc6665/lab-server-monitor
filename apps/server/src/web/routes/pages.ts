@@ -26,6 +26,9 @@ import { buildComputeSummary } from '../../collect/compute';
 import type { AppConfig } from '../../config/config';
 import { loadEffectiveSettings } from '../../config/service';
 import { getAllHostSnapshots } from '../../storage/hosts';
+import { changeReservation, ReservationError, reservations } from '../../storage/gpu-reservations';
+import { listSilences } from '../../storage/alerts';
+import { getLatestGpuInventoryByHost } from '../../storage/inventory';
 import { getMember, updateMember, MembersError } from '../../storage/members';
 import { getWebUser, updateWebUser, verifyWebUser } from '../../auth/users';
 import {
@@ -103,7 +106,10 @@ export function defaultBuildComputeSummary(
   db: SqliteDatabase,
   config: AppConfig,
 ): unknown {
-  return buildComputeSummary(getAllHostSnapshots(db), {
+  const names = new Set(config.servers.map((server) => server.name));
+  const snapshots = getAllHostSnapshots(db).filter((snapshot) => names.has(snapshot.host_name));
+  return buildComputeSummary(snapshots, {
+    inventory: getLatestGpuInventoryByHost(db, [...names]),
     servers: config.servers.map((server) => ({
       name: server.name,
       address: server.host,
@@ -190,7 +196,21 @@ export function registerPagesRoutes(app: Express, deps: PagesRouteDeps): void {
 
   app.get(ENDPOINTS.api_my_summary, (req, res) => {
     const context = readRequestMember(db, req);
-    res.json(buildMy(db, config, context));
+    const payload = buildMy(db, config, context) as Obj;
+    if (context.memberId && req.query.jobs === '1' && Array.isArray(payload.hosts)) {
+      payload.reservations = reservations(db, config, context.memberId, Date.now(), app.locals.eventBus?.live);
+      const recent = db.prepare(`SELECT pid, first_seen, last_seen, ended, peak_mb FROM live_job_history
+        WHERE host=? AND account=? AND last_seen>=? ORDER BY last_seen DESC LIMIT 10`);
+      const since = Date.now() - 30 * 86400000;
+      const silences = listSilences(db, { activeOnly: true, now: new Date() });
+      for (const host of payload.hosts) {
+        const group = config.servers.find(server => server.name === host.name)?.group || '未分组';
+        host.silenced = silences.some(entry => entry.scope_type === 'all' || (entry.scope_type === 'host' && entry.scope === host.name)
+          || (entry.scope_type === 'group' && entry.scope === group));
+        if (host.account?.username) host.recent_jobs = recent.all(host.name, host.account.username, since);
+      }
+    }
+    res.json(payload);
   });
 
   const sessionOf = (req: import('express').Request): {
@@ -323,6 +343,17 @@ export function registerPagesRoutes(app: Express, deps: PagesRouteDeps): void {
     }
     return { user, memberId: user.member_id };
   };
+
+  app.post(ENDPOINTS.api_my_reservations, (req, res) => {
+    const context = requireLinkedMember(req, res);
+    if (!context) return;
+    try {
+      res.json(changeReservation(db, config, context.memberId, req.body ?? {}, app.locals.eventBus?.live));
+    } catch (error) {
+      if (!(error instanceof ReservationError)) throw error;
+      res.status(error.status).json({ error: 'reservation_failed', message: error.message });
+    }
+  });
 
   app.get(ENDPOINTS.api_my_links, (req, res) => {
     const context = requireLinkedMember(req, res);

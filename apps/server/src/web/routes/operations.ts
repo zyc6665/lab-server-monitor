@@ -12,7 +12,7 @@ import type { Express } from 'express';
 
 import type { AppConfig } from '../../config/config';
 import type { AlertRow } from '../../storage/alerts';
-import { listAlerts } from '../../storage/alerts';
+import { activeIncidentSummary, listAlerts } from '../../storage/alerts';
 import { listAudit } from '../../storage/audit';
 import { getAllDiskHealth } from '../../storage/disk';
 import {
@@ -27,6 +27,8 @@ import type { TasksScheduler, TasksSchedulerSource, TaskSummary } from './tasks'
 import { buildTaskSummaries } from './tasks';
 import { ENDPOINTS } from './registry';
 import { diskHealthSummary } from './disk-health';
+import { resourceReport } from '../../runtime/live-stats';
+import { changeReservation, ReservationError, reservations } from '../../storage/gpu-reservations';
 
 type SqliteDatabase = import('better-sqlite3').Database;
 
@@ -41,11 +43,6 @@ export interface OperationsRouteDeps {
 }
 
 const TASK_OVERDUE_GRACE_MS = 5 * 60 * 1000;
-const SEVERITY_RANK: Readonly<Record<string, number>> = {
-  critical: 0,
-  warning: 1,
-  info: 2,
-};
 
 /** Resolve the possibly late-bound scheduler. */
 function resolveScheduler(source: TasksSchedulerSource): TasksScheduler | null {
@@ -59,13 +56,6 @@ function isPast(value: string | null | undefined, now: number): boolean {
   return Number.isFinite(at) && at < now;
 }
 
-/** Sort active alerts critical-first, then newest-first. */
-function compareAlerts(a: AlertRow, b: AlertRow): number {
-  const rank = (SEVERITY_RANK[a.severity ?? ''] ?? 3) - (SEVERITY_RANK[b.severity ?? ''] ?? 3);
-  if (rank !== 0) return rank;
-  return String(b.created_at ?? '').localeCompare(String(a.created_at ?? ''));
-}
-
 /** A compact alert row for the operation center. */
 function alertItem(alert: AlertRow): Record<string, unknown> {
   return {
@@ -77,6 +67,9 @@ function alertItem(alert: AlertRow): Record<string, unknown> {
     assignee: alert.assignee,
     created_at: alert.created_at,
     sla_due_at: alert.sla_due_at,
+    last_seen_at: alert.last_seen_at,
+    occurrence_count: alert.occurrence_count,
+    source_count: alert.source_count,
   };
 }
 
@@ -116,10 +109,13 @@ export function buildOperationsSnapshot(
   const now = Date.now();
   const generatedAt = nowIsoUtc();
 
-  const activeAlerts = listAlerts(db, { status: 'active', limit: 500 });
-  const unassigned = activeAlerts.filter((alert) => !alert.assignee);
-  const overdue = activeAlerts.filter((alert) => isPast(alert.sla_due_at, now));
-  const topAlerts = [...activeAlerts].sort(compareAlerts).slice(0, 6);
+  const alerts = activeIncidentSummary(db, new Date(now));
+  const unconfirmed = db.prepare(`SELECT COUNT(*) FROM alert_incidents WHERE status IN ('active','acknowledged')
+    AND COALESCE(suppressed,0)=0 AND COALESCE(notified_channels,'')='' AND last_notified_at IS NULL`).pluck().get();
+  const retries = db.prepare(`SELECT COUNT(DISTINCT members.incident_id) FROM alert_delivery_retries retry
+    JOIN alert_incident_members members ON members.source_id=retry.alert_id
+    JOIN alerts root ON root.id=members.incident_id WHERE root.status IN ('active','acknowledged')`).pluck().get();
+  const topAlerts = listAlerts(db, { status: 'active', limit: 6, criticalFirst: true });
 
   const scheduler = resolveScheduler(schedulerSource);
   const tasks = buildTaskSummaries(db, scheduler);
@@ -167,10 +163,13 @@ export function buildOperationsSnapshot(
 
   return {
     generated_at: generatedAt,
+    telemetry: resourceReport(db, now),
     summary: {
-      alerts_active: activeAlerts.length,
-      alerts_unassigned: unassigned.length,
-      alerts_overdue: overdue.length,
+      alerts_unconfirmed: unconfirmed,
+      alerts_retrying_or_failed: retries,
+      alerts_active: alerts.active,
+      alerts_unassigned: alerts.unassigned,
+      alerts_overdue: alerts.overdue,
       tasks_failed: failedTasks.length,
       tasks_overdue: overdueTasks.length,
       links_conflict: conflicts.length,
@@ -180,9 +179,9 @@ export function buildOperationsSnapshot(
       members_without_login: membersWithoutLogin.length,
     },
     alerts: {
-      active_count: activeAlerts.length,
-      unassigned_count: unassigned.length,
-      overdue_count: overdue.length,
+      active_count: alerts.active,
+      unassigned_count: alerts.unassigned,
+      overdue_count: alerts.overdue,
       items: topAlerts.map(alertItem),
     },
     tasks: {
@@ -219,6 +218,24 @@ export function registerOperationsRoutes(app: Express, deps: OperationsRouteDeps
   });
 
   app.get(ENDPOINTS.api_operations, (_req, res) => {
-    res.json(buildOperationsSnapshot(deps.db, deps.scheduler));
+    const bus = app.locals.eventBus as import('../../runtime/event-bus').EventBus | undefined;
+    const latest = new Map(bus?.live.latest().map(point => [point.host, point]));
+    const hosts = deps.config.servers.map(({ name }) => {
+      const point = latest.get(name);
+      return { host: name, source: point?.source, received_at: point?.received_at, quality: point?.quality,
+        interval_ms: point?.interval_ms, jobs_quality: point?.jobs_quality, cards: point?.gpus.length,
+        probe_cpu: point?.probe_cpu, probe_peak_kib: point?.probe_peak_kib, points: bus?.live.history(name).length };
+    });
+    res.json({ ...buildOperationsSnapshot(deps.db, deps.scheduler), live_status: { clients: bus?.size, hosts },
+      reservations: reservations(deps.db, deps.config, null, Date.now(), bus?.live) });
+  });
+
+  app.post(ENDPOINTS.api_operations_reservations, (req, res) => {
+    try {
+      res.json(changeReservation(deps.db, deps.config, null, req.body ?? {}, app.locals.eventBus?.live));
+    } catch (error) {
+      if (!(error instanceof ReservationError)) throw error;
+      res.status(error.status).json({ error: 'reservation_failed', message: error.message });
+    }
   });
 }

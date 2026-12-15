@@ -59,6 +59,7 @@ import {
   type CollectHostUsersResult,
   type KnownUsage,
   type UsageProgress,
+  type UsageCheckpoint,
   type UserScanRunner,
 } from './scan';
 
@@ -448,14 +449,18 @@ async function scanHost(params: ScanHostParams): Promise<HostUserAccount[]> {
     reportProgress,
     alertEngine,
   } = params;
-  const interval = monitoring.usageIntervalSeconds;
+  const interval = Math.max(1, monitoring.usageIntervalSeconds);
 
   const lastState = getUserScanState(db, host.name);
   const lastUsage = parseIsoDate(lastState ? lastState.last_usage_at : null);
-  const usageDue =
-    forceUsage
-    || lastUsage === null
-    || moment.getTime() - lastUsage.getTime() >= interval * 1000;
+  const endpoint = JSON.stringify([host.host, host.port]);
+  const freshAfter = moment.getTime() - interval * 1000;
+  const recovered = new Map<string, UsageCheckpoint & { at: string }>();
+  const saved = db.prepare(`SELECT username, uid, home, home_bytes AS homeBytes, data_bytes AS dataBytes, measured_at AS at
+    FROM usage_checkpoints WHERE host=? AND endpoint=? AND measured_at>? AND measured_at<=?`)
+    .all(host.name, endpoint, nowIsoUtc(new Date(freshAfter)), momentIso) as Array<UsageCheckpoint & { at: string }>;
+  for (const row of saved) recovered.set(row.username, row);
+  const usageDue = forceUsage || recovered.size > 0 || !lastUsage || lastUsage.getTime() <= freshAfter;
 
   const previousRows = getHostUserSnapshot(db, host.name);
   const previousByName = new Map<string, UserRow>();
@@ -465,12 +470,11 @@ async function scanHost(params: ScanHostParams): Promise<HostUserAccount[]> {
 
   // Only recent measurements can seed `known_usage` (avoid re-measuring a
   // still-fresh size, but never trust one older than one interval).
-  const knownUsage: Record<string, KnownUsage> = {};
-  const freshAfter = moment.getTime() - interval * 1000;
+  const knownUsage: Record<string, KnownUsage> = Object.create(null);
   for (const row of previousRows) {
     const username = String(row.username);
     const collected = parseIsoDate(row.usage_collected_at);
-    if (collected === null || collected.getTime() < freshAfter) continue;
+    if (forceUsage || recovered.size || collected === null || collected.getTime() <= freshAfter) continue;
     const home = row.home_size_bytes as number | null | undefined;
     const data = row.data_size_bytes as number | null | undefined;
     if ((home === null || home === undefined) && (data === null || data === undefined)) {
@@ -494,6 +498,9 @@ async function scanHost(params: ScanHostParams): Promise<HostUserAccount[]> {
     });
   };
 
+  const save = db.prepare(`INSERT OR REPLACE INTO usage_checkpoints
+    (host,endpoint,username,uid,home,home_bytes,data_bytes,measured_at)
+    VALUES (?,?,?,?,?,?,?,?)`);
   const result = await scan(host, runner, {
     now: momentIso,
     usageDue,
@@ -502,6 +509,8 @@ async function scanHost(params: ScanHostParams): Promise<HostUserAccount[]> {
     sudoAvailable: Boolean(host.sudo_password),
     knownUsage,
     usageProgress,
+    recovered,
+    checkpoint: row => save.run(host.name, endpoint, row.username, row.uid, row.home, row.homeBytes, row.dataBytes, momentIso),
     usageCursor: lastState?.usage_cursor ?? null,
   });
 
@@ -540,24 +549,17 @@ async function scanHost(params: ScanHostParams): Promise<HostUserAccount[]> {
 
   const baselineRows = getUserBaseline(db, host.name);
 
-  if (firstScan) {
-    // First scan is silent: seed the baseline without emitting alerts.
+  db.transaction(() => {
     saveHostUserScanResult(db, host.name, inputs, {
       now: moment,
       usageRefreshed: result.usageRefreshed,
       usageCursor: result.usageCursor,
-      seedOnly: true,
+      seedOnly: firstScan,
     });
     appendUserUsageHistory(db, host.name, inputs, { now: moment });
-    return normalized;
-  }
-
-  saveHostUserScanResult(db, host.name, inputs, {
-    now: moment,
-    usageRefreshed: result.usageRefreshed,
-    usageCursor: result.usageCursor,
-  });
-  appendUserUsageHistory(db, host.name, inputs, { now: moment });
+    if (result.usageRefreshed) db.prepare('DELETE FROM usage_checkpoints WHERE host=?').run(host.name);
+  })();
+  if (firstScan) return normalized;
   if (alertEngine) {
     try {
       await reconcileUserAlerts(host.name, normalized, baselineRows, momentIso, alertEngine);
@@ -653,7 +655,36 @@ async function runWithConcurrency<T>(
  * persists the results. Never rejects for individual host failures — those are
  * recorded in `errors` and counted in `hosts_failed`.
  */
-export async function runUserScan(options: RunUserScanOptions): Promise<ScanSummary> {
+interface ScanState {
+  live: ScanProgressUpdate & { running: boolean; started_at: string };
+  active: Map<string, ScanProgressUpdate>;
+  pending?: Promise<ScanSummary>;
+}
+
+const scans = new WeakMap<SqliteDatabase, ScanState>();
+
+export function userScanStatus(db: SqliteDatabase) {
+  const state = scans.get(db);
+  return state && { ...state.live, active_hosts: [...state.active.values()] };
+}
+
+export function runUserScan(options: RunUserScanOptions): Promise<ScanSummary> {
+  const pending = scans.get(options.db)?.pending;
+  if (pending) return pending;
+  const state: ScanState = { live: { running: true, started_at: nowIsoUtc(toUtcDate(options.now ?? null)) }, active: new Map() };
+  scans.set(options.db, state);
+  state.pending = executeUserScan(options, state).then(summary => {
+    state.live = summary;
+    return summary;
+  }).finally(() => {
+    state.live.running = false;
+    state.active.clear();
+    state.pending = undefined;
+  });
+  return state.pending;
+}
+
+async function executeUserScan(options: RunUserScanOptions, state: ScanState): Promise<ScanSummary> {
   const { db } = options;
   const scan = options.runScan ?? collectHostUsers;
   const moment = toUtcDate(options.now ?? null);
@@ -663,6 +694,8 @@ export async function runUserScan(options: RunUserScanOptions): Promise<ScanSumm
 
   const settings = loadEffectiveSettings(db);
   const monitoring = readUserMonitoringConfig(settings.user_monitoring);
+  db.prepare('DELETE FROM usage_checkpoints WHERE measured_at <= ?')
+    .run(nowIsoUtc(new Date(moment.getTime() - Math.max(1, monitoring.usageIntervalSeconds) * 1000)));
   const ssh = readSshSettings(settings.ssh);
   const runnerFactory = options.runnerFactory ?? createUserScanRunnerFactory(ssh);
 
@@ -670,14 +703,20 @@ export async function runUserScan(options: RunUserScanOptions): Promise<ScanSumm
   const candidates = options.hosts ? [...options.hosts] : [...options.config.servers];
   const hosts = candidates.filter((host) => isUserMonitoringEnabled(host, monitoringSnapshot));
 
-  const progress = options.progress ?? null;
+  const progress: ScanProgress = update => {
+    if (update.current_host) {
+      const { current_host, current_account, next_account, accounts_done, accounts_total } = update;
+      state.active.set(current_host, { current_host, current_account, next_account, accounts_done, accounts_total });
+    }
+    state.live = { ...update, running: true, started_at: startedAt };
+    options.progress?.(update);
+  };
   let hostsDone = 0;
   let hostsFailed = 0;
   let accountsTotal = 0;
   const errors: Record<string, string> = {};
 
   const reportHostProgress = (): void => {
-    if (!progress) return;
     progress({
       hosts_total: hosts.length,
       hosts_done: hostsDone,
@@ -688,7 +727,6 @@ export async function runUserScan(options: RunUserScanOptions): Promise<ScanSumm
   };
 
   const reportAccountProgress: ScanProgress = (update) => {
-    if (!progress) return;
     progress({
       hosts_total: hosts.length,
       hosts_done: hostsDone,
@@ -714,7 +752,7 @@ export async function runUserScan(options: RunUserScanOptions): Promise<ScanSumm
         moment,
         momentIso,
         forceUsage,
-        reportProgress: progress ? reportAccountProgress : null,
+        reportProgress: reportAccountProgress,
         alertEngine: options.alertEngine ?? null,
       });
       hostsDone += 1;
@@ -727,6 +765,7 @@ export async function runUserScan(options: RunUserScanOptions): Promise<ScanSumm
       errors[host.name] = message;
       reportHostProgress();
     } finally {
+      state.active.delete(host.name);
       if (runner) await closeRunner(runner);
     }
   };

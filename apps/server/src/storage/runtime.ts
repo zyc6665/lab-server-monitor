@@ -306,7 +306,7 @@ export function systemStats(db: SqliteDatabase, dbPath?: string): SystemStats {
     stats.host_snapshots = countRows(db, 'SELECT COUNT(*) FROM host_latest_snapshot');
     stats.history_rows = countRows(db, 'SELECT COUNT(*) FROM host_metrics_history');
     stats.disk_batches = countRows(db, 'SELECT COUNT(*) FROM disk_health_snapshot');
-    stats.alerts_active = countRows(db, "SELECT COUNT(*) FROM alerts WHERE status = 'active'");
+    stats.alerts_active = countRows(db, "SELECT COUNT(*) FROM alert_incidents WHERE status = 'active'");
   } catch {
     // Legacy/fresh database without one of the tables: keep the zeros. Python
     // wraps all four reads in a single `except OperationalError`, so a failure

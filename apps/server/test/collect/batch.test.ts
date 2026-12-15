@@ -1,7 +1,11 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { buildBatchCommand, parseBatchOutput } from '../../src/collect/batch';
-import type { Stage } from '../../src/collect/commands';
+import { buildCommandMap, type Stage } from '../../src/collect/commands';
 import {
   clearHostCapabilityCache,
   cachedHostCapabilities,
@@ -59,7 +63,7 @@ function batchReply(
 }
 
 describe('batched collection command', () => {
-  it('omits unavailable Docker and GPU stages while reporting capabilities', () => {
+  it('rechecks nvidia-smi in the same batch even with a negative cache entry', () => {
     const { command } = buildBatchCommand(
       {
         hostname: 'hostname',
@@ -69,7 +73,8 @@ describe('batched collection command', () => {
       { capabilities: { docker: false, nvidia: false }, token: 'abc123' },
     );
     expect(command).not.toContain('docker_containers');
-    expect(command).not.toContain('gpu_summary');
+    expect(command).toContain('__sm_cap nvidia-smi nvidia');
+    expect(command).toContain('__sm_run gpu_summary');
     expect(command).toContain('__sm_cap docker docker');
   });
 
@@ -136,8 +141,52 @@ describe('batched collection command', () => {
     });
     expect(calls).toHaveLength(2);
     expect(calls[1]).not.toContain('__sm_run docker_containers');
-    expect(calls[1]).not.toContain('__sm_run gpu_summary');
+    expect(calls[1]).toContain('__sm_run gpu_summary');
+    expect(report.metrics.gpuSummaryQuality).toBe('not_installed');
   });
+
+  it.skipIf(spawnSync('sh', ['-c', 'exit 0']).status !== 0)(
+    'runs the generated shell for three dual-card rounds, an outage and immediate recovery',
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'gpu-probe-'));
+      const host = makeHost();
+      const { gpu_summary, gpu_processes } = buildCommandMap();
+      let installed = true;
+      let calls = 0;
+      const runner: CollectorRunner = {
+        run(command) {
+          calls += 1;
+          const path = installed ? 'PATH="$PWD:$PATH"' : 'PATH=/nonexistent';
+          const stdout = execFileSync('sh', ['-c', `${path}\n${command}`], { cwd: dir, encoding: 'utf8' });
+          return { stdout, stderr: '', exitStatus: 0 };
+        },
+      };
+      try {
+        writeFileSync(join(dir, 'nvidia-smi'), [
+          '#!/bin/sh',
+          'case "$1" in',
+          '  --query-gpu=*) echo "0, NVIDIA A100, 0, 31, 0, 81920, GPU-A"; echo "1, NVIDIA A100, 97, 64, 70000, 81920, GPU-B" ;;',
+          '  --query-compute-apps=*) echo "GPU-B, 123, 70000, training" ;;',
+          'esac',
+        ].join('\n'), { mode: 0o755 });
+        for (const available of [true, true, true, false, true]) {
+          installed = available;
+          const report = await collectHostReport(host, runner, {
+            connectTimeout: 5, commandTimeout: 5000, batching: true, stageRetries: 0,
+            buildCommandMap: () => ({ gpu_summary, gpu_processes }) as Record<Stage, string>,
+          });
+          expect(cachedHostCapabilities(host)?.nvidia).toBe(available);
+          expect(report.metrics.gpuSummary).toHaveLength(available ? 2 : 0);
+          expect(report.metrics.gpuSummaryQuality).toBe(available ? 'ok' : 'not_installed');
+          if (available) expect(report.metrics.gpuProcesses[0]).toMatchObject({ index: 1, pid: 123 });
+          expect(report.errors).toEqual([]);
+        }
+        expect(calls).toBe(5);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }, 30_000,
+  );
 
   it('retries only failed stages inside the batch', async () => {
     const host = makeHost({ name: 'retry-host' });

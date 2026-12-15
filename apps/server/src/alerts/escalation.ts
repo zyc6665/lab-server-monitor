@@ -6,7 +6,8 @@
 type SqliteDatabase = import('better-sqlite3').Database;
 
 import type { AlertRow } from '../storage/alerts';
-import { insertAlert, listAlerts, markAlertEscalated } from '../storage/alerts';
+import { listAlerts, markAlertEscalated, recordNotification } from '../storage/alerts';
+import { recordDeliveryFailure } from '../storage/alert-delivery';
 import type { AlertsConfig, NotifierProtocol } from './engine';
 import type { AlertEvent } from './rules';
 
@@ -44,7 +45,7 @@ export function listDueEscalations(
   opts: EscalationOptions = {},
 ): AlertRow[] {
   const now = opts.now ?? new Date();
-  return listAlerts(db, { status: 'active', limit: 5000 }).filter((row) => {
+  return listAlerts(db, { status: 'active', limit: -1 }).filter((row) => {
     if (row.escalated_at || row.ack_at) return false;
     if (row.category === 'escalation') return false;
     const due = escalationDueAt(row, opts);
@@ -54,7 +55,7 @@ export function listDueEscalations(
 
 /**
  * Escalates every due alert once: stamps `escalated_at` (and the configured
- * assignee), persists an `escalation` alert row, and dispatches a critical
+ * assignee), promotes the incident in place, and dispatches a critical
  * notification. Returns the number of alerts escalated.
  */
 export async function runAlertEscalation(
@@ -63,7 +64,7 @@ export async function runAlertEscalation(
   notifier: NotifierProtocol,
   opts: EscalationOptions = {},
 ): Promise<number> {
-  if (config.escalation_enabled === false) {
+  if (!config.enabled || config.escalation_enabled === false) {
     return 0;
   }
   const now = opts.now ?? new Date();
@@ -86,18 +87,19 @@ export async function runAlertEscalation(
       fingerprint: `escalation:${row.id}`,
       reasons: [],
     };
-    markAlertEscalated(db, row.id, { at: now, assignee: assignee || null });
+    if (!markAlertEscalated(db, row.id, { at: now, assignee: row.assignee || assignee || null })) continue;
+    escalated += 1;
+    let accepted: string[] = [];
     try {
-      insertAlert(db, event, { createdAt: now });
-    } catch {
-      // The escalation still notifies even if persisting the mirror row fails.
-    }
-    try {
-      await notifier.dispatch(event, config);
-      escalated += 1;
+      accepted = await notifier.dispatch(event, config, {
+        onChannelFailure: (failure) => {
+          recordDeliveryFailure(db, { ...failure, alertId: row.id }, { at: now });
+        },
+      });
     } catch {
       // One failed channel must not abort the remaining escalations.
     }
+    recordNotification(db, row.id, 'escalation', accepted, event.severity, now);
   }
   return escalated;
 }

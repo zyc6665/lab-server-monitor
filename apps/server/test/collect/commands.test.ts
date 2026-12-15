@@ -1,3 +1,6 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -5,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { golden } from '../golden/golden';
 
 import { STAGES, buildCommandMap } from '../../src/collect/commands';
+import { parsePidContainerMap } from '../../src/collect/parsers-text';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..', '..', '..', '..');
@@ -33,7 +37,7 @@ const EXPECTED: Record<string, string> = {
   pid_user_map: "ps -eo pid=,user=,args=",
   docker_containers: "docker ps --no-trunc --format '{{.ID}}\t{{.Names}}'",
   docker_status: "docker ps --no-trunc --format '{{.Names}}\t{{.Image}}\t{{.State}}\t{{.Status}}'",
-  pid_container_map: "sh -c 'for proc in /proc/[0-9]*; do pid=${proc#/proc/}; [ -r \"$proc/cgroup\" ] || continue; line=$(grep -m1 -E \"/docker/[0-9a-f]{12,64}|docker-[0-9a-f]{12,64}\\\\.scope\" \"$proc/cgroup\" 2>/dev/null || true); [ -n \"$line\" ] || continue; printf \"%s\\t%s\\n\" \"$pid\" \"$line\"; done'",
+  pid_container_map: `printf '%s\\n' /proc/[0-9]*/cgroup | awk -F/ '{file=$0; while ((getline line < file) > 0) {if (line ~ /\\/docker\\/[0-9a-f]+|docker-[0-9a-f]+\\.scope/) {print $3 "\\t" line; break}} close(file)}'`,
   gpu_summary: "nvidia-smi --query-gpu=index,name,utilization.gpu,temperature.gpu,memory.used,memory.total,uuid --format=csv,noheader,nounits",
   gpu_processes: "nvidia-smi --query-compute-apps=gpu_uuid,pid,used_memory,process_name --format=csv,noheader,nounits",
 };
@@ -49,12 +53,28 @@ describe('collect/commands', () => {
     expect(Object.keys(buildCommandMap()).sort()).toEqual([...Object.values(STAGES)].sort());
   });
 
-  it('matches the command strings embedded from commands.py byte for byte', () => {
+  it('matches the expected 21 commands including the bulk cgroup reader', () => {
     expect(buildCommandMap()).toEqual(EXPECTED);
   });
 
+  it.skipIf(spawnSync('sh', ['-c', 'command -v awk']).status !== 0)(
+    'reads both Docker cgroup formats in a single awk pass and tolerates exited PIDs', () => {
+      const dir = mkdtempSync(path.join(tmpdir(), 'gpu-cgroups-'));
+      try {
+        for (const pid of ['42', '43', '44']) mkdirSync(path.join(dir, 'proc', pid), { recursive: true });
+        writeFileSync(path.join(dir, 'proc', '42', 'cgroup'), '0::/user.slice\n12:devices:/docker/abcdef012345\n');
+        writeFileSync(path.join(dir, 'proc', '44', 'cgroup'), '0::/system.slice/docker-012345abcdef.scope\n');
+        const command = buildCommandMap().pid_container_map.replace('/proc/[0-9]*/cgroup', './proc/42/cgroup ./proc/43/cgroup ./proc/44/cgroup');
+        const output = execFileSync('sh', ['-c', command], { cwd: dir, encoding: 'utf8' });
+        expect(parsePidContainerMap(output)).toEqual(new Map([[42, 'abcdef012345'], [44, '012345abcdef']]));
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
   const oracle = it;
-  oracle('is byte-for-byte identical to the frozen Python build_command_map() golden', () => {
+  oracle('matches the frozen collection command golden', () => {
     const fromPython = golden<Record<string, string>>(GOLDEN_FILE, 'build_command_map');
     expect(fromPython).toEqual(EXPECTED);
     expect(buildCommandMap()).toEqual(fromPython);

@@ -185,6 +185,32 @@ describe('buildComputeSummary', () => {
     expect(summary.totals.cards).toBe(0);
   });
 
+  it('keeps inventory capacity for partial, missing and offline dual-card hosts without inventing availability', () => {
+    const card = { kind: 'gpu', name: 'NVIDIA A100 80GB PCIe', version: null, detail: '显存 81920 MiB' };
+    const batch = { collected_at: '2026-12-14T12:00:00.000Z', items: [card, card] };
+    const inventory = new Map(['partial', 'offline', 'missing'].map((name) => [name, batch]));
+    const summary = buildComputeSummary([
+      snapshot('partial', [['NVIDIA A100', null, 2048, 0]]),
+      { ...snapshot('offline', [['NVIDIA A100', 81920, 0, 0]]), success: false },
+    ], { inventory });
+    expect(summary.totals).toMatchObject({ cards: 6, vram_gb: 480, tflops: 1872, used_gb: null, free_gb: null, vram_pct: null });
+    expect(summary.models[0]).toMatchObject({ cards: 6, used_gb: null });
+    expect(summary.idle_hosts).toEqual([]);
+    for (const host of summary.hosts) {
+      expect(host).toMatchObject({ cards: 2, tflops: 624, vram_gb: 160, inventory_at: batch.collected_at, quality: host.name });
+      expect(host.valid_cards).toBe(host.name === 'partial' ? 1 : 0);
+      expect(host.gpus[0]).toMatchObject({ memory_total_mb: 81920, memory_used_mb: host.name === 'partial' ? 2048 : null });
+      expect(host.gpus[1]).toMatchObject({ index: null, memory_total_mb: 81920, utilization_percent: null });
+    }
+  });
+
+  it('keeps measured memory when utilization is missing and excludes partially observed hosts from idle', () => {
+    const summary = buildComputeSummary([snapshot('dual', [['A100', 81920, 0, null], ['A100', 81920, 0, 0]])]);
+    expect(summary.hosts[0]).toMatchObject({ valid_cards: 1, quality: 'partial', idle: false, used_gb: 0, util_avg: 0 });
+    expect(summary.hosts[0].gpus[0].utilization_percent).toBeNull();
+    expect(summary.idle_hosts).toEqual([]);
+  });
+
   it('aggregates capacity, per-model buckets and idle hosts', () => {
     const summary = buildComputeSummary([
       snapshot('a100-zyc', [
@@ -355,11 +381,11 @@ describe('buildComputeSummary', () => {
     expect(summary.hosts[0]).toMatchObject({
       cards: 2,
       vram_gb: 80.0,
-      used_gb: 0.0,
+      used_gb: null,
       util_avg: 50.0,
     });
     expect(summary.hosts[0].models).toEqual([
-      { label: 'NVIDIA A100', tier: 'training', cards: 2, vram_mb: 81920.0, used_mb: 0.0 },
+      { label: 'NVIDIA A100', tier: 'training', cards: 2, vram_mb: 81920.0, used_mb: null },
     ]);
     // null / whitespace usernames collapse to "unknown"; peak command wins.
     expect(summary.users).toEqual([

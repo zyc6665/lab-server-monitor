@@ -56,9 +56,12 @@ import {
 } from './availability';
 import { cleanupLogs as defaultCleanupLogs, directorySize as defaultDirectorySize, type CleanupResult } from './maintenance';
 import { backupDatabase as defaultBackupDatabase } from '../storage/runtime';
+import { closeInterruptedRuns } from '../storage/task-runs';
 import { pruneStorageSamples, recordStorageSample } from '../storage/storage-samples';
 import { Scheduler, type CalendarSpec, type ScheduledTask } from './scheduler';
 import type { EventBusLike } from './event-bus';
+import { captureEvidence } from './live-stats';
+import { collectionCommitted } from './collection-revision';
 import { hasReportRunSince, recordReportRun } from '../storage/report-runs';
 import {
   getLastSuccessAt,
@@ -449,6 +452,7 @@ function toStorageMetrics(metrics: HostMetrics): HostMetricsInput {
   const rows = <T>(value: T[] | null | undefined): T[] => (Array.isArray(value) ? value : []);
   return {
     collected_at: metrics.collectedAt,
+    cpu_core_count: metrics.cpuCoreCount,
     cpu_usage_percent: metrics.cpuUsagePercent,
     memory: metrics.memory
       ? { used_mb: metrics.memory.usedMb, total_mb: metrics.memory.totalMb }
@@ -468,6 +472,7 @@ function toStorageMetrics(metrics: HostMetrics): HostMetricsInput {
       percent: row.percent,
       mountpoint: row.mountpoint,
     })),
+    gpu_summary_quality: metrics.gpuSummaryQuality,
     gpu_summary: rows(metrics.gpuSummary).map((row) => ({
       index: row.index,
       name: row.name,
@@ -679,6 +684,7 @@ async function evaluateCollectAlerts(
       await engine.process(events);
       for (const event of events) {
         try {
+          if (deps.events?.live) captureEvidence(db, deps.events.live, event.host_name, event.fingerprint);
           deps.events?.publish({
             type: 'alert',
             host: event.host_name,
@@ -789,6 +795,7 @@ async function runCollectCycle(
     const storageReports = reports.map(toStorageReport);
     const tz = readString(monitoring, 'timezone', 'UTC');
     persist(db, storageReports, { diskMounts: diskMountsByHost(config), tz });
+    collectionCommitted(db);
 
     const reportDurations = new Map<string, number>();
     for (const report of reports) {
@@ -940,7 +947,7 @@ function buildDiskCollectConfig(diskHealth: Record<string, unknown>): DiskHealth
  * wiring stays cheap when no task ever runs. Returns `null` if construction
  * fails, in which case events are still evaluated but not dispatched.
  */
-async function buildDefaultAlertEngine(
+export async function buildDefaultAlertEngine(
   db: SqliteDatabase,
   config: AppConfig,
   settings: Settings,
@@ -1786,6 +1793,7 @@ export function startSchedulerIfConfigured(
   const settings = loadEffectiveSettings(db);
   const tz = readString(section(settings, 'monitoring'), 'timezone', 'UTC') || 'UTC';
   const tasks = buildScheduledTasks({ db, config, deps: options.deps });
+  closeInterruptedRuns(db);
   const scheduler = new Scheduler(tasks, {
     db,
     tz,

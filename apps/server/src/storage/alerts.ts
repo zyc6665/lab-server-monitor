@@ -74,6 +74,14 @@ export interface AlertRow {
   escalated_at: string | null;
   sla_due_at: string | null;
   note: string | null;
+  source_count?: number;
+  first_seen_at?: string;
+  last_seen_at?: string;
+  duration_seconds?: number;
+  occurrence_count?: number;
+  notification_attempts?: number;
+  last_attempt_at?: string | null;
+  last_notified_at?: string | null;
 }
 
 /** A stored `alert_silences` row, keyed exactly like the Python dict. */
@@ -138,6 +146,8 @@ export interface ListAlertsOptions {
   /** Restrict to any of these hosts (used by `scope=self` members). */
   hosts?: readonly string[] | null;
   limit?: number;
+  offset?: number;
+  criticalFirst?: boolean;
 }
 
 export interface ListAlertsForHostOptions {
@@ -361,7 +371,7 @@ export function insertAlert(
       ? nowIsoUtc()
       : toIsoUtc(opts.createdAt);
 
-  const status = opts.status ?? 'active';
+  const status = event.fingerprint.startsWith('recovery:') ? 'resolved' : opts.status ?? 'active';
   const suppressed = opts.suppressed === true ? 1 : 0;
   const insert = db.prepare(
     `INSERT INTO alerts
@@ -399,6 +409,10 @@ export function updateAlert(
   alertId: number,
   opts: UpdateAlertOptions = {},
 ): void {
+  if (opts.status === 'resolved') {
+    resolveAlert(db, alertId);
+    opts = { ...opts, status: undefined };
+  }
   const assignments: string[] = [];
   const values: Array<string | number> = [];
   if (opts.status !== null && opts.status !== undefined) {
@@ -425,7 +439,8 @@ export function updateAlert(
 /** Returns one alert by id, or `null` when it does not exist. */
 export function getAlert(db: SqliteDatabase, alertId: number): AlertRow | null {
   try {
-    const row = db.prepare('SELECT * FROM alerts WHERE id = ?').get(alertId) as
+    const row = db.prepare(`SELECT * FROM alert_incidents WHERE id =
+      (SELECT incident_id FROM alert_incident_members WHERE source_id = ?)`).get(alertId) as
       | AlertRow
       | undefined;
     return row ?? null;
@@ -435,6 +450,64 @@ export function getAlert(db: SqliteDatabase, alertId: number): AlertRow | null {
     }
     throw err;
   }
+}
+
+export function incidentSources(db: SqliteDatabase, incidentId: number, offset = 0): AlertRow[] {
+  return db.prepare(`SELECT source.* FROM alert_incident_members members
+    JOIN alerts source ON source.id = members.source_id
+    WHERE members.incident_id = ? ORDER BY source.id LIMIT 200 OFFSET ?`)
+    .all(incidentId, offset) as AlertRow[];
+}
+
+export function notificationHistory(db: SqliteDatabase, alertId: number, offset = 0): unknown[] {
+  return db.prepare(`SELECT at, kind, severity, channels FROM alert_notification_attempts
+    WHERE alert_id = ? ORDER BY id DESC LIMIT 200 OFFSET ?`).all(alertId, offset);
+}
+
+export function recordNotification(
+  db: SqliteDatabase,
+  alertId: number,
+  kind: 'notification' | 'retry' | 'escalation' | 'recovery' | 'manual',
+  channels: readonly string[],
+  severity: string | null,
+  at: Date | string = new Date(),
+): void {
+  db.transaction(() => {
+    db.prepare(`INSERT INTO alert_notification_attempts (alert_id, at, kind, severity, channels)
+      VALUES (?, ?, ?, ?, ?)`).run(alertId, toIsoUtc(at), kind, severity, channels.join(','));
+    if (kind === 'recovery') return;
+    const previous = db.prepare('SELECT notified_channels FROM alerts WHERE id = ?').pluck().get(alertId);
+    const known = previous ? String(previous).split(',') : [];
+    updateAlert(db, alertId, { notifiedChannels: [...new Set([...known, ...channels])].join(',') });
+    const clear = db.prepare('DELETE FROM alert_delivery_retries WHERE alert_id = ? AND channel = ?');
+    for (const channel of channels) clear.run(alertId, channel);
+  }).immediate();
+}
+
+export function findOpenIncident(db: SqliteDatabase, event: AlertEventInput): AlertRow | null {
+  const id = db.prepare(`SELECT id FROM alerts WHERE fingerprint = ? AND host_name = ?
+    AND category = ? AND status IN ('active', 'acknowledged') ORDER BY id LIMIT 1`)
+    .pluck().get(event.fingerprint, event.host_name, event.category) as number | undefined;
+  return id === undefined ? null : getAlert(db, id);
+}
+
+export function observeIncident(
+  db: SqliteDatabase, event: AlertEventInput, opts: InsertAlertOptions,
+): { id: number; previous: AlertRow | null } {
+  return db.transaction(() => {
+    const previous = findOpenIncident(db, event);
+    if (!previous) return { id: insertAlert(db, event, opts), previous };
+    const at = isoOrNow(opts.createdAt ?? undefined);
+    db.prepare(`INSERT INTO alert_incident_state (alert_id, last_seen_at, occurrence_count)
+      VALUES (?, ?, 2) ON CONFLICT(alert_id) DO UPDATE SET
+        last_seen_at = MAX(COALESCE(last_seen_at, excluded.last_seen_at), excluded.last_seen_at),
+        occurrence_count = occurrence_count + 1`).run(previous.id, at);
+    const highest = previous.severity === 'critical' || event.severity === 'critical'
+      ? 'critical' : previous.severity === 'warning' ? 'warning' : event.severity;
+    db.prepare('UPDATE alerts SET title = ?, message = ?, severity = ? WHERE id = ?')
+      .run(event.title, event.message, highest, previous.id);
+    return { id: previous.id, previous };
+  }).immediate();
 }
 
 function isoOrNow(value: Date | string | undefined): string {
@@ -448,7 +521,8 @@ export function assignAlert(
   assignee: string | null,
   opts: { by?: string; now?: Date } = {},
 ): void {
-  db.prepare('UPDATE alerts SET assignee = ? WHERE id = ?').run(assignee, alertId);
+  db.prepare(`UPDATE alerts SET assignee = ? WHERE id =
+    (SELECT incident_id FROM alert_incident_members WHERE source_id = ?)`).run(assignee, alertId);
   void opts;
 }
 
@@ -463,6 +537,9 @@ export function acknowledgeAlert(
   alertId: number,
   opts: { by: string; assignee?: string | null; note?: string | null; now?: Date },
 ): boolean {
+  const incident = getAlert(db, alertId);
+  if (incident?.status !== 'active') return false;
+  alertId = incident.id;
   const assignments = ['status = ?', 'ack_at = ?', 'acknowledged_by = ?'];
   const values: Array<string | number> = ['acknowledged', isoOrNow(opts.now), opts.by];
   if (opts.assignee !== undefined) {
@@ -474,10 +551,15 @@ export function acknowledgeAlert(
     values.push(opts.note);
   }
   values.push(alertId);
-  const info = db
-    .prepare(`UPDATE alerts SET ${assignments.join(', ')} WHERE id = ? AND status = 'active'`)
-    .run(...values);
-  return Number(info.changes) > 0;
+  return db.transaction(() => {
+    const info = db.prepare(`UPDATE alerts SET ${assignments.join(', ')} WHERE id = ? AND status = 'active'`)
+      .run(...values);
+    if (info.changes && (incident.source_count ?? 1) > 1) {
+      db.prepare(`UPDATE alerts SET status = 'acknowledged' WHERE status = 'active'
+        AND id IN (SELECT source_id FROM alert_incident_members WHERE incident_id = ?)`).run(alertId);
+    }
+    return info.changes > 0;
+  }).immediate();
 }
 
 /**
@@ -489,17 +571,19 @@ export function resolveAlert(
   alertId: number,
   opts: { by?: string; note?: string | null; now?: Date } = {},
 ): boolean {
-  const assignments = ['status = ?', 'resolved_at = ?'];
-  const values: Array<string | number> = ['resolved', isoOrNow(opts.now)];
-  if (opts.note !== undefined && opts.note !== null) {
-    assignments.push('note = ?');
-    values.push(opts.note);
-  }
-  values.push(alertId);
-  const info = db
-    .prepare(`UPDATE alerts SET ${assignments.join(', ')} WHERE id = ? AND status != 'resolved'`)
-    .run(...values);
-  return Number(info.changes) > 0;
+  return db.transaction(() => {
+    const id = db.prepare('SELECT incident_id FROM alert_incident_members WHERE source_id = ?')
+      .pluck().get(alertId) as number | undefined;
+    if (id === undefined) return false;
+    db.prepare(`INSERT INTO alert_incident_state (alert_id, incident_id)
+      SELECT source_id, incident_id FROM alert_incident_members WHERE incident_id = ?
+      ON CONFLICT(alert_id) DO UPDATE SET incident_id = excluded.incident_id`).run(id);
+    const info = db.prepare(`UPDATE alerts SET status = 'resolved', resolved_at = ?,
+      note = CASE WHEN id = ? THEN COALESCE(?, note) ELSE note END
+      WHERE id IN (SELECT alert_id FROM alert_incident_state WHERE incident_id = ?) AND status != 'resolved'`)
+      .run(isoOrNow(opts.now), id, opts.note ?? null, id);
+    return info.changes > 0;
+  }).immediate();
 }
 
 /** Records a one-shot escalation, optionally taking ownership of the alert. */
@@ -507,20 +591,22 @@ export function markAlertEscalated(
   db: SqliteDatabase,
   alertId: number,
   opts: { at?: Date | string; assignee?: string | null } = {},
-): void {
-  const assignments = ['escalated_at = ?'];
+): boolean {
+  const assignments = ['escalated_at = ?', "severity = 'critical'"];
   const values: Array<string | number> = [isoOrNow(opts.at)];
   if (opts.assignee !== undefined && opts.assignee !== null && opts.assignee !== '') {
-    assignments.push('assignee = ?');
+    assignments.push("assignee = COALESCE(NULLIF(assignee, ''), ?)");
     values.push(opts.assignee);
   }
   values.push(alertId);
-  db.prepare(`UPDATE alerts SET ${assignments.join(', ')} WHERE id = ?`).run(...values);
+  return db.prepare(`UPDATE alerts SET ${assignments.join(', ')} WHERE id = ? AND status = 'active'
+    AND escalated_at IS NULL AND ack_at IS NULL`).run(...values).changes > 0;
 }
 
 /** Replaces the free-form operator note on an alert. */
 export function setAlertNote(db: SqliteDatabase, alertId: number, note: string | null): void {
-  db.prepare('UPDATE alerts SET note = ? WHERE id = ?').run(note, alertId);
+  db.prepare(`UPDATE alerts SET note = ? WHERE id =
+    (SELECT incident_id FROM alert_incident_members WHERE source_id = ?)`).run(note, alertId);
 }
 
 /**
@@ -536,13 +622,12 @@ export function markAlertRead(
   username: string,
   now?: Date,
 ): boolean {
-  if (!getAlert(db, alertId)) {
-    return false;
-  }
+  const incident = getAlert(db, alertId);
+  if (!incident) return false;
   db.prepare(
     `INSERT INTO alert_reads (alert_id, username, read_at) VALUES (?, ?, ?)
      ON CONFLICT(alert_id, username) DO UPDATE SET read_at = excluded.read_at`,
-  ).run(alertId, username, isoOrNow(now));
+  ).run(incident.id, username, isoOrNow(now));
   return true;
 }
 
@@ -728,7 +813,7 @@ export function findLatestAlert(db: SqliteDatabase, fingerprint: string): AlertR
  * Returns alerts (newest first), optionally filtered by `status` and a
  * `since` lower bound on `created_at`. Mirrors `list_alerts` (`alerts.py:325`).
  */
-export function listAlerts(db: SqliteDatabase, opts: ListAlertsOptions = {}): AlertRow[] {
+function alertFilter(opts: ListAlertsOptions): { clause: string; params: Array<string | number> } {
   const clauses: string[] = [];
   const params: Array<string | number> = [];
   if (opts.status !== null && opts.status !== undefined) {
@@ -759,16 +844,18 @@ export function listAlerts(db: SqliteDatabase, opts: ListAlertsOptions = {}): Al
   }
   if (opts.hosts !== null && opts.hosts !== undefined) {
     const hosts = [...new Set(opts.hosts.filter((host) => host !== ''))];
-    if (hosts.length === 0) return [];
+    if (hosts.length === 0) return { clause: ' WHERE 0', params: [] };
     clauses.push(`host_name IN (${hosts.map(() => '?').join(',')})`);
     params.push(...hosts);
   }
-  let sql = 'SELECT * FROM alerts';
-  if (clauses.length > 0) {
-    sql += ' WHERE ' + clauses.join(' AND ');
-  }
-  sql += ' ORDER BY created_at DESC, id DESC LIMIT ?';
-  params.push(Math.trunc(opts.limit ?? 200));
+  return { clause: clauses.length ? ` WHERE ${clauses.join(' AND ')}` : '', params };
+}
+
+export function listAlerts(db: SqliteDatabase, opts: ListAlertsOptions = {}): AlertRow[] {
+  const { clause, params } = alertFilter(opts);
+  const rank = opts.criticalFirst ? "CASE lower(severity) WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END," : '';
+  const sql = `SELECT * FROM alert_incidents${clause} ORDER BY ${rank} created_at DESC, id DESC LIMIT ? OFFSET ?`;
+  params.push(Math.trunc(opts.limit ?? 200), Math.trunc(opts.offset ?? 0));
 
   try {
     return db.prepare(sql).all(...params) as AlertRow[];
@@ -789,7 +876,7 @@ export function listAlertsForHost(
   try {
     return db
       .prepare(
-        `SELECT * FROM alerts WHERE host_name = ?
+        `SELECT * FROM alert_incidents WHERE host_name = ?
          ORDER BY created_at DESC, id DESC LIMIT ?`,
       )
       .all(hostName, Math.trunc(opts.limit ?? 20)) as AlertRow[];
@@ -818,7 +905,7 @@ export function listOpenAlertsForHost(
     params.push(opts.category);
   }
   const sql =
-    'SELECT * FROM alerts WHERE ' +
+    'SELECT * FROM alert_incidents WHERE ' +
     clauses.join(' AND ') +
     ' ORDER BY created_at DESC, id DESC LIMIT ?';
   params.push(Math.trunc(opts.limit ?? 100_000));
@@ -850,7 +937,7 @@ export function listRecentAlertsGrouped(
            SELECT *, ROW_NUMBER() OVER (
              PARTITION BY host_name ORDER BY created_at DESC, id DESC
            ) AS rn
-           FROM alerts
+           FROM alert_incidents
            WHERE host_name IS NOT NULL
          ) WHERE rn <= ?
          ORDER BY host_name, created_at DESC, id DESC`,
@@ -897,7 +984,7 @@ export function fetchAlertHistory(
     try {
       return db
         .prepare(
-          'SELECT created_at, severity FROM alerts WHERE created_at >= ? ORDER BY created_at ASC',
+          'SELECT created_at, severity FROM alert_incidents WHERE created_at >= ? ORDER BY created_at ASC',
         )
         .all(cutoffText) as Array<{ created_at: string; severity: string | null }>;
     } catch (err) {
@@ -1024,7 +1111,7 @@ export function countActiveAlertsByHost(db: SqliteDatabase): Record<string, numb
   try {
     rows = db
       .prepare(
-        `SELECT host_name, COUNT(*) AS count FROM alerts
+        `SELECT host_name, COUNT(*) AS count FROM alert_incidents
          WHERE status = 'active' AND host_name IS NOT NULL
          GROUP BY host_name`,
       )
@@ -1047,7 +1134,7 @@ export function countActiveCriticalAlerts(db: SqliteDatabase): number {
   try {
     const row = db
       .prepare(
-        `SELECT COUNT(*) AS count FROM alerts
+        `SELECT COUNT(*) AS count FROM alert_incidents
          WHERE status = 'active' AND lower(severity) = 'critical'`,
       )
       .get() as { count: number } | undefined;
@@ -1065,30 +1152,26 @@ export function countActiveCriticalAlerts(db: SqliteDatabase): number {
  * since`. Always returns `active`, `acknowledged` and `resolved` keys plus
  * `total`. Mirrors `count_alerts_by_status` (`alerts.py:97`).
  */
+export function activeIncidentSummary(db: SqliteDatabase, now: Date) {
+  return db.prepare(`SELECT COUNT(*) AS active,
+    COUNT(*) FILTER (WHERE COALESCE(assignee, '') = '') AS unassigned,
+    COUNT(*) FILTER (WHERE julianday(sla_due_at) < julianday(?)) AS overdue
+    FROM alert_incidents WHERE status = 'active'`).get(nowIsoUtc(now)) as {
+    active: number; unassigned: number; overdue: number;
+  };
+}
+
 export function countAlertsByStatus(
   db: SqliteDatabase,
-  opts: { since?: Date | string | null; hosts?: readonly string[] | null } = {},
+  opts: ListAlertsOptions = {},
 ): AlertStatusCounts {
   const counts: AlertStatusCounts = { active: 0, acknowledged: 0, resolved: 0, total: 0 };
-  const since = normaliseSince(opts.since);
-  const clauses: string[] = [];
-  const params: Array<string | number> = [];
-  if (since !== null) {
-    clauses.push('created_at >= ?');
-    params.push(since);
-  }
-  if (opts.hosts !== null && opts.hosts !== undefined) {
-    const hosts = [...new Set(opts.hosts.filter((host) => host !== ''))];
-    if (hosts.length === 0) return counts;
-    clauses.push(`host_name IN (${hosts.map(() => '?').join(',')})`);
-    params.push(...hosts);
-  }
-  const clause = clauses.length > 0 ? ` WHERE ${clauses.join(' AND ')}` : '';
+  const { clause, params } = alertFilter({ ...opts, status: null });
 
   let rows: Array<{ status: unknown; count: number }>;
   try {
     rows = db
-      .prepare(`SELECT status, COUNT(*) AS count FROM alerts${clause} GROUP BY status`)
+      .prepare(`SELECT status, COUNT(*) AS count FROM alert_incidents${clause} GROUP BY status`)
       .all(...params) as Array<{ status: unknown; count: number }>;
   } catch (err) {
     if (isMissingTable(err)) {
@@ -1188,7 +1271,11 @@ export function pruneAlertHistory(
   const cutoffText = nowIsoUtc(new Date(referenceMs - days * 86_400_000));
   try {
     const info = db
-      .prepare("DELETE FROM alerts WHERE status = 'resolved' AND created_at < ?")
+      .prepare(`DELETE FROM alerts WHERE id IN (
+        SELECT source_id FROM alert_incident_members WHERE incident_id IN (
+          SELECT id FROM alert_incidents WHERE status = 'resolved' AND last_seen_at < ?
+        )
+      )`)
       .run(cutoffText);
     return Number(info.changes);
   } catch (err) {

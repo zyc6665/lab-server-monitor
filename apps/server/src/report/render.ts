@@ -394,6 +394,7 @@ export function renderReport(
       toSnakeCaseDeep(buildWeeklyContext(report as WeeklyReport)),
       false,
     ) as Record<string, unknown>;
+    context.resources = (report as WeeklyReport).resources;
     return {
       subject: extractSubject(context),
       textBody: renderTemplate(environment, 'report_weekly.txt.j2', context),

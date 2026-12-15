@@ -107,11 +107,13 @@ export interface ThermalZoneInput {
  */
 export interface HostMetricsInput {
   collected_at?: string | Date | null;
+  cpu_core_count?: number | null;
   cpu_usage_percent?: number | null;
   memory?: MemorySummaryInput | null;
   load_average?: LoadAverageInput | null;
   disk_usage?: DiskUsageRowInput[] | null;
   gpu_summary?: GpuSummaryRowInput[] | null;
+  gpu_summary_quality?: string;
   gpu_processes?: GpuProcessRowInput[] | null;
   total_processes?: number | null;
   process_counts_by_user?: UserProcessCountInput[] | null;
@@ -1014,11 +1016,11 @@ export function persistHostReports(
     const diskPct = extractDiskUsedPercent(hostReport, hostMounts);
     const gpuUtil = extractGpuUtilizationPercent(hostReport);
     const gpuSummaries = metrics.gpu_summary ?? [];
-    const gpuUsed = gpuSummaries.length
-      ? gpuSummaries.reduce((total, gpu) => total + Number(gpu.memory_used_mb ?? 0), 0)
+    const gpuUsed = gpuSummaries.length && gpuSummaries.every((gpu) => gpu.memory_used_mb != null)
+      ? gpuSummaries.reduce((total, gpu) => total + Number(gpu.memory_used_mb), 0)
       : null;
-    const gpuTotal = gpuSummaries.length
-      ? gpuSummaries.reduce((total, gpu) => total + Number(gpu.memory_total_mb ?? 0), 0)
+    const gpuTotal = gpuSummaries.length && gpuSummaries.every((gpu) => gpu.memory_total_mb != null)
+      ? gpuSummaries.reduce((total, gpu) => total + Number(gpu.memory_total_mb), 0)
       : null;
     const loggedInUserCount = (metrics.logged_in_users ?? []).length;
 

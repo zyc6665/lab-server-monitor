@@ -81,6 +81,25 @@ export function getLatestInventory(db: SqliteDatabase, hostName: string): Invent
   return getInventoryBatches(db, hostName, 1)[0] ?? null;
 }
 
+export function getLatestGpuInventoryByHost(db: SqliteDatabase, hosts: readonly string[]): Map<string, InventoryBatch> {
+  const inventory = new Map<string, InventoryBatch>();
+  if (!hosts.length) return inventory;
+  const rows = db.prepare(`
+    SELECT host_name, collected_at, kind, name, version, detail FROM inventory_snapshot
+    JOIN (
+      SELECT host_name, MAX(collected_at) AS collected_at FROM inventory_snapshot
+      WHERE host_name IN (SELECT value FROM json_each(?)) GROUP BY host_name
+    ) USING (host_name, collected_at)
+    WHERE kind = 'gpu' ORDER BY host_name, name
+  `).all(JSON.stringify(hosts)) as Array<InventoryItem & { host_name: string; collected_at: string }>;
+  for (const { host_name, collected_at, ...item } of rows) {
+    const batch = inventory.get(host_name);
+    if (batch) batch.items.push(item);
+    else inventory.set(host_name, { collected_at, items: [item] });
+  }
+  return inventory;
+}
+
 function keyOf(item: InventoryItem): string {
   return `${item.kind}\u0000${item.name}`;
 }

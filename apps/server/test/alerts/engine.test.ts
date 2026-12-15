@@ -31,6 +31,7 @@ import {
   findLatestAlert,
   insertAlert,
   insertSilence,
+  listAlerts,
   updateAlert,
   type AlertRow,
 } from '../../src/storage/alerts';
@@ -263,6 +264,51 @@ describe('consecutive-period (streak) gate', () => {
 // ---------------------------------------------------------------------------
 
 describe('cooldown and de-duplication', () => {
+  it('coalesces overlapping dispatches even when two cycles observe the same fingerprint', async () => {
+    const { db } = freshDb();
+    const event = makeEvent();
+    const engine = makeEngine(db);
+    const results = await Promise.all([engine.process([event]), engine.process([event])]);
+    expect(results.flat()).toHaveLength(1);
+    expect(listAlerts(db)).toMatchObject([{ notification_attempts: 1, occurrence_count: 2 }]);
+  });
+
+  it('retains a single incident through cooldown, acknowledgement and process restart', async () => {
+    const { db } = freshDb();
+    const timer = clock();
+    const engine = makeEngine(db, { now: timer.now });
+    const event = makeEvent();
+    await engine.process([event]);
+    const first = allRows(db)[0];
+    timer.advanceMs(10_000);
+    await engine.process([{ ...event, message: '96%' }]);
+    updateAlert(db, first.id, { status: 'acknowledged' });
+    timer.advanceMs(20_000);
+    await makeEngine(db, { now: timer.now }).process([{ ...event, message: '97%' }]);
+    expect(listAlerts(db)).toMatchObject([{
+      id: first.id, status: 'acknowledged', created_at: first.created_at,
+      last_seen_at: '2026-01-01T00:00:30.000000+00:00', occurrence_count: 3,
+      duration_seconds: 30, message: '97%',
+    }]);
+    await engine.resolve(event.host_name, event.category, { notify: false });
+    await engine.process([event]);
+    expect(allRows(db).map((row) => row.status)).toEqual(['resolved', 'active']);
+  });
+
+  it('tracks repeat attempts and applies cooldown relative to the latest delivery', async () => {
+    const { db } = freshDb();
+    const timer = clock();
+    const engine = makeEngine(db, { now: timer.now, config: makeConfig({ repeat_while_active: true }) });
+    const event = makeEvent();
+    await engine.process([event]);
+    timer.advanceMs(61 * 60_000);
+    expect(await engine.process([event])).toHaveLength(1);
+    timer.advanceMs(60_000);
+    expect(await engine.process([event])).toEqual([]);
+    expect(allRows(db)).toHaveLength(1);
+    expect(listAlerts(db)).toMatchObject([{ notification_attempts: 2, occurrence_count: 3 }]);
+  });
+
   it('suppresses a repeat inside the cooldown window', async () => {
     const { db } = freshDb();
     const c = clock();
@@ -386,7 +432,7 @@ describe('cooldown and de-duplication', () => {
     expect(findLatestAlert(db, ev.fingerprint)!.notified_channels).toBe('desktop');
   });
 
-  it('does not consume the cooldown when a retry succeeded', async () => {
+  it('backs off unaccepted attempts without creating another incident', async () => {
     const { db } = freshDb();
     const c = clock();
     const ev = makeEvent();
@@ -402,9 +448,12 @@ describe('cooldown and de-duplication', () => {
 
     expect(await engine.process([ev])).toHaveLength(0); // persisted, no channel
     accept = true;
-    // Same clock instant: proves the failed attempt did not burn the cooldown.
+    expect(await engine.process([ev])).toEqual([]);
+    c.advanceMs(60_000);
     expect(await engine.process([ev])).toHaveLength(1);
     expect(findLatestAlert(db, ev.fingerprint)!.notified_channels).toBe('desktop');
+    expect(allRows(db)).toHaveLength(1);
+    expect(listAlerts(db)).toMatchObject([{ notification_attempts: 2, occurrence_count: 3 }]);
   });
 });
 
@@ -507,6 +556,19 @@ describe('silence scopes', () => {
 // ---------------------------------------------------------------------------
 
 describe('resolve / resolve_missing', () => {
+  it('requires sustained recovery and resets the clear streak when the condition returns', async () => {
+    const { db } = freshDb();
+    const event = makeEvent();
+    const engine = makeEngine(db, { config: makeConfig({ consecutive_periods: 2 }) });
+    await engine.process([event]);
+    await engine.process([event]);
+    expect(await engine.resolve_missing(event.host_name, [])).toEqual([]);
+    await engine.resolve_missing(event.host_name, [event.fingerprint]);
+    expect(await engine.resolve_missing(event.host_name, [])).toEqual([]);
+    expect(await engine.resolve_missing(event.host_name, [])).toHaveLength(1);
+    expect(allRows(db).map((row) => row.status)).toEqual(['resolved']);
+  });
+
   it('marks a matching open alert resolved and emits an info recovery', async () => {
     const { db } = freshDb();
     const c = clock();
@@ -523,10 +585,10 @@ describe('resolve / resolve_missing', () => {
     expect(rec.dispatched[1].severity).toBe('info');
 
     const rows = allRows(db);
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(1);
     expect(rows[0].status).toBe('resolved');
-    expect(rows[1].fingerprint).toBe('recovery:gpu-01:system');
-    expect(rows[1].severity).toBe('info');
+    expect(rows[0].resolved_at).toBe('2026-01-01T00:00:00.000000+00:00');
+    expect(listAlerts(db)).toMatchObject([{ notification_attempts: 2 }]);
   });
 
   it('returns [] when there is no open alert to resolve', async () => {

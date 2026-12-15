@@ -104,6 +104,14 @@ export interface KnownUsage {
   at?: string | null;
 }
 
+export interface UsageCheckpoint {
+  username: string;
+  uid: number;
+  home: string;
+  homeBytes: number | null;
+  dataBytes: number | null;
+}
+
 /** Progress callback: `(name, index, total, upcoming)`. */
 export type UsageProgress = (
   name: string,
@@ -128,6 +136,8 @@ export interface CollectHostUsersOptions {
   knownUsage?: Record<string, KnownUsage> | null;
   /** Python `usage_progress` (default `None`). */
   usageProgress?: UsageProgress | null;
+  recovered?: Map<string, UsageCheckpoint & { at: string }>;
+  checkpoint?: (measurement: UsageCheckpoint) => void;
   /** Last account attempted by the previous round; starts the fair rotation. */
   usageCursor?: string | null;
 }
@@ -590,7 +600,7 @@ export async function collectHostUsers(
   const commandTimeout = options.commandTimeout ?? 120;
   const usageTimeout = options.usageTimeout ?? null;
   let sudoAvailable = options.sudoAvailable ?? true;
-  const knownUsage = options.knownUsage ?? {};
+  const knownUsage: Record<string, KnownUsage> = Object.assign(Object.create(null), options.knownUsage);
   const usageProgress = options.usageProgress ?? null;
   const previousCursor = options.usageCursor ?? null;
 
@@ -663,10 +673,16 @@ export async function collectHostUsers(
       ...users.slice(0, start),
     ];
 
+    const byName = new Map(users.map(user => [user.username, user]));
     const plan: Array<[string, string[]]> = [];
+    let resumed = 0;
     for (const user of orderedUsers) {
       const name = user.username;
       const home = user.home;
+      const recovered = options.recovered?.get(name);
+      if (recovered && recovered.uid === user.uid && recovered.home === home) {
+        knownUsage[name] = { home: recovered.homeBytes, data: recovered.dataBytes, at: recovered.at };
+      }
       const homeMeta = homes[name] ?? ({} as ScanMetadata);
       const dataMeta = dataDirs[name] ?? ({} as ScanMetadata);
       const known = knownUsage[name] ?? {};
@@ -683,9 +699,12 @@ export async function collectHostUsers(
       }
       if (paths.length > 0) {
         plan.push([name, dedupe(paths)]);
+      } else if (recovered && recovered.uid === user.uid && recovered.home === home) {
+        resumed++;
       }
     }
 
+    if (!plan.length && resumed) usageRefreshed = true;
     if (plan.length > 0) {
       // `usage_timeout_seconds` bounds when this round may *start another*
       // account; it never interrupts an account that is already running. `du`
@@ -707,7 +726,7 @@ export async function collectHostUsers(
         if (usageProgress !== null) {
           const upcoming = index + 1 < total ? plan[index + 1][0] : '';
           try {
-            usageProgress(name, index, total, upcoming);
+            usageProgress(name, index + resumed, total + resumed, upcoming);
           } catch {
             // progress is best effort
           }
@@ -736,18 +755,20 @@ export async function collectHostUsers(
           usageReadable = false;
           break;
         }
+        if (usageResult.exitStatus !== 0) continue;
         const parsed = parseUsage(usageResult.stdout);
-        const parsedKeys = Object.keys(parsed);
+        const parsedKeys = paths.filter(path => Number.isSafeInteger(parsed[path]) && parsed[path] >= 0);
         if (parsedKeys.length > 0) {
           for (const key of parsedKeys) {
             usageSizes[key] = parsed[key];
             measured.add(key);
           }
-        } else if (usageResult.exitStatus !== 0) {
-          // A failed account (for example `du` exiting non-zero on a vanished
-          // path) must not mark the host as unreadable: the next round retries
-          // just this account.
-          continue;
+          const user = byName.get(name)!;
+          if (parsedKeys.length === paths.length) {
+            options.checkpoint?.({ username: name, uid: user.uid, home: user.home,
+              homeBytes: usageSizes[user.home] ?? knownUsage[name]?.home ?? null,
+              dataBytes: usageSizes[`/data/${name}`] ?? knownUsage[name]?.data ?? null });
+          }
         }
       }
 

@@ -18,12 +18,16 @@ vi.mock('../../src/storage/dpapi', () => ({
 
 import { createWebApp } from '../../src/web/app';
 import { registerAlertsRoutes } from '../../src/web/routes/alerts';
+import { registerEventsRoutes } from '../../src/web/routes/events';
+import { registerPagesRoutes } from '../../src/web/routes/pages';
+import { EventBus } from '../../src/runtime/event-bus';
+import { reservations } from '../../src/storage/gpu-reservations';
 import { registerHostsRoutes } from '../../src/web/routes/hosts';
 import { setAdminPassword } from '../../src/web/routes/auth';
 import { upsertHost } from '../../src/config/hosts';
 import { createMember, linkAccountToMember } from '../../src/storage/members';
 import { createWebUser } from '../../src/auth/users';
-import { insertAlert } from '../../src/storage/alerts';
+import { insertAlert, insertSilence } from '../../src/storage/alerts';
 import { saveHostUserSnapshot } from '../../src/storage/users';
 import type { AppConfig, HostConfig } from '../../src/config/config';
 import type { SessionManager } from '../../src/web/session';
@@ -71,7 +75,7 @@ interface Harness {
   betaAlertId: number;
 }
 
-function setup(): Harness {
+function setup(bus?: EventBus): Harness {
   const fresh = freshDb();
   setAdminPassword(fresh.db, { newPassword: 'secret-password', username: 'admin' });
   upsertHost(fresh.db, {
@@ -125,6 +129,8 @@ function setup(): Harness {
     config: cfg,
     mountStatic: false,
     registerRoutes: (instance) => {
+      if (bus) registerEventsRoutes(instance, { db: fresh.db, bus });
+      registerPagesRoutes(instance, { db: fresh.db, config: cfg });
       registerHostsRoutes(instance, {
         db: fresh.db,
         config: cfg,
@@ -148,6 +154,124 @@ function setup(): Harness {
 }
 
 describe('scope=self host visibility', () => {
+  it('books linked live GPUs, queues overlapping windows and never returns another member’s booking', async () => {
+    const bus = new EventBus();
+    const { fresh, app, cookie } = setup(bus);
+    app.locals.eventBus = bus;
+    const second = createMember(fresh.db, { displayName: '李四' });
+    linkAccountToMember(fresh.db, 'alpha-host', 'otheruser', second.id, 'admin');
+    const user = createWebUser(fresh.db, { username: 'otheruser', password: 'example-test-1234', role: 'viewer', scope: 'self', memberId: second.id });
+    const other = (app.locals.session as SessionManager).createCookie({ logged_in: true, username: user.username,
+      role: 'viewer', user_id: user.id, member_id: second.id, scope: 'self', csrf_token: 'csrf-token' });
+    const submit = (as: string, body: object) => request(app).post('/api/my/reservations').set('Cookie', as)
+      .set('X-CSRF-Token', 'csrf-token').send(body);
+    const now = Date.now();
+    const slot = { action: 'reserve', host: 'alpha-host', uuid: 'card-a', starts_at: now + 60000, minutes: 60 };
+    await submit(cookie, slot).expect(409);
+    bus.live.append(slot.host, { sampled_at: now, interval_ms: 1000, quality: 'ok', cpu: 5, memory: 20, source: 'nvml',
+      gpus: [{ index: 0, uuid: slot.uuid, name: 'A100', util: 75, temperature: 60, used_mb: 50, total_mb: 100 }] });
+    await submit(cookie, { ...slot, host: 'beta-host' }).expect(403);
+    await submit(cookie, { ...slot, minutes: -1 }).expect(400);
+    const first = await submit(cookie, { ...slot, member_id: second.id }).expect(200);
+    expect(first.body.items).toMatchObject([{ status: 'confirmed', gpu_index: 0 }]);
+    await submit(cookie, slot).expect(409);
+    const queued = await submit(other, slot).expect(200);
+    expect(queued.body.items).toMatchObject([{ status: 'queued', ahead: 1 }]);
+    expect(JSON.stringify(queued.body)).not.toContain('张三');
+    fresh.db.prepare('UPDATE gpu_reservations SET ends_at=? WHERE id=?').run(slot.starts_at + 60000, first.body.items[0].id);
+    expect(reservations(fresh.db, config(), second.id, slot.starts_at + 60000).items[0].status).toBe('confirmed');
+    const adjacent = await submit(other, { ...slot, starts_at: slot.starts_at + 3600000 }).expect(200);
+    expect(adjacent.body.items[1].status).toBe('confirmed');
+    await submit(other, { ...slot, starts_at: slot.starts_at + 7200000 }).expect(409);
+    const cancel = { action: 'cancel', id: first.body.items[0].id };
+    await submit(other, cancel).expect(404);
+    await submit(cookie, cancel).expect(200);
+    const refreshed = await request(app).get('/api/my/summary?jobs=1').set('Cookie', other).expect(200);
+    expect(refreshed.body.reservations.items.map((item: {status: string}) => item.status)).toEqual(['confirmed','confirmed']);
+    insertSilence(fresh.db, 'group', 'lab', 'test', new Date(now + 120000), new Date(now + 180000), null);
+    await submit(cookie, slot).expect(409);
+    expect(reservations(fresh.db, config(), second.id).items.map(item => item.status)).toEqual(['maintenance', 'confirmed']);
+    fresh.db.prepare('DELETE FROM host_user_snapshot WHERE username=?').run('otheruser');
+    expect(reservations(fresh.db, config(), second.id).items).toEqual([]);
+    await submit(other, { ...slot, starts_at: now + 86400000 }).expect(403);
+  });
+
+  it('returns recent jobs only for the linked account on its assigned host', async () => {
+    const { fresh, app, cookie } = setup();
+    const insert = fresh.db.prepare(`INSERT INTO live_job_history (host,account,uuid,pid,first_seen,last_seen,peak_mb)
+      VALUES (?,?,'gpu',?,?,?,1024)`);
+    const now = Date.now();
+    insert.run('alpha-host', 'zhangsan', 123, now, now);
+    insert.run('alpha-host', 'otheruser', 456, now, now);
+    insert.run('beta-host', 'zhangsan', 789, now, now);
+    const response = await request(app).get('/api/my/summary?jobs=1').set('Cookie', cookie).expect(200);
+    expect(response.body.hosts).toMatchObject([{ name: 'alpha-host', silenced: false, recent_jobs: [{ pid: 123, peak_mb: 1024 }] }]);
+    expect(response.body.hosts[0].recent_jobs[0]).not.toHaveProperty('account');
+  });
+
+  it('streams only personal GPU jobs and closes the feed on unbinding', async () => {
+    const bus = new EventBus({ heartbeatMs: 0 });
+    const { fresh, app, cookie } = setup(bus);
+    const server = app.listen(0, '127.0.0.1');
+    try {
+      await new Promise<void>(resolve => server.once('listening', resolve));
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('Expected local HTTP server');
+      const response = await fetch(`http://127.0.0.1:${address.port}/api/my/events?live=1`, {
+        headers: { Cookie: cookie }, signal: AbortSignal.timeout(4000),
+      });
+      expect(response.status).toBe(200);
+      const reader = response.body!.getReader();
+      const decoder = new TextDecoder();
+      let text = '';
+      const receive = async (event: string) => {
+        while (!text.includes(`event: ${event}\n`)) {
+          const { value, done } = await reader.read();
+          if (done) throw new Error('Feed ended early');
+          text += decoder.decode(value, { stream: true });
+        }
+      };
+      await receive('ready');
+      const publish = (name: string) => bus.publish({ type: 'telemetry', sample: bus.live.append(name, {
+        source: 'nvml', quality: 'ok', sampled_at: Date.now(), interval_ms: 1000, cpu: 12, memory: 18,
+        gpus: [{ name: 'A100', uuid: 'gpu', index: 0, util: 40, temperature: 50, used_mb: 20, total_mb: 81920 }],
+        jobs: ['zhangsan', 'otheruser'].map((user, pid) => ({ user, pid, uuid: 'gpu', used_mb: 10 })),
+      }) });
+      publish('beta-host');
+      publish('alpha-host');
+      await receive('telemetry');
+      expect(text).toContain('zhangsan');
+      expect(text).not.toMatch(/otheruser|beta-host/);
+      fresh.db.prepare('DELETE FROM server_account_links').run();
+      publish('alpha-host');
+      expect((await reader.read()).done).toBe(true);
+      expect(bus.size).toBe(0);
+    } finally {
+      bus.close();
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
+  it('limits live snapshots to linked hosts and personal GPU jobs, including on reconnect', async () => {
+    const bus = new EventBus();
+    const { fresh, app, cookie } = setup(bus);
+    for (const name of ['alpha-host', 'beta-host', 'alpha-host']) {
+      bus.live.append(name, {
+        source: 'nvml', quality: 'ok', sampled_at: Date.now(), interval_ms: 1000, cpu: 12, memory: 18,
+        gpus: [{ name: 'A100', uuid: 'gpu', index: 0, util: 40, temperature: 50, used_mb: 20, total_mb: 81920 }],
+        jobs: ['zhangsan', 'otheruser'].map((user, pid) => ({ user, pid, uuid: 'gpu', used_mb: 10 })),
+      });
+    }
+    const response = await request(app).get('/api/my/telemetry').set('Cookie', cookie).expect(200);
+    expect(response.body.samples).toHaveLength(2);
+    expect(response.body.samples[1].jobs).toHaveLength(1);
+    expect(response.text).not.toMatch(/otheruser|beta-host/);
+    fresh.db.prepare('DELETE FROM server_account_links').run();
+    const revoked = await request(app).get('/api/my/telemetry?host=alpha-host').set('Cookie', cookie).expect(200);
+    expect(revoked.body.samples).toEqual([]);
+  });
+
   it('renders only linked hosts on the hosts page', async () => {
     const h = setup();
     const res = await request(h.app).get('/hosts').set('Cookie', h.cookie);

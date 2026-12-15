@@ -73,6 +73,8 @@ import {
 } from '../host-diagnostics';
 import { buildUserRows, gpuUsageFromMetrics, USAGE_DELTA_DAYS } from './users';
 
+import { collectionRevision } from '../../runtime/collection-revision';
+
 type SqliteDatabase = import('better-sqlite3').Database;
 type Obj = Record<string, unknown>;
 
@@ -461,7 +463,7 @@ function gpuMemoryPercent(metrics: Obj): number | null {
     const totalMb = asFloat(row.memory_total_mb);
     const usedMb = asFloat(row.memory_used_mb);
     if (totalMb === null || usedMb === null) {
-      continue;
+      return null;
     }
     sawAny = true;
     total += totalMb;
@@ -505,8 +507,9 @@ function gpuMemoryTotals(
     const row = asObj(raw);
     const totalMb = asFloat(row.memory_total_mb);
     const usedMb = asFloat(row.memory_used_mb);
-    total += totalMb ?? 0;
-    used += usedMb ?? 0;
+    if (totalMb === null || usedMb === null) return null;
+    total += totalMb;
+    used += usedMb;
   }
   if (total <= 0) {
     return null;
@@ -1023,6 +1026,7 @@ export function buildOverview(
 }
 
 interface OverviewCacheEntry {
+  revision: number;
   at: number;
   data: OverviewData;
   etag: string;
@@ -1038,8 +1042,7 @@ export function invalidateOverviewCache(db: SqliteDatabase): void {
 
 /**
  * Cached overview for the JSON API. The cache is per database handle and keyed
- * by `includeCapacity`; writes are not explicitly invalidated, so callers must
- * tolerate up to {@link OVERVIEW_TTL_MS} of staleness (well below the 30s poll).
+ * by `includeCapacity` and the latest committed collection.
  */
 export function getOverviewCached(
   db: SqliteDatabase,
@@ -1057,13 +1060,14 @@ export function getOverviewCached(
     overviewCache.set(db, entries);
   }
   const cached = entries.get(key);
-  if (cached && nowMs - cached.at < ttlMs) {
+  const revision = collectionRevision(db);
+  if (cached && cached.revision === revision && nowMs - cached.at < ttlMs) {
     return { data: cached.data, etag: cached.etag, cache: 'HIT' };
   }
 
   const data = buildOverview(db, config, { includeCapacity });
   const etag = `W/"${createHash('sha1').update(JSON.stringify(data)).digest('hex').slice(0, 16)}"`;
-  entries.set(key, { at: nowMs, data, etag });
+  entries.set(key, { at: nowMs, data, etag, revision });
   return { data, etag, cache: 'MISS' };
 }
 

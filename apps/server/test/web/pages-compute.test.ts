@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { loadConfig } from '../../src/config/config';
 import { openDatabase } from '../../src/storage/db';
 import { saveHostSnapshot } from '../../src/storage/hosts';
+import { saveInventory } from '../../src/storage/inventory';
 import { initSchema } from '../../src/storage/schema';
 import { defaultBuildComputeSummary } from '../../src/web/routes/pages';
 
@@ -58,6 +59,32 @@ function seedA100(): ReturnType<typeof openDatabase> {
 }
 
 describe('defaultBuildComputeSummary', () => {
+  it('shows capacity but no monitoring values before the first poll', () => {
+    const db = openDatabase(':memory:');
+    initSchema(db);
+    const card = { kind: 'gpu', name: 'NVIDIA A100', version: null, detail: '显存 81920 MiB' };
+    const at = saveInventory(db, 'gpu-01', [card, card]);
+    expect(defaultBuildComputeSummary(db, makeConfig())).toMatchObject({
+      totals: { cards: 2, vram_gb: 160, tflops: 624, used_gb: null, vram_pct: null, free_gb: null },
+      hosts: [{ name: 'gpu-01', valid_cards: 0, quality: 'missing', util_avg: null, inventory_at: at, collected_at: '' }],
+      idle_hosts: [],
+    });
+    db.close();
+  });
+
+  it('supplements a single valid reading with installed GPUs from the most recent inventory only', () => {
+    const db = seedA100();
+    const card = { kind: 'gpu', name: 'NVIDIA A100-SXM4-80GB', version: null, detail: '显存 81920 MiB' };
+    saveInventory(db, 'gpu-01', [card], { now: '2026-11-25T00:00:00.000Z' });
+    saveInventory(db, 'gpu-01', [card, card], { now: '2026-11-26T00:00:00.000Z' });
+    saveInventory(db, 'removed', [card]);
+    expect(defaultBuildComputeSummary(db, makeConfig())).toMatchObject({
+      totals: { cards: 2, vram_gb: 160, tflops: 624, used_gb: null, free_gb: null },
+      hosts: [{ name: 'gpu-01', valid_cards: 1, quality: 'partial', idle: false }],
+    });
+    db.close();
+  });
+
   it('reports real tflops for known GPUs', () => {
     const db = seedA100();
     const config = makeConfig();

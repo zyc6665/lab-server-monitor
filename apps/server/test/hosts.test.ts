@@ -153,6 +153,20 @@ describe('host_latest_snapshot', () => {
 });
 
 describe('persistHostReports (host_metrics_history + host_daily_summary)', () => {
+  it('leaves incomplete GPU memory totals unknown and retains the other utilization sample', () => {
+    const { db } = freshDb();
+    persistHostReports(db, [sampleReport({ metrics: {
+      gpu_summary: [
+        { utilization_percent: 80, memory_used_mb: 2048, memory_total_mb: 81920 },
+        { utilization_percent: null, memory_used_mb: null, memory_total_mb: 81920 },
+      ],
+    } })]);
+    expect(db.prepare('SELECT * FROM host_metrics_history').get()).toMatchObject({
+      gpu_utilization_percent: 80, gpu_memory_used_mb: null, gpu_memory_total_mb: 163840,
+    });
+    expect(db.prepare('SELECT gpu_memory_pct_sum FROM host_daily_summary').get()).toEqual({ gpu_memory_pct_sum: null });
+  });
+
   it('writes every metric column with 0/1 success and computed roll-ups', () => {
     const { db } = freshDb();
     persistHostReports(db, [sampleReport()]);

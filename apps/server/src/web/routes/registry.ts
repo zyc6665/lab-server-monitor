@@ -47,6 +47,7 @@ export const ENDPOINTS = {
 
   // --- overview ------------------------------------------------------------
   api_operations: '/api/operations',
+  api_operations_reservations: '/api/operations/reservations',
   api_overview: '/api/overview',
   api_overview_capacity: '/api/overview/capacity',
   api_overview_history: '/api/overview/history',
@@ -56,6 +57,7 @@ export const ENDPOINTS = {
   // --- pages / compute / my ------------------------------------------------
   api_compute: '/api/compute',
   api_my_summary: '/api/my/summary',
+  api_my_reservations: '/api/my/reservations',
   api_my_profile: '/api/my/profile',
   api_my_change_password: '/api/my/password',
   api_my_export: '/api/my/export',
@@ -155,6 +157,9 @@ export const ENDPOINTS = {
   api_system_task_runs: '/api/system/tasks/{name}/runs',
   api_run_system_task: '/api/system/tasks/{name}/run',
   api_events: '/api/events',
+  api_my_events: '/api/my/events',
+  api_my_telemetry: '/api/my/telemetry',
+  api_telemetry: '/api/telemetry',
   api_reports_preview: '/api/reports/preview',
   api_reports_history: '/api/reports/history',
   api_reports_send: '/api/reports/send',

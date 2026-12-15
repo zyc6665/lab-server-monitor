@@ -44,12 +44,97 @@ class FakeResponse {
     for (const listener of this.listeners.get('close') ?? []) listener();
   }
 
+  drain(): void {
+    for (const listener of this.listeners.get('drain') ?? []) listener();
+  }
+
   asResponse(): Response {
     return this as unknown as Response;
   }
 }
 
 describe('EventBus', () => {
+  it.each([1, 5, 20])('fans one series out to %i clients without multiplying stored samples', count => {
+    const bus = new EventBus({ heartbeatMs: 0 });
+    const clients = Array.from({ length: count }, () => new FakeResponse());
+    for (const client of clients) bus.subscribe(client.asResponse(), event => event);
+    for (let seq = 1; seq <= 610; seq++) {
+      const sample = bus.live.append('lab', { source: 'proc', quality: 'ok', interval_ms: 1000,
+        sampled_at: seq * 1000, gpus: [], cpu: 5, memory: 20 }, seq * 1000);
+      bus.publish({ type: 'telemetry', sample });
+    }
+    expect(bus.live.history('lab', 610000)).toHaveLength(600);
+    for (const client of clients) expect(client.chunks.filter(chunk => chunk.includes('event: telemetry'))).toHaveLength(610);
+    bus.close();
+  });
+
+  it('coalesces blocked clients by host and applies the filter when draining', () => {
+    const bus = new EventBus({ heartbeatMs: 0 });
+    const response = new FakeResponse();
+    let allowed = true;
+    bus.subscribe(response.asResponse(), event => allowed ? event : null);
+    const write = response.write.bind(response);
+    response.write = () => false;
+    bus.publish({ type: 'task' });
+    for (let seq = 1; seq <= 50; seq++) bus.publish({ type: 'telemetry', sample: { host: 'lab', seq } });
+    response.write = write;
+    response.drain();
+    expect(response.chunks.filter(chunk => chunk.includes('event: telemetry'))).toHaveLength(1);
+    expect(response.chunks.at(-1)).toContain('"seq":50');
+    response.write = () => false;
+    bus.publish({ type: 'task' });
+    bus.publish({ type: 'telemetry', sample: { host: 'lab', seq: 51 } });
+    allowed = false;
+    response.write = write;
+    response.drain();
+    expect(response.chunks.at(-1)).toContain('"seq":50');
+    bus.close();
+  });
+
+  it('recovers only the latest allowed frame per host without stalling other subscribers', () => {
+    const bus = new EventBus({ heartbeatMs: 0 });
+    const wall = new FakeResponse();
+    const member = new FakeResponse();
+    const allowed = new Set(['first', 'second', 'third']);
+    bus.subscribe(wall.asResponse(), event => event);
+    bus.subscribe(member.asResponse(), event => {
+      const point = event.sample as { host: string } | undefined;
+      return !point || allowed.has(point.host) ? event : null;
+    });
+    const write = member.write.bind(member);
+    member.write = () => false;
+    bus.publish({ type: 'task' });
+    for (let seq = 1; seq <= 60; seq++) {
+      for (const host of allowed) bus.publish({ type: 'telemetry', sample: { host, seq } });
+    }
+    allowed.delete('second');
+    member.write = write;
+    member.drain();
+    const frames = (client: FakeResponse) => client.chunks.filter(chunk => chunk.startsWith('event: telemetry'));
+    expect(frames(wall)).toHaveLength(180);
+    expect(frames(member).map(chunk => JSON.parse(chunk.split('data: ')[1]).sample)).toEqual([
+      { host: 'first', seq: 60 }, { host: 'third', seq: 60 },
+    ]);
+    bus.close();
+    expect(bus.size).toBe(0);
+  });
+
+  it('sends high frequency samples only to opted-in clients and rechecks visibility', () => {
+    const bus = new EventBus({ heartbeatMs: 0 });
+    const old = new FakeResponse();
+    const live = new FakeResponse();
+    bus.subscribe(old.asResponse());
+    let allowed = true;
+    bus.subscribe(live.asResponse(), event => allowed ? event : null);
+    bus.publish({ type: 'telemetry', sample: { host: 'first' } });
+    allowed = false;
+    bus.publish({ type: 'telemetry', sample: { host: 'second' } });
+    expect(old.chunks.join('')).not.toContain('telemetry');
+    expect(live.chunks.join('')).toContain('first');
+    expect(live.chunks.join('')).not.toContain('second');
+    bus.close();
+  });
+
   it('writes SSE headers, retry and a ready event on subscribe', () => {
     const bus = new EventBus({ heartbeatMs: 0 });
     const res = new FakeResponse();

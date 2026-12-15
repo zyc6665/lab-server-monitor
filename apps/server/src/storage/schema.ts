@@ -26,7 +26,7 @@ type SqliteDatabase = import('better-sqlite3').Database;
  * Node-side initial version (the full 20-table DDL below). Task 3's migration
  * runner bumps it when a legacy database is upgraded.
  */
-export const SCHEMA_VERSION = 14;
+export const SCHEMA_VERSION = 19;
 
 /**
  * Every `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS` statement
@@ -75,6 +75,41 @@ export const LIFECYCLE_INDEX_STATEMENTS: string[] = [
 ];
 
 export const CREATE_STATEMENTS: string[] = [
+  `CREATE TABLE IF NOT EXISTS gpu_quotas (
+    member_id INTEGER PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+    quota INTEGER NOT NULL CHECK(quota BETWEEN 0 AND 8),
+    daily_minutes INTEGER, weekly_minutes INTEGER
+  )`,
+  `CREATE TABLE IF NOT EXISTS gpu_reservations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    host TEXT NOT NULL, uuid TEXT NOT NULL, gpu_index INTEGER NOT NULL,
+    starts_at INTEGER NOT NULL, ends_at INTEGER NOT NULL CHECK(ends_at > starts_at),
+    available_from INTEGER, cancelled_at INTEGER,
+    observed_ms INTEGER NOT NULL DEFAULT 0, used_ms INTEGER NOT NULL DEFAULT 0
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_gpu_reservations_end ON gpu_reservations(ends_at)`,
+  `CREATE TABLE IF NOT EXISTS usage_checkpoints (
+    host TEXT NOT NULL, endpoint TEXT NOT NULL, username TEXT NOT NULL, uid INTEGER NOT NULL,
+    home TEXT NOT NULL, home_bytes INTEGER, data_bytes INTEGER, measured_at TEXT NOT NULL,
+    PRIMARY KEY(host, username)
+  )`,
+  `CREATE TABLE IF NOT EXISTS live_hourly (
+    hour INTEGER NOT NULL, host TEXT NOT NULL, samples INTEGER NOT NULL, valid INTEGER NOT NULL,
+    expected INTEGER NOT NULL, reconnects INTEGER NOT NULL, lag_sum REAL NOT NULL,
+    cpu_sum REAL NOT NULL, cpu_count INTEGER NOT NULL, gpu_sum REAL NOT NULL, gpu_count INTEGER NOT NULL,
+    power_sum REAL NOT NULL, power_count INTEGER NOT NULL, max_temp REAL,
+    covered_ms INTEGER,
+    PRIMARY KEY(hour, host)
+  )`,
+  `CREATE TABLE IF NOT EXISTS live_job_history (
+    host TEXT NOT NULL, account TEXT NOT NULL, uuid TEXT NOT NULL, pid INTEGER NOT NULL,
+    first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, ended INTEGER, peak_mb REAL,
+    PRIMARY KEY(host, account, first_seen, uuid, pid)
+  )`,
+  `CREATE TABLE IF NOT EXISTS alert_evidence (
+    alert_id INTEGER PRIMARY KEY REFERENCES alerts(id) ON DELETE CASCADE,
+    sampled_at INTEGER NOT NULL, cpu REAL, memory REAL, max_temp REAL, max_gpu REAL, max_vram REAL
+  )`,
   // --- base.py:_CREATE_TABLE_SQL -------------------------------------------
   `CREATE TABLE IF NOT EXISTS host_metrics_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -606,6 +641,68 @@ export const CREATE_STATEMENTS: string[] = [
     created_at TEXT NOT NULL,
     UNIQUE(kind, subject_key, sent_on, channel)
 );`,
+  `CREATE TABLE IF NOT EXISTS alert_incident_state (
+    alert_id INTEGER PRIMARY KEY REFERENCES alerts(id) ON DELETE CASCADE,
+    incident_id INTEGER,
+    last_seen_at TEXT,
+    occurrence_count INTEGER NOT NULL DEFAULT 1
+);`,
+  `CREATE TABLE IF NOT EXISTS alert_notification_attempts (
+    id INTEGER PRIMARY KEY,
+    alert_id INTEGER NOT NULL REFERENCES alerts(id) ON DELETE CASCADE,
+    at TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    severity TEXT,
+    channels TEXT NOT NULL
+);`,
+  `CREATE INDEX IF NOT EXISTS idx_alert_notification_attempts_alert
+    ON alert_notification_attempts(alert_id, id);`,
+  `CREATE VIEW IF NOT EXISTS alert_incident_members AS
+    SELECT source.id AS source_id,
+      COALESCE(state.incident_id, (
+        SELECT MIN(peer.id) FROM alerts peer
+        WHERE peer.fingerprint = root.fingerprint AND root.fingerprint <> ''
+          AND peer.host_name IS root.host_name AND peer.category IS root.category
+          AND peer.status IN ('active', 'acknowledged') AND root.status IN ('active', 'acknowledged')
+      ), root.id) AS incident_id
+    FROM alerts source
+    LEFT JOIN alert_incident_state state ON state.alert_id = source.id
+    LEFT JOIN alerts parent ON source.category = 'escalation'
+      AND parent.id = CAST(substr(source.fingerprint, 12) AS INTEGER)
+      AND source.fingerprint = 'escalation:' || parent.id
+      AND parent.host_name IS source.host_name
+    JOIN alerts root ON root.id = COALESCE(parent.id, source.id);`,
+  `CREATE VIEW IF NOT EXISTS alert_incidents AS
+    WITH grouped AS (
+      SELECT members.incident_id, COUNT(*) AS source_count,
+        MIN(source.created_at) AS first_seen_at,
+        MAX(CASE WHEN source.category IS NOT 'escalation' THEN COALESCE(state.last_seen_at, source.created_at) END) AS last_seen_at,
+        SUM(CASE WHEN source.category = 'escalation' THEN 0 ELSE COALESCE(state.occurrence_count, 1) END) AS occurrence_count,
+        MAX(source.status = 'acknowledged') AS acknowledged,
+        MAX(source.ack_at) AS ack_at, MAX(source.acknowledged_by) AS acknowledged_by,
+        MAX(source.assignee) AS assignee, MAX(source.notified_channels) AS notified_channels,
+        MAX(lower(source.severity) = 'critical') AS critical,
+        MIN(COALESCE(source.escalated_at, CASE WHEN source.category = 'escalation' THEN source.created_at END)) AS escalated_at
+      FROM alert_incident_members members JOIN alerts source ON source.id = members.source_id
+      LEFT JOIN alert_incident_state state ON state.alert_id = members.source_id
+      GROUP BY members.incident_id
+    )
+    SELECT root.id, grouped.first_seen_at AS created_at, root.host_name, root.category,
+      CASE WHEN grouped.critical AND lower(root.severity) IS NOT 'critical' THEN 'critical' ELSE root.severity END AS severity,
+      root.title, root.message, root.fingerprint,
+      CASE WHEN root.fingerprint GLOB 'recovery:*' THEN 'resolved'
+           WHEN root.status = 'active' AND grouped.acknowledged THEN 'acknowledged' ELSE root.status END AS status,
+      COALESCE(NULLIF(root.notified_channels, ''), grouped.notified_channels) AS notified_channels,
+      grouped.ack_at, COALESCE(root.assignee, grouped.assignee) AS assignee,
+      COALESCE(root.acknowledged_by, grouped.acknowledged_by) AS acknowledged_by,
+      root.resolved_at, root.suppressed, root.suppressed_reason, grouped.escalated_at, root.sla_due_at, root.note,
+      grouped.source_count, grouped.first_seen_at, COALESCE(grouped.last_seen_at, root.created_at) AS last_seen_at,
+      MAX(1, grouped.occurrence_count) AS occurrence_count,
+      MAX(0, unixepoch(COALESCE(root.resolved_at, grouped.last_seen_at, root.created_at)) - unixepoch(grouped.first_seen_at)) AS duration_seconds,
+      (SELECT COUNT(*) FROM alert_notification_attempts WHERE alert_id = root.id) AS notification_attempts,
+      (SELECT at FROM alert_notification_attempts WHERE alert_id = root.id ORDER BY id DESC LIMIT 1) AS last_attempt_at,
+      (SELECT at FROM alert_notification_attempts WHERE alert_id = root.id AND channels <> '' ORDER BY id DESC LIMIT 1) AS last_notified_at
+    FROM grouped JOIN alerts root ON root.id = grouped.incident_id;`,
 ];
 
 export interface InitSchemaOptions {

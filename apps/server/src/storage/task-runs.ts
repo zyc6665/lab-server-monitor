@@ -137,6 +137,11 @@ export function recordTaskRunStart(
   return Number(info.lastInsertRowid);
 }
 
+export function closeInterruptedRuns(db: SqliteDatabase): number {
+  return db.prepare(`UPDATE task_runs SET status='error', error='服务重启，任务中断，结束时间未知'
+    WHERE status='running' AND finished_at IS NULL`).run().changes;
+}
+
 /**
  * Completes a run row started with {@link recordTaskRunStart}.
  *

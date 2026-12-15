@@ -40,6 +40,14 @@ function legacyAlert(row: AlertRow): Record<string, unknown> {
     escalated_at: _escalatedAt,
     sla_due_at: _slaDueAt,
     note: _note,
+    source_count: _sourceCount,
+    first_seen_at: _firstSeenAt,
+    last_seen_at: _lastSeenAt,
+    duration_seconds: _durationSeconds,
+    occurrence_count: _occurrenceCount,
+    notification_attempts: _notificationAttempts,
+    last_attempt_at: _lastAttemptAt,
+    last_notified_at: _lastNotifiedAt,
     ...rest
   } = row;
   return rest;

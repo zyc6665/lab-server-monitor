@@ -19,6 +19,7 @@ import {
   accountFromBaseline,
   isUserMonitoringEnabled,
   runUserScan,
+  userScanStatus,
   usageIsStale,
   type HostUserScanner,
   type UserScanRunnerFactory,
@@ -685,6 +686,59 @@ describe('runUserScan summary', () => {
     expect(summary.next_account).toBeNull();
     expect(summary.accounts_done).toBe(3);
     expect(summary.accounts_total).toBe(3);
+  });
+
+  it('shares a single scan and its live progress across scheduled and manual callers', async () => {
+    const { db } = freshDb();
+    let finish!: () => void;
+    const waiting = new Promise<void>(resolve => { finish = resolve; });
+    let calls = 0;
+    const runScan: HostUserScanner = async (_host, _runner, options) => {
+      calls++;
+      options.usageProgress?.('alice', 1, 4, 'bob');
+      await waiting;
+      return scanResult([account()]);
+    };
+    const options = { db, config: { servers: [host('host-a')] }, runScan, ...stubRunners() };
+    const first = runUserScan(options);
+    const second = runUserScan(options);
+    try {
+      expect(calls).toBe(1);
+      expect(userScanStatus(db)).toMatchObject({ running: true, current_host: 'host-a', accounts_done: 1,
+        active_hosts: [{ current_host: 'host-a', current_account: 'alice', accounts_total: 4 }] });
+    } finally {
+      finish();
+      await Promise.all([first, second]);
+    }
+    expect(userScanStatus(db)).toMatchObject({ running: false, hosts_done: 1 });
+  });
+
+  it('reuses only completed account sizes after interruption and clears checkpoints after commit', async () => {
+    const { db } = freshDb();
+    const config = { servers: [host('host-a', { user_monitoring: true })] };
+    const first = await runUserScan({ db, config, now: NOW, ...stubRunners(), runScan: (_host, _runner, options) => {
+      options.checkpoint?.({ username: 'alice', uid: 1001, home: '/home/alice', homeBytes: 510, dataBytes: null });
+      throw new Error('interrupted');
+    } });
+    expect(first.hosts_failed).toBe(1);
+    expect(getHostUserSnapshot(db, 'host-a')).toEqual([]);
+    const visited: string[] = [];
+    const runnerFactory: UserScanRunnerFactory = () => ({
+      run: async () => ({ stdout: ['P\t0', 'G\tusers\t1001\t', ...['alice','bob'].flatMap((name, index) => [
+        `U\t${name}\t${1001+index}\t1001\t/home/${name}\t/bin/bash\tTest`, `H\t${name}\t1\troot\troot\t755`,
+      ])].join('\n'), stderr: '', exitStatus: 0 }),
+      runSudo: async command => {
+        if (command !== 'true') visited.push(command);
+        return { stdout: '2048\t/home/bob\n', stderr: '', exitStatus: 0 };
+      },
+    });
+    const completed = await runUserScan({ db, config, runnerFactory, now: new Date(NOW.getTime() + 10000) });
+    expect(completed.errors).toEqual({});
+    expect(completed.hosts_done).toBe(1);
+    expect(visited).toHaveLength(1);
+    expect(visited[0]).toContain('/home/bob');
+    expect(getHostUserSnapshot(db, 'host-a').find(row => row.username === 'alice')?.home_size_bytes).toBe(510);
+    expect(db.prepare('SELECT COUNT(*) FROM usage_checkpoints').pluck().get()).toBe(0);
   });
 
   it('emits progress ticks tagged with the host/account currently being scanned', async () => {

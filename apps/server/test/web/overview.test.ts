@@ -21,6 +21,7 @@ vi.mock('../../src/storage/dpapi', () => ({
 }));
 
 import { createWebApp } from '../../src/web/app';
+import { collectHostsNow } from '../../src/runtime/wiring';
 import {
   buildOverview,
   getOverviewCached,
@@ -363,6 +364,21 @@ describe('overview routes — caching and ETag', () => {
       .set('If-None-Match', first.headers.etag as string);
     expect(cached.status).toBe(304);
     expect(cached.text).toBe('');
+  });
+
+  it('drops both overview variants after commit before the first event', async () => {
+    const { db } = freshDb();
+    const config = makeConfig(overviewServers());
+    const read = () => [true, false].map(includeCapacity => getOverviewCached(db, config, { includeCapacity }).cache);
+    read();
+    expect(read()).toEqual(['HIT', 'HIT']);
+    const observed: string[][] = [];
+    await collectHostsNow(db, config, null, {
+      collectAllHosts: async () => [], persistReports: () => undefined,
+      events: { publish: () => observed.push(read()) }, alertEngine: null,
+    });
+    expect(observed[0]).toEqual(['MISS', 'MISS']);
+    expect(read()).toEqual(['HIT', 'HIT']);
   });
 
   it('expires entries after the TTL', () => {

@@ -502,6 +502,18 @@ export class SshClient {
     return this.execInternal(command, timeoutMs);
   }
 
+  async openStream(command: string): Promise<Ssh2ChannelLike> {
+    await this.connect();
+    const client = this.client;
+    if (!client || this.closed) throw new Error('SSH connection closed');
+    return new Promise((resolve, reject) => {
+      client.exec(command, (error, channel) => {
+        if (error) return reject(error);
+        resolve(channel);
+      });
+    });
+  }
+
   async runSudo(
     command: string,
     password: string,

@@ -78,7 +78,7 @@ describe('alert escalation', () => {
 
   it('escalates a due active alert exactly once and assigns it', async () => {
     const { db } = freshDb();
-    const id = seed(db);
+    const id = seed(db, { severity: 'warning' });
     const n = notifier();
     expect(
       await runAlertEscalation(db, CONFIG, n, { now: new Date('2026-01-01T00:20:00.000Z') }),
@@ -87,7 +87,9 @@ describe('alert escalation', () => {
     const row = listAlerts(db, { status: 'active' }).find((item) => item.id === id);
     expect(row?.escalated_at).toBeTruthy();
     expect(row?.assignee).toBe('oncall');
-    expect(listAlerts(db, { category: 'escalation' })).toHaveLength(1);
+    expect(row?.severity).toBe('critical');
+    expect(listAlerts(db)).toMatchObject([{ id, notification_attempts: 1 }]);
+    expect(db.prepare('SELECT COUNT(*) FROM alerts').pluck().get()).toBe(1);
 
     expect(
       await runAlertEscalation(db, CONFIG, n, { now: new Date('2026-01-01T00:30:00.000Z') }),

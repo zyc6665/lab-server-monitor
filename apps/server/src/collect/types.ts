@@ -90,11 +90,13 @@ export interface ProcessRow {
 export interface GPUSummaryRow {
   index: number;
   name: string;
-  utilizationPercent: number;
+  utilizationPercent: number | null;
   temperatureC: number | null;
-  memoryUsedMb: number;
-  memoryTotalMb: number;
+  memoryUsedMb: number | null;
+  memoryTotalMb: number | null;
 }
+
+export type GpuSummaryQuality = 'ok' | 'partial' | 'no_devices' | 'not_installed' | 'execution_failed' | 'parse_failed';
 
 /**
  * `servermanage/models.py:351-356` — `GPUProcessRow`.
@@ -148,6 +150,7 @@ export interface HostMetrics {
   topCpuProcesses: ProcessRow[];
   topMemoryProcesses: ProcessRow[];
   gpuSummary: GPUSummaryRow[];
+  gpuSummaryQuality?: GpuSummaryQuality;
   gpuProcesses: GPUProcessRow[];
   netRxBytes: number | null;
   netTxBytes: number | null;

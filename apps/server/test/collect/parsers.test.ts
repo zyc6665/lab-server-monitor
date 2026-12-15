@@ -100,6 +100,19 @@ describe('collect/parsers', () => {
       });
     });
 
+    it('keeps known cards and UUID mappings when measurements are unavailable', () => {
+      const { rows, uuidToIndex } = parseNvidiaSmiSummaryWithUuid(
+        '0, NVIDIA A100, N/A, 42, 1024, 81920, GPU-A\n' +
+        '1, NVIDIA A100, 0, [Not Supported], [N/A], N/A, GPU-B',
+      );
+      expect(rows).toEqual([
+        { index: 0, name: 'NVIDIA A100', utilizationPercent: null, temperatureC: 42, memoryUsedMb: 1024, memoryTotalMb: 81920 },
+        { index: 1, name: 'NVIDIA A100', utilizationPercent: 0, temperatureC: null, memoryUsedMb: null, memoryTotalMb: null },
+      ]);
+      expect(uuidToIndex.get('GPU-A')).toBe(0);
+      expect(uuidToIndex.get('GPU-B')).toBe(1);
+    });
+
     it('handles a quoted GPU name containing a comma', () => {
       const rows = parseGpuSummary('0, "NVIDIA RTX, Special", 5, 30, 100, 200');
       expect(rows[0].name).toBe('NVIDIA RTX, Special');

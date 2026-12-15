@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import {
   AlertEngine,
+  createNotifierFromTask5,
   Notifier,
   type AlertsConfig,
   type ChannelAdapter,
@@ -68,6 +69,26 @@ afterEach(() => {
 });
 
 describe('AlertEngine delivery-failure recording', () => {
+  it.each([503, 0, 200])('queues only the failed webhook for response %i', async status => {
+    db = open();
+    const notifier = createNotifierFromTask5({ webhookSendOptions: { fetchImpl: async () => {
+      if (!status) throw new Error('offline');
+      return { status, text: async () => '{"errcode":123}' };
+    } } });
+    const config = makeConfig({ webhook: { enabled: true, type: 'wecom', url: 'https://example.invalid/hook' } });
+    await new AlertEngine({ db, config, notifier }).process([makeEvent()]);
+    expect(listDeliveryFailures(db)).toMatchObject([{ channel: 'webhook' }]);
+    expect(db.prepare('SELECT channel FROM alert_delivery_retries').all()).toEqual([{ channel: 'webhook' }]);
+    expect(JSON.stringify(listDeliveryFailures(db))).not.toContain('example.invalid');
+  });
+
+  it('does not retry missing desktop, mail or unconfigured webhook adapters', async () => {
+    db = open();
+    const config = makeConfig({ webhook: { enabled: true, type: 'generic' } });
+    await new AlertEngine({ db, config, notifier: createNotifierFromTask5() }).process([makeEvent()]);
+    expect(listDeliveryFailures(db)).toHaveLength(0);
+  });
+
   it('records only the channels that threw', async () => {
     db = open();
     const notifier = new Notifier({ desktop: accepting, email: throwing });

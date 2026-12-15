@@ -18,6 +18,7 @@ import {
   deleteSilence,
   pruneAlertSilences,
   pruneAlertHistory,
+  resolveAlert,
   type AlertEventInput,
   type AlertRangeKey,
 } from '../src/storage/alerts';
@@ -444,6 +445,16 @@ describe('silences', () => {
 });
 
 describe('pruneAlertHistory', () => {
+  it('retains grouped sources together when a long-lived incident just resolved', () => {
+    const { db } = freshDb();
+    const first = insertAlert(db, makeEvent(), { createdAt: isoAt(2026, 8, 1) });
+    insertAlert(db, makeEvent(), { createdAt: isoAt(2026, 11, 1) });
+    resolveAlert(db, first, { now: new Date('2026-11-01T00:00:00Z') });
+    expect(pruneAlertHistory(db, 30, { now: isoAt(2026, 11, 12) })).toBe(0);
+    expect(listAlerts(db)).toMatchObject([{ id: first, source_count: 2, status: 'resolved' }]);
+    expect(pruneAlertHistory(db, 30, { now: isoAt(2026, 12, 15) })).toBe(2);
+  });
+
   it('deletes only resolved alerts older than the retention window', () => {
     const { db } = freshDb();
     const oldResolved = insertAlert(db, makeEvent({ fingerprint: 'old-resolved' }), {

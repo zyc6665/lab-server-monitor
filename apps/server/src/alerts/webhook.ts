@@ -135,6 +135,10 @@ function resolveUrl(config: WebhookConfig): string | null {
   return null;
 }
 
+export function webhookConfigured(config?: WebhookConfig | null): boolean {
+  return !!config && !!resolveUrl(config)?.trim();
+}
+
 async function readJsonBody(
   response: WebhookResponse
 ): Promise<Record<string, unknown> | null> {

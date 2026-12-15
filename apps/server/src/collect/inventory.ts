@@ -7,9 +7,10 @@
  * NVIDIA tooling simply reports no items.
  */
 import type { InventoryItem } from '../storage/inventory';
+import { NVIDIA_SMI } from './commands';
 
 export const GPU_INVENTORY_COMMAND =
-  'nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader,nounits';
+  `${NVIDIA_SMI} --query-gpu=name,driver_version,memory.total --format=csv,noheader,nounits`;
 
 export interface InventoryRunner {
   run(

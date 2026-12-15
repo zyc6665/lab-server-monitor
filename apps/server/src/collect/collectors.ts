@@ -47,6 +47,7 @@ import type { HostKeyPolicy, SshConnectConfig } from './ssh-client';
 import { emptyHostMetrics } from './types';
 import type {
   CommandResult,
+  GpuSummaryQuality,
   HostCheckResult,
   HostCollectionError,
   HostMetrics,
@@ -192,6 +193,25 @@ function batchTimeoutMs(commandTimeout: number): number {
 interface BatchedCollection {
   results: Map<Stage, CommandResult>;
   timings: BatchStageTiming[];
+  nvidiaAvailable?: boolean;
+}
+
+function gpuSummaryQuality(
+  result: CommandResult | undefined,
+  rows: HostMetrics['gpuSummary'],
+  available?: boolean,
+): GpuSummaryQuality {
+  if (!result) return available === false ? 'not_installed' : 'execution_failed';
+  if (result.exitStatus === 127) return 'not_installed';
+  const output = result.stdout.trim();
+  if (/^no devices were found\.?$/i.test(output || result.stderr.trim())) return 'no_devices';
+  if (resultFailed(result)) return 'execution_failed';
+  if (!output) return 'no_devices';
+  if (!rows.length) return 'parse_failed';
+  if (rows.length !== output.split(/\r?\n/).filter((line) => line.trim()).length ||
+      rows.some((row) => row.utilizationPercent === null || row.temperatureC === null ||
+        row.memoryUsedMb === null || row.memoryTotalMb === null)) return 'partial';
+  return 'ok';
 }
 
 /**
@@ -228,7 +248,10 @@ async function runBatchedStages(
       throw new Error('batched collection timed out');
     }
     const parsed = parseBatchOutput(result.stdout, token);
-    if (parsed.results.size === 0) {
+    if (parsed.results.size === 0 && !entries.every(([stage]) =>
+      (DOCKER_STAGES.includes(stage) && parsed.capabilities.docker === false) ||
+      (GPU_STAGES.includes(stage) && parsed.capabilities.nvidia === false),
+    )) {
       throw new Error('batched collection returned no stage markers');
     }
 
@@ -277,7 +300,7 @@ async function runBatchedStages(
     if (!timing) continue;
     timings.push({ stage, ms: timing.ms, ok: timing.ok, ...(timing.error ? { error: timing.error } : {}) });
   }
-  return { results, timings };
+  return { results, timings, nvidiaAvailable: capabilities?.nvidia };
 }
 
 /** A failure `HostReport` that keeps the exact errors accumulated so far. */
@@ -504,6 +527,16 @@ export async function collectHostReport(
   }
   if (!metrics.collectedAt) {
     metrics = { ...metrics, collectedAt: nowIsoUtc() };
+  }
+  if (commandMap.gpu_summary) {
+    const quality = gpuSummaryQuality(results.get('gpu_summary'), metrics.gpuSummary, batched?.nvidiaAvailable);
+    metrics = { ...metrics, gpuSummaryQuality: quality };
+    if (quality === 'parse_failed') {
+      const message = 'nvidia-smi returned no parseable GPU rows';
+      errors.push({ stage: 'gpu_summary', message });
+      const timing = stageTimings.find((item) => item.stage === 'gpu_summary');
+      if (timing) Object.assign(timing, { ok: false, error: message });
+    }
   }
 
   let checks: HostCheckResult[] = [];

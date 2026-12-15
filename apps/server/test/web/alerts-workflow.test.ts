@@ -68,6 +68,46 @@ function seed(fresh: FreshDb): number {
 }
 
 describe('alert workflow API', () => {
+  it('groups unresolved history without losing old claims, notes or escalation links', async () => {
+    const { fresh, app, auth } = setup();
+    const { db } = fresh;
+    const first = seed(fresh);
+    const second = seed(fresh);
+    db.prepare("UPDATE alerts SET assignee = 'alice', note = '排查中' WHERE id = ?").run(first);
+    db.prepare("UPDATE alerts SET note = '旧记录' WHERE id = ?").run(second);
+    insertAlert(db, { host_name: 'h1', category: 'escalation', severity: 'critical', title: '升级',
+      message: 'SLA', fingerprint: `escalation:${second}` });
+    insertAlert(db, { host_name: 'h2', category: 'cpu', severity: 'critical', title: '其他',
+      message: 'CPU', fingerprint: 'cpu:h1' });
+    const page = await request(app).get('/api/alerts?host=h1&limit=1').set(auth);
+    expect(page.body.counts).toMatchObject({ active: 1, total: 1 });
+    expect(page.body.alerts).toMatchObject([{ id: first, severity: 'critical', occurrence_count: 2,
+      assignee: 'alice', source_count: 3 }]);
+    const detail = await request(app).get(`/api/alerts/${first}`).set(auth);
+    expect(detail.body.sources).toMatchObject([{ note: '排查中' }, { note: '旧记录' }, { category: 'escalation' }]);
+    await request(app).post(`/api/alerts/${second}/ack`).set(auth).send({});
+    const afterAck = await request(app).get('/api/alerts?status=all').set(auth);
+    expect(afterAck.body.counts).toMatchObject({ active: 1, acknowledged: 1, total: 2 });
+    await request(app).post(`/api/alerts/${first}/resolve`).set(auth).send({ note: '已恢复' });
+    const afterResolution = await request(app).get('/api/alerts?status=all').set(auth);
+    expect(afterResolution.body.counts).toMatchObject({ active: 1, acknowledged: 0, resolved: 1, total: 2 });
+    expect(db.prepare('SELECT note FROM alerts WHERE id = ?').pluck().get(second)).toBe('旧记录');
+    expect(db.prepare('SELECT COUNT(*) FROM alerts').pluck().get()).toBe(4);
+  });
+
+  it('paginates the same filtered incident set used for counts', async () => {
+    const { fresh, app, auth } = setup();
+    const first = seed(fresh);
+    insertAlert(fresh.db, { host_name: 'h1', category: 'cpu', severity: 'critical', title: '第二条',
+      message: 'CPU', fingerprint: 'cpu:h1:2' });
+    insertAlert(fresh.db, { host_name: 'h2', category: 'cpu', severity: 'critical', title: '其他',
+      message: 'CPU', fingerprint: 'cpu:h1' });
+    const page = await request(app).get('/api/alerts?host=h1&limit=1&offset=1').set(auth);
+    expect(page.body.counts).toMatchObject({ active: 2, total: 2 });
+    expect(page.body.alerts).toMatchObject([{ id: first }]);
+    expect(page.body.pagination).toMatchObject({ limit: 1, offset: 1, total: 2 });
+  });
+
   it('returns detail with a derived timeline and 404 for an unknown id', async () => {
     const { fresh, app, auth } = setup();
     const id = seed(fresh);

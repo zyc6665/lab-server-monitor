@@ -13,7 +13,7 @@ import type { Database as SqliteDatabase } from 'better-sqlite3';
 
 import type { AlertEvent } from './rules';
 import type { AlertsConfig, NotifierProtocol } from './engine';
-import { getAlert } from '../storage/alerts';
+import { getAlert, recordNotification } from '../storage/alerts';
 import {
   clearDeliveryRetry,
   listDeliveryRetries,
@@ -89,7 +89,7 @@ export async function runDeliveryRetries(
 
   for (const row of due) {
     const alert = getAlert(db, row.alertId);
-    if (alert === null || alert.status === 'resolved') {
+    if (alert === null || alert.status !== 'active' || alert.id !== row.alertId) {
       // The alert is gone or has recovered; replaying it would be misleading.
       clearDeliveryRetry(db, row.alertId, row.channel);
       succeeded += 1;
@@ -106,7 +106,7 @@ export async function runDeliveryRetries(
         },
       });
       if (accepted.includes(row.channel)) {
-        clearDeliveryRetry(db, row.alertId, row.channel);
+        recordNotification(db, row.alertId, 'retry', [row.channel], alert.severity, now ?? new Date());
         succeeded += 1;
         continue;
       }
@@ -114,6 +114,7 @@ export async function runDeliveryRetries(
       failure = err instanceof Error ? err.message : String(err);
     }
 
+    recordNotification(db, row.alertId, 'retry', [], alert.severity, now ?? new Date());
     const next = rescheduleDeliveryRetry(
       db,
       {

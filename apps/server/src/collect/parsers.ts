@@ -61,6 +61,7 @@ import {
 // ---------------------------------------------------------------------------
 
 const NUMBER_RE = /-?[0-9]+(?:\.[0-9]+)?/;
+const GPU_UNAVAILABLE = /^(?:\[?(?:N\/A|Not Supported|Unknown|Not Available)\]?)?$/i;
 
 /** Port of Python `str.splitlines()` (keeps no trailing empty line). */
 function splitLines(value: string): string[] {
@@ -224,21 +225,26 @@ export function parseNvidiaSmiSummaryWithUuid(output: string): {
     if (fields.length < 6) {
       continue;
     }
-    const index = toInt(fields[0]);
+    const index = /^\d+$/.test(fields[0].trim()) ? Number(fields[0]) : null;
     const utilization = toInt(fields[2]);
     const temperature = toInt(fields[3]);
     const memoryUsed = toInt(fields[4]);
     const memoryTotal = toInt(fields[5]);
-    if (index === null || utilization === null || memoryUsed === null || memoryTotal === null) {
+    if (index === null || !fields[1].trim() || !Number.isSafeInteger(index)) {
+      continue;
+    }
+    if ((utilization === null && !GPU_UNAVAILABLE.test(fields[2].trim())) ||
+        (memoryUsed === null && !GPU_UNAVAILABLE.test(fields[4].trim())) ||
+        (memoryTotal === null && !GPU_UNAVAILABLE.test(fields[5].trim()))) {
       continue;
     }
     rows.push({
       index,
       name: fields[1].trim(),
-      utilizationPercent: utilization,
+      utilizationPercent: utilization !== null && utilization >= 0 && utilization <= 100 ? utilization : null,
       temperatureC: temperature,
-      memoryUsedMb: memoryUsed,
-      memoryTotalMb: memoryTotal,
+      memoryUsedMb: memoryUsed !== null && memoryUsed >= 0 ? memoryUsed : null,
+      memoryTotalMb: memoryTotal !== null && memoryTotal > 0 ? memoryTotal : null,
     });
     if (fields.length >= 7 && fields[6].trim()) {
       uuidToIndex.set(fields[6].trim(), index);

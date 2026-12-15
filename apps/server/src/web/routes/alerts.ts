@@ -55,6 +55,9 @@ import {
   assignAlert,
   countAlertsByStatus,
   getAlert,
+  incidentSources,
+  notificationHistory,
+  recordNotification,
   listAlertTimeline,
   listAlerts,
   markAlertRead,
@@ -365,15 +368,18 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
         return;
       }
       const scopedHosts = scope.all ? null : host === null ? [...scope.hosts] : [host];
-      const rows = listAlerts(db, {
-        status,
+      const limit = Math.max(1, Math.min(500, intParam(firstQuery(req.query.limit)) ?? 200));
+      const offset = Math.min(Number.MAX_SAFE_INTEGER, intParam(firstQuery(req.query.offset)) ?? 0);
+      const filters = {
         since: from ?? since,
         until: to,
         assignee,
         category,
         host,
         hosts: scopedHosts,
-      });
+      };
+      const rows = listAlerts(db, { ...filters, status, limit, offset });
+      const counts = countAlertsByStatus(db, filters);
       const alerts = localizeAlerts(rows, timeZone) as unknown as Obj[];
       // For self-service members, annotate each alert with this member's own
       // "read" marker so the UI can distinguish read from unread without ever
@@ -389,7 +395,8 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
       }
       res.json({
         alerts,
-        counts: countAlertsByStatus(db, { since, hosts: scopedHosts }),
+        counts,
+        pagination: { limit, offset, total: counts[(status ?? 'total') as keyof typeof counts] },
         assignees: [...new Set(rows.map((row) => row.assignee).filter((value): value is string => Boolean(value)))].sort(),
         notifications: readNotificationSettings(db),
       });
@@ -598,6 +605,7 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
         return;
       }
 
+      recordNotification(db, alertId, 'manual', accepted, row.severity);
       if (accepted.length === 0) {
         res.status(502).json({
           error: 'resend_failed',
@@ -681,14 +689,22 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
         res.status(404).json({ error: 'not_found' });
         return;
       }
-      if (!isHostVisible(requestHostScope(db, req), row.host_name ?? '')) {
+      const scope = requestHostScope(db, req);
+      if (!isHostVisible(scope, row.host_name ?? '')) {
         res.status(404).json({ error: 'not_found' });
         return;
       }
       const timeZone = readTimezone(db);
       res.json({
         alert: localizeAlerts([row], timeZone)[0],
-        timeline: listAlertTimeline(db, alertId),
+        timeline: listAlertTimeline(db, row.id),
+        ...(scope.all ? {
+          evidence: db.prepare('SELECT * FROM alert_evidence WHERE alert_id=?').get(row.id) ?? null,
+          retries: db.prepare(`SELECT channel, attempts, next_attempt_at, dead FROM alert_delivery_retries
+            WHERE alert_id IN (SELECT source_id FROM alert_incident_members WHERE incident_id=?)`).all(row.id),
+          sources: incidentSources(db, row.id, intParam(firstQuery(req.query.source_offset)) ?? 0),
+          attempts: notificationHistory(db, row.id, intParam(firstQuery(req.query.attempt_offset)) ?? 0),
+        } : {}),
       });
     }),
   );

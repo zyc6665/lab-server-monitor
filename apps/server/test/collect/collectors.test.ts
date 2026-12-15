@@ -119,6 +119,23 @@ function makeConfig(
 // ---------------------------------------------------------------------------
 
 describe('collectHostReport', () => {
+  it.each([
+    [bad(127, 'nvidia-smi: not found'), 'not_installed', 0],
+    [bad(9, 'driver failed'), 'execution_failed', 0],
+    [ok('No devices were found'), 'no_devices', 0],
+    [ok('unexpected CSV'), 'parse_failed', 0],
+    [ok('bad\n1, A100, 95, 56, 70000, 81920, GPU-B'), 'partial', 1],
+    [ok('0, A100, N/A, 56, 1024, 81920, GPU-A\n1, A100, 0, 42, 0, 81920, GPU-B'), 'partial', 2],
+  ] as const)('reports GPU quality for %j', async (result, quality, count) => {
+    const report = await collectHostReport(makeHost(), makeRunner(() => result), {
+      connectTimeout: 1, commandTimeout: 5000, stageRetries: 0,
+      buildCommandMap: () => onlyStages({ gpu_summary: buildCommandMap().gpu_summary }),
+    });
+    expect(report.success).toBe(true);
+    expect(report.metrics.gpuSummaryQuality).toBe(quality);
+    expect(report.metrics.gpuSummary).toHaveLength(count);
+  });
+
   it('runs every stage of the default command map in order and parses the metrics', async () => {
     const host = makeHost({ name: 'node-a' });
     const expectedCommands = Object.values(buildCommandMap());

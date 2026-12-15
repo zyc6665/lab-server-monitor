@@ -249,7 +249,8 @@ export function gpuPeak(
   if (hostReport.metrics.gpuSummary.length === 0) {
     return null;
   }
-  const row = maxBy(hostReport.metrics.gpuSummary, (item) => item.utilizationPercent);
+  const row = maxBy(hostReport.metrics.gpuSummary, (item) => item.utilizationPercent ?? -1);
+  if (row.utilizationPercent === null) return null;
   return {
     index: row.index,
     name: row.name,
@@ -266,6 +267,7 @@ export function gpuTotal(hostReport: HostReport): GpuTotalView | null {
   let totalMemoryMb = 0;
   let usedMemoryMb = 0;
   for (const row of hostReport.metrics.gpuSummary) {
+    if (row.memoryTotalMb == null || row.memoryUsedMb == null) return null;
     totalMemoryMb += row.memoryTotalMb;
     usedMemoryMb += row.memoryUsedMb;
   }

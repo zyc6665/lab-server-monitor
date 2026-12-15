@@ -105,6 +105,7 @@ export function migrateLegacy(
 ): MigrationResult {
   const dailySummaryTz = opts.dailySummaryTz ?? 'UTC';
   const targetVersion = opts.schemaVersion ?? SCHEMA_VERSION;
+  const previousVersion = db.pragma('user_version', { simple: true });
 
   const run = db.transaction((): MigrationResult => {
     // Step 1: idempotent base DDL (mirrors init_storage's executescript calls).
@@ -113,6 +114,27 @@ export function migrateLegacy(
     }
 
     const addedColumns: string[] = [];
+    for (const [table, columns] of [
+      ['gpu_quotas', ['daily_minutes','weekly_minutes']],
+      ['gpu_reservations', ['available_from','cancelled_at','observed_ms','used_ms']],
+    ] as const) {
+      const present = tableColumns(db, table);
+      for (const column of columns) {
+        if (present.has(column)) continue;
+        const suffix = column.endsWith('_ms') ? ' NOT NULL DEFAULT 0' : '';
+        db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} INTEGER${suffix}`);
+        addedColumns.push(`${table}.${column}`);
+      }
+    }
+    if (addedColumns.includes('gpu_reservations.available_from')) {
+      db.exec(`UPDATE gpu_reservations AS r SET available_from = COALESCE((
+        SELECT MAX(p.ends_at) FROM gpu_reservations p WHERE p.id < r.id AND p.host=r.host AND p.uuid=r.uuid
+          AND p.ends_at > r.starts_at AND p.starts_at < r.ends_at), r.starts_at)`);
+    }
+    if (!tableColumns(db, 'live_hourly').has('covered_ms')) {
+      db.exec('ALTER TABLE live_hourly ADD COLUMN covered_ms INTEGER');
+      addedColumns.push('live_hourly.covered_ms');
+    }
     let rebuiltDailySummary = false;
 
     // Step 2: host_metrics_history net/temperature columns (base.py:440).
@@ -266,7 +288,7 @@ export function migrateLegacy(
     db.pragma(`user_version = ${targetVersion}`);
 
     return {
-      changed: addedColumns.length > 0 || rebuiltDailySummary,
+      changed: (previousVersion !== 0 && previousVersion !== targetVersion) || addedColumns.length > 0 || rebuiltDailySummary,
       addedColumns,
       rebuiltDailySummary,
       userVersion: targetVersion,

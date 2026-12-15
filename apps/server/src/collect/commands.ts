@@ -1,7 +1,7 @@
 /**
  * Shell command templates for every collection stage.
  *
- * Byte-for-byte port of `servermanage/commands.py` (21 stages). The exact
+ * Based on `servermanage/commands.py` (21 stages). The exact
  * quoting / escaping matters: these strings are executed verbatim on the
  * remote host, so do not reformat them.
  */
@@ -32,6 +32,8 @@ export const STAGES = {
 /** Union of all collection stage identifiers (keys mirror the Python names). */
 export type Stage = keyof typeof STAGES;
 
+export const NVIDIA_SMI = 'nvidia-smi';
+
 /** Returns the shell command template for every collection stage. */
 export function buildCommandMap(): Record<Stage, string> {
   return {
@@ -53,8 +55,8 @@ export function buildCommandMap(): Record<Stage, string> {
     pid_user_map: "ps -eo pid=,user=,args=",
     docker_containers: "docker ps --no-trunc --format '{{.ID}}\t{{.Names}}'",
     docker_status: "docker ps --no-trunc --format '{{.Names}}\t{{.Image}}\t{{.State}}\t{{.Status}}'",
-    pid_container_map: "sh -c 'for proc in /proc/[0-9]*; do pid=${proc#/proc/}; [ -r \"$proc/cgroup\" ] || continue; line=$(grep -m1 -E \"/docker/[0-9a-f]{12,64}|docker-[0-9a-f]{12,64}\\\\.scope\" \"$proc/cgroup\" 2>/dev/null || true); [ -n \"$line\" ] || continue; printf \"%s\\t%s\\n\" \"$pid\" \"$line\"; done'",
-    gpu_summary: "nvidia-smi --query-gpu=index,name,utilization.gpu,temperature.gpu,memory.used,memory.total,uuid --format=csv,noheader,nounits",
-    gpu_processes: "nvidia-smi --query-compute-apps=gpu_uuid,pid,used_memory,process_name --format=csv,noheader,nounits",
+    pid_container_map: `printf '%s\\n' /proc/[0-9]*/cgroup | awk -F/ '{file=$0; while ((getline line < file) > 0) {if (line ~ /\\/docker\\/[0-9a-f]+|docker-[0-9a-f]+\\.scope/) {print $3 "\\t" line; break}} close(file)}'`,
+    gpu_summary: `${NVIDIA_SMI} --query-gpu=index,name,utilization.gpu,temperature.gpu,memory.used,memory.total,uuid --format=csv,noheader,nounits`,
+    gpu_processes: `${NVIDIA_SMI} --query-compute-apps=gpu_uuid,pid,used_memory,process_name --format=csv,noheader,nounits`,
   };
 }

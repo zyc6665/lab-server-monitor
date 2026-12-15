@@ -1,7 +1,7 @@
 /**
  * Fleet-level compute summary derived from the collected GPU snapshots.
  *
- * Ported 1:1 from the Python oracle `servermanage/compute.py` (P3 Task 9).
+ * Based on the Python oracle `servermanage/compute.py` (P3 Task 9).
  * Everything here is read-only: it only reshapes data that the regular polling
  * round already stored, so no extra SSH command is issued.
  *
@@ -10,7 +10,8 @@
  * models in `./types`.
  */
 
-import { roundHalfEven } from './types';
+import type { InventoryBatch } from '../storage/inventory';
+import { roundHalfEven, type GpuSummaryQuality } from './types';
 
 /** `servermanage/compute.py:12` — snapshots report MiB. */
 export const GB = 1024.0;
@@ -104,7 +105,7 @@ function toNumber(value: unknown): number | null {
     return null;
   }
   if (typeof value === 'number') {
-    return value;
+    return Number.isFinite(value) ? value : null;
   }
   if (typeof value === 'bigint') {
     return Number(value);
@@ -115,7 +116,7 @@ function toNumber(value: unknown): number | null {
       return null;
     }
     const parsed = Number(trimmed);
-    return Number.isNaN(parsed) ? null : parsed;
+    return Number.isFinite(parsed) ? parsed : null;
   }
   return null;
 }
@@ -131,16 +132,49 @@ function pyStrOrEmpty(value: unknown): string {
   return String(value);
 }
 
-/** `servermanage/compute.py:77-79` — `_gpu_rows`: only dict rows survive. */
-function gpuRows(metrics: unknown): Record<string, any>[] {
-  if (!isPlainObject(metrics)) {
-    return [];
+export interface ComputeGpu {
+  index: number | null;
+  name: string;
+  memory_total_mb: number | null;
+  memory_used_mb: number | null;
+  utilization_percent: number | null;
+  temperature_c: number | null;
+}
+
+function gpuRows(metrics: Record<string, unknown>, inventory: InventoryBatch | undefined, online: boolean): ComputeGpu[] {
+  const remaining = (inventory?.items ?? []).filter((item) => item.kind === 'gpu').map((item) => ({
+    name: item.name,
+    memory_total_mb: toNumber(item.detail?.match(/(\d+)\s*MiB/i)?.[1]),
+  }));
+  const installedCount = remaining.length;
+  const rows = Array.isArray(metrics.gpu_summary) ? metrics.gpu_summary.filter(isPlainObject) : [];
+  if (!online && installedCount > 0) rows.length = 0;
+  const cards: ComputeGpu[] = rows.map((row) => {
+    const name = pyStrOrEmpty(row.name);
+    const total = toNumber(row.memory_total_mb);
+    const spec = specFor(name);
+    let match = remaining.findIndex((item) => item.name === name && item.memory_total_mb === total);
+    if (match < 0) match = remaining.findIndex((item) => item.name === name);
+    if (match < 0 && spec !== UNKNOWN_SPEC) match = remaining.findIndex((item) => specFor(item.name) === spec);
+    const installed = match < 0 ? undefined : remaining.splice(match, 1)[0];
+    return {
+      index: toNumber(row.index),
+      name,
+      memory_total_mb: total ?? installed?.memory_total_mb ?? null,
+      memory_used_mb: online ? toNumber(row.memory_used_mb) : null,
+      utilization_percent: online ? toNumber(row.utilization_percent) : null,
+      temperature_c: online ? toNumber(row.temperature_c) : null,
+    };
+  });
+  const missing = installedCount - rows.length;
+  for (const device of remaining.slice(0, Math.max(0, missing))) {
+    cards.push({ ...device, index: null, memory_used_mb: null, utilization_percent: null, temperature_c: null });
   }
-  const rows = metrics.gpu_summary;
-  if (!Array.isArray(rows)) {
-    return [];
-  }
-  return rows.filter(isPlainObject);
+  return cards;
+}
+
+function addMeasured(sum: number | null, value: number | null): number | null {
+  return sum === null || value === null ? null : sum + value;
 }
 
 // ---------------------------------------------------------------------------
@@ -153,7 +187,7 @@ export interface ComputeHostModelSummary {
   tier: string;
   cards: number;
   vram_mb: number;
-  used_mb: number;
+  used_mb: number | null;
 }
 
 /** One row of `summary.hosts` / `summary.idle_hosts`. */
@@ -162,10 +196,14 @@ export interface ComputeHostSummary {
   address: string;
   group: string;
   cards: number;
+  valid_cards: number;
+  gpus: ComputeGpu[];
+  inventory_at: string | null;
+  quality: GpuSummaryQuality | 'offline' | 'missing';
   vram_gb: number;
-  used_gb: number;
-  vram_pct: number;
-  util_avg: number;
+  used_gb: number | null;
+  vram_pct: number | null;
+  util_avg: number | null;
   tflops: number;
   collected_at: string;
   models: ComputeHostModelSummary[];
@@ -180,7 +218,7 @@ export interface ComputeModelSummary {
   tier_label: string;
   cards: number;
   vram_gb: number;
-  used_gb: number;
+  used_gb: number | null;
   tflops: number;
   bandwidth_gbs: number;
   hosts: string[];
@@ -203,10 +241,10 @@ export interface ComputeUserSummary {
 export interface ComputeTotals {
   cards: number;
   vram_gb: number;
-  used_gb: number;
+  used_gb: number | null;
   tflops: number;
-  free_gb: number;
-  vram_pct: number;
+  free_gb: number | null;
+  vram_pct: number | null;
   pf16: number;
   bandwidth_gbs: number;
 }
@@ -230,14 +268,7 @@ export interface ComputeServerLabel {
 
 export interface BuildComputeSummaryOptions {
   servers?: ReadonlyArray<ComputeServerLabel>;
-}
-
-interface HostModelBucket {
-  label: string;
-  tier: string;
-  cards: number;
-  vram_mb: number;
-  used_mb: number;
+  inventory?: ReadonlyMap<string, InventoryBatch>;
 }
 
 interface FleetModelBucket {
@@ -247,7 +278,7 @@ interface FleetModelBucket {
   tier_label: string;
   cards: number;
   vram_mb: number;
-  used_mb: number;
+  used_mb: number | null;
   tflops: number;
   bandwidth_gbs: number;
   hosts: string[];
@@ -265,7 +296,7 @@ interface UserBucket {
 
 const NOTES = [
   '算力为厂商公布的 FP16/BF16 密集（非稀疏）理论峰值，实际利用率通常 35%–55%。',
-  '显存与利用率取自最近一次轮询快照，不是实时读数。',
+  '硬件容量由最近的资产盘点补全。显存占用与利用率来自最近一次巡检，缺测的主机不列为空闲。',
   'K80/P100/T4 等无 Tensor Core 或老架构卡不建议计入训练算力。',
 ];
 
@@ -295,33 +326,39 @@ export function buildComputeSummary(
   const models = new Map<string, FleetModelBucket>();
   const users = new Map<string, UserBucket>();
 
-  for (const snapshot of snapshots) {
-    const name = pyStrOrEmpty(snapshot.host_name);
-    const metrics = isPlainObject(snapshot.metrics) ? snapshot.metrics : {};
-    const gpus = gpuRows(metrics);
+  const byName = new Map(snapshots.map((snapshot) => [pyStrOrEmpty(snapshot.host_name), snapshot]));
+  const names = new Set([...byName.keys(), ...(opts.inventory?.keys() ?? [])]);
+  for (const name of names) {
+    const snapshot = byName.get(name);
+    const metrics = isPlainObject(snapshot?.metrics) ? snapshot.metrics : {};
+    const inventory = opts.inventory?.get(name);
+    const online = snapshot !== undefined && snapshot.success !== false;
+    const gpus = gpuRows(metrics, inventory, online);
     if (gpus.length === 0) {
       continue;
     }
 
     let cards = 0;
     let vramMb = 0.0;
-    let usedMb = 0.0;
+    let usedMb: number | null = 0.0;
+    let validCards = 0;
     const util: number[] = [];
     let tflops = 0.0;
-    const perModel = new Map<string, HostModelBucket>();
+    const perModel = new Map<string, ComputeHostModelSummary>();
 
     for (const gpu of gpus) {
-      const spec = specFor(gpu.name as string | null | undefined);
-      const total = toNumber(gpu.memory_total_mb) ?? 0.0;
-      const used = toNumber(gpu.memory_used_mb) ?? 0.0;
-      const percent = toNumber(gpu.utilization_percent);
+      const spec = specFor(gpu.name);
+      const total = gpu.memory_total_mb ?? 0.0;
+      const used = gpu.memory_used_mb;
+      const percent = gpu.utilization_percent;
 
       cards += 1;
       vramMb += total;
-      usedMb += used;
+      usedMb = addMeasured(usedMb, used);
       tflops += spec.tflops;
       if (percent !== null) {
         util.push(percent);
+        if (used !== null && total > 0) validCards += 1;
       }
 
       let bucket = perModel.get(spec.key);
@@ -331,7 +368,7 @@ export function buildComputeSummary(
       }
       bucket.cards += 1;
       bucket.vram_mb += total;
-      bucket.used_mb += used;
+      bucket.used_mb = addMeasured(bucket.used_mb, used);
 
       let fleetBucket = models.get(spec.key);
       if (!fleetBucket) {
@@ -351,7 +388,7 @@ export function buildComputeSummary(
       }
       fleetBucket.cards += 1;
       fleetBucket.vram_mb += total;
-      fleetBucket.used_mb += used;
+      fleetBucket.used_mb = addMeasured(fleetBucket.used_mb, used);
       fleetBucket.tflops += spec.tflops;
       fleetBucket.bandwidth_gbs += spec.bandwidthGbs;
       if (!fleetBucket.hosts.includes(name)) {
@@ -359,7 +396,7 @@ export function buildComputeSummary(
       }
     }
 
-    const processes = Array.isArray(metrics.gpu_processes) ? metrics.gpu_processes : [];
+    const processes = online && Array.isArray(metrics.gpu_processes) ? metrics.gpu_processes : [];
     for (const rawProc of processes) {
       if (!isPlainObject(rawProc)) {
         continue;
@@ -391,8 +428,15 @@ export function buildComputeSummary(
       }
     }
 
-    const utilAvg = util.length > 0 ? roundHalfEven(util.reduce((a, b) => a + b, 0) / util.length, 1) : 0.0;
-    const vramPct = vramMb ? roundHalfEven((usedMb / vramMb) * 100, 1) : 0.0;
+    const utilAvg = util.length > 0 ? roundHalfEven(util.reduce((sum, value) => sum + value, 0) / util.length, 1) : null;
+    const vramPct = usedMb !== null && gpus.every((gpu) => (gpu.memory_total_mb ?? 0) > 0)
+      ? roundHalfEven((usedMb / vramMb) * 100, 1) : null;
+    let quality: ComputeHostSummary['quality'] = metrics.gpu_summary_quality ?? 'ok';
+    if (!snapshot) quality = 'missing';
+    else if (!online) quality = 'offline';
+    else if (quality === 'ok' && validCards < cards) {
+      quality = Array.isArray(metrics.gpu_summary) && metrics.gpu_summary.length > 0 ? 'partial' : 'missing';
+    }
     const info: { address?: string; group?: string } = labels.get(name) ?? {};
 
     hosts.push({
@@ -400,21 +444,27 @@ export function buildComputeSummary(
       address: info.address ?? '',
       group: info.group ?? '未分组',
       cards,
+      valid_cards: validCards,
+      gpus,
+      quality,
+      inventory_at: inventory?.collected_at ?? null,
       vram_gb: roundHalfEven(vramMb / GB, 1),
-      used_gb: roundHalfEven(usedMb / GB, 1),
+      used_gb: usedMb === null ? null : roundHalfEven(usedMb / GB, 1),
       vram_pct: vramPct,
       util_avg: utilAvg,
       tflops: roundHalfEven(tflops, 1),
-      collected_at: pyStrOrEmpty(snapshot.collected_at),
+      collected_at: pyStrOrEmpty(snapshot?.collected_at),
       models: [...perModel.values()].sort((a, b) => b.cards - a.cards),
-      idle: utilAvg <= 5.0 && vramPct < 10.0,
+      idle: quality === 'ok' && validCards === cards && utilAvg !== null && utilAvg <= 5.0 && vramPct !== null && vramPct < 10.0,
     });
   }
 
   hosts.sort((a, b) => b.tflops - a.tflops || compareStrings(a.name, b.name));
 
   const totalsVramGb = roundHalfEven(hosts.reduce((sum, item) => sum + item.vram_gb, 0), 1);
-  const totalsUsedGb = roundHalfEven(hosts.reduce((sum, item) => sum + item.used_gb, 0), 1);
+  const usedGb = hosts.reduce<number | null>((sum, item) => addMeasured(sum, item.used_gb), 0);
+  const totalsUsedGb = usedGb === null ? null : roundHalfEven(usedGb, 1);
+  const memoryComplete = hosts.every((item) => item.vram_pct !== null);
   const totalsTflops = roundHalfEven(hosts.reduce((sum, item) => sum + item.tflops, 0), 1);
 
   const totals: ComputeTotals = {
@@ -422,8 +472,9 @@ export function buildComputeSummary(
     vram_gb: totalsVramGb,
     used_gb: totalsUsedGb,
     tflops: totalsTflops,
-    free_gb: roundHalfEven(totalsVramGb - totalsUsedGb, 1),
-    vram_pct: totalsVramGb ? roundHalfEven((totalsUsedGb / totalsVramGb) * 100, 1) : 0.0,
+    free_gb: memoryComplete && totalsUsedGb !== null ? roundHalfEven(totalsVramGb - totalsUsedGb, 1) : null,
+    vram_pct: !memoryComplete || totalsUsedGb === null ? null
+      : totalsVramGb ? roundHalfEven((totalsUsedGb / totalsVramGb) * 100, 1) : 0.0,
     pf16: roundHalfEven(totalsTflops / 1000, 2),
     bandwidth_gbs: [...models.values()].reduce((sum, item) => sum + item.bandwidth_gbs, 0),
   };
@@ -450,7 +501,7 @@ export function buildComputeSummary(
       tier_label: item.tier_label,
       cards: item.cards,
       vram_gb: vramGb,
-      used_gb: roundHalfEven(item.used_mb / GB, 1),
+      used_gb: item.used_mb === null ? null : roundHalfEven(item.used_mb / GB, 1),
       tflops: roundHalfEven(item.tflops, 1),
       bandwidth_gbs: item.bandwidth_gbs,
       hosts: item.hosts,

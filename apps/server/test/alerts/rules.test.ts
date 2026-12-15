@@ -240,6 +240,11 @@ describe('evaluateSystemAlerts', () => {
     ).toEqual([]);
   });
 
+  it('does not compare partial GPU memory totals to the host threshold', () => {
+    const partial = metrics({ gpuSummary: [gpu(100, 100), { ...gpu(100, 100), memoryTotalMb: null }] });
+    expect(evaluateSystemAlerts('gpu-01', partial, thresholds())).toEqual([]);
+  });
+
   it('fires a single disk warning from diskPercent, with exact message', () => {
     const m = metrics({ cpuUsagePercent: 10, memory: memory(100, 10) });
     const events = evaluateSystemAlerts('gpu-01', m, thresholds(), {

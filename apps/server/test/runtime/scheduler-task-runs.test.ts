@@ -8,7 +8,7 @@ import {
 } from '../../src/runtime/scheduler';
 import { openDatabase } from '../../src/storage/db';
 import { initSchema } from '../../src/storage/schema';
-import { listTaskRuns, listTaskRunsForTask } from '../../src/storage/task-runs';
+import { listTaskRuns, listTaskRunsForTask, recordTaskRunStart, closeInterruptedRuns } from '../../src/storage/task-runs';
 import { getTaskState } from '../../src/storage/tasks';
 
 const STRICT_ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}\+00:00$/;
@@ -29,6 +29,15 @@ afterEach(() => {
     db.close();
     db = null;
   }
+});
+
+it('marks abandoned runs at startup without inventing a duration or advancing the schedule', () => {
+  db = open();
+  recordTaskRunStart(db, { task: 'user-scan', trigger: 'schedule' });
+  expect(closeInterruptedRuns(db)).toBe(1);
+  expect(closeInterruptedRuns(db)).toBe(0);
+  expect(listTaskRuns(db)[0]).toMatchObject({ status: 'error', duration_ms: null, error: expect.stringContaining('中断') });
+  expect(getTaskState(db, 'user-scan')).toBeNull();
 });
 
 function makeScheduler(

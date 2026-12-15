@@ -7,15 +7,17 @@
  * records (task runs and alerts stay in SQLite).
  */
 import type { Response } from 'express';
+import { LiveWindow } from './telemetry';
 
 /** One event written to every SSE subscriber. */
 export interface ServerEvent {
-  type: 'ready' | 'task' | 'collection' | 'alert' | 'event';
+  type: 'ready' | 'task' | 'collection' | 'alert' | 'event' | 'telemetry';
   [key: string]: unknown;
 }
 
 /** Minimal publisher interface used by the scheduler and wiring. */
 export interface EventBusLike {
+  live?: LiveWindow;
   publish(event: ServerEvent): void;
 }
 
@@ -30,6 +32,9 @@ export interface EventBusOptions {
 interface Client {
   res: Response;
   cleanup: () => void;
+  filter?: (event: ServerEvent) => ServerEvent | null;
+  blocked: boolean;
+  pending: Map<string, ServerEvent>;
 }
 
 /**
@@ -40,6 +45,7 @@ interface Client {
  * connected, so an idle server never keeps the process alive.
  */
 export class EventBus {
+  readonly live = new LiveWindow();
   private readonly clients = new Map<number, Client>();
   private readonly maxClients: number;
   private readonly heartbeatMs: number;
@@ -68,7 +74,7 @@ export class EventBus {
    * SSE headers and the initial `ready` event. The returned function is
    * idempotent and also wired to the response's `close` event.
    */
-  subscribe(res: Response): () => void {
+  subscribe(res: Response, filter?: Client['filter']): () => void {
     res.status(200);
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -86,7 +92,16 @@ export class EventBus {
         this.stopHeartbeat();
       }
     };
-    this.clients.set(id, { res, cleanup });
+    const client: Client = { res, cleanup, filter, blocked: false, pending: new Map() };
+    this.clients.set(id, client);
+    res.on?.('drain', () => {
+      client.blocked = false;
+      for (const [key, event] of client.pending) {
+        if (closed || client.blocked) break;
+        client.pending.delete(key);
+        this.send(client, event);
+      }
+    });
     this.startHeartbeat();
     res.on?.('close', cleanup);
     res.write('retry: 5000\n\n');
@@ -97,18 +112,23 @@ export class EventBus {
   /** Publish one event to every connected client. */
   publish(event: ServerEvent): void {
     if (this.clients.size === 0) return;
-    const payload = `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
-    for (const client of this.clients.values()) {
-      try {
-        client.res.write(payload);
-      } catch {
-        client.cleanup();
-        try {
-          client.res.end();
-        } catch {
-          // already closed
-        }
+    for (const client of this.clients.values()) this.send(client, event);
+  }
+
+  private send(client: Client, event: ServerEvent): void {
+    if (!client.filter && event.type === 'telemetry') return;
+    try {
+      if (client.blocked) {
+        const host = (event.sample as { host?: string } | undefined)?.host ?? '';
+        client.pending.set(`${event.type}:${host}`, event);
+        if (client.pending.size > 256) throw new Error('Slow event subscriber');
+        return;
       }
+      const output = client.filter ? client.filter(event) : event;
+      if (output) client.blocked = !client.res.write(`event: ${output.type}\ndata: ${JSON.stringify(output)}\n\n`);
+    } catch {
+      client.cleanup();
+      client.res.end();
     }
   }
 
@@ -131,7 +151,7 @@ export class EventBus {
     this.heartbeat = setInterval(() => {
       for (const client of this.clients.values()) {
         try {
-          client.res.write(': ping\n\n');
+          if (!client.blocked) client.res.write(': ping\n\n');
         } catch {
           client.cleanup();
         }

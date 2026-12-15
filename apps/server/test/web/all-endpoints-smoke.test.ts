@@ -91,6 +91,7 @@ describe("all GET endpoints smoke (seed DB)", () => {
       "api_change_password",
       "terminal_page",
       "api_events",
+      "api_my_events",
     ]);
     const problems: string[] = [];
     for (const [name, tpl] of Object.entries(ENDPOINTS)) {

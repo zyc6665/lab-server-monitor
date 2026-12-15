@@ -26,7 +26,6 @@ import { buildServers, hasStoredHosts, type HostRunner, type HostRunnerResult } 
 import { loadEffectiveSettings } from '../config/service';
 import { hostToSshConnectConfig } from '../collect/collectors';
 import { collectContainerStats } from '../collect/container-stats';
-import { buildComputeSummary } from '../collect/compute';
 import { createUsersAdminApi, createUsersExecuteRunner } from '../users/execute-service';
 import {
   probeHost,
@@ -40,12 +39,11 @@ import { coerceHostCheckConfig, runHostChecks, type CheckRunner } from '../runti
 import { collectHostsDetailed } from '../runtime/wiring';
 import { getCollectionStatusRegistry, getCollectionDurations } from '../runtime/collection-status';
 import { createEventBus, type EventBus } from '../runtime/event-bus';
-import { getAllHostSnapshots } from '../storage/hosts';
 import { taskRunStats } from '../storage/task-runs';
 import { getQueryMetrics } from '../storage/query-metrics';
 import { recordSshSessionEnd, recordSshSessionStart } from '../storage/runtime';
 import { getAllUserScanStates } from '../storage/users';
-import { runUserScan, type ScanSummary } from '../users/collection';
+import { runUserScan, userScanStatus } from '../users/collection';
 import { createWebApp } from './app';
 import { SshTerminalManager } from '../ssh/session-manager';
 import { registerAuthRoutes, type AuthRouteDeps } from './routes/auth';
@@ -59,7 +57,7 @@ import { registerSettingsRoutes, type SettingsRouteDeps } from './routes/setting
 import { registerAlertsRoutes, type AlertsRouteDeps } from './routes/alerts';
 import { registerUsersRoutes, type UsersRouteDeps, type UsersMonitorService } from './routes/users';
 import { registerSystemRoutes, type SystemRouteDeps } from './routes/system';
-import { registerPagesRoutes, type PagesRouteDeps } from './routes/pages';
+import { defaultBuildComputeSummary, registerPagesRoutes, type PagesRouteDeps } from './routes/pages';
 import { registerDiskHealthRoutes, type DiskHealthRouteDeps } from './routes/disk-health';
 import { registerSshTerminalRoutes, type SshTerminalRouteDeps } from './routes/ssh-terminal';
 import { registerTasksRoutes, type TasksRouteDeps } from './routes/tasks';
@@ -314,36 +312,6 @@ function createCheckRunner(db: SqliteDatabase, host: HostConfig): CheckRunner {
   };
 }
 
-/** `pages.buildComputeSummary` — the migrated compute module over live snapshots. */
-function createComputeSummaryBuilder(): (db: SqliteDatabase, config: AppConfig) => unknown {
-  return (db: SqliteDatabase, config: AppConfig): unknown =>
-    buildComputeSummary(getAllHostSnapshots(db), {
-      servers: config.servers.map((server) => ({
-        name: server.name,
-        address: server.host,
-        group: server.group,
-      })),
-    });
-}
-
-/** Per-database in-flight user scan state (shared across route requests). */
-interface UsersMonitorState {
-  running: boolean;
-  status: ScanSummary | null;
-  promise: Promise<unknown> | null;
-}
-
-const usersMonitorStates = new WeakMap<object, UsersMonitorState>();
-
-function getUsersMonitorState(db: object): UsersMonitorState {
-  let state = usersMonitorStates.get(db);
-  if (!state) {
-    state = { running: false, status: null, promise: null };
-    usersMonitorStates.set(db, state);
-  }
-  return state;
-}
-
 /** ScanSummary-compatible snapshot derived from persisted `user_scan_state` rows. */
 function persistedUserScanStatus(db: SqliteDatabase): Record<string, unknown> {
   const states = getAllUserScanStates(db);
@@ -385,36 +353,16 @@ function persistedUserScanStatus(db: SqliteDatabase): Record<string, unknown> {
  * ScanSummary-compatible snapshot derived from `storage/users` scan state.
  */
 function createUsersMonitorService(db: SqliteDatabase, config: AppConfig): UsersMonitorService {
-  const state = getUsersMonitorState(db);
-
   return {
     refresh_users: async (options?: { force_usage?: boolean }) => {
-      if (state.running) {
+      if (userScanStatus(db)?.running) {
         return { ok: true, started: false, reason: 'already_running' };
       }
-      state.running = true;
       const forceUsage = options?.force_usage === true;
-      state.promise = (async () => {
-        try {
-          state.status = await runUserScan({ db, config, forceUsage });
-        } catch (error) {
-          state.status = null;
-          console.error('用户扫描失败', error);
-        } finally {
-          state.running = false;
-        }
-      })();
+      void runUserScan({ db, config, forceUsage }).catch(error => console.error('用户扫描失败', error));
       return { ok: true, started: true };
     },
-    user_scan_status: () => {
-      if (state.running) {
-        return { ...(state.status ?? {}), running: true };
-      }
-      if (state.status) {
-        return { ...state.status, running: false };
-      }
-      return persistedUserScanStatus(db);
-    },
+    user_scan_status: () => userScanStatus(db) ?? persistedUserScanStatus(db),
   };
 }
 
@@ -477,7 +425,7 @@ export function buildDefaultDeps(db: SqliteDatabase, config: AppConfig): Composi
       }),
     },
     pages: {
-      buildComputeSummary: createComputeSummaryBuilder(),
+      buildComputeSummary: defaultBuildComputeSummary,
     },
     sshTerminal: createSshTerminalDeps(db),
   };
@@ -586,7 +534,7 @@ export function createServerApp(opts: CreateServerAppOptions): Express {
         appVersion,
       });
       registerSystemRoutes(app, { ...overrides.system, db, config, appVersion });
-      registerEventsRoutes(app, { bus: eventBus });
+      registerEventsRoutes(app, { bus: eventBus, db });
       registerPagesRoutes(app, {
         ...defaults.pages,
         ...overrides.pages,

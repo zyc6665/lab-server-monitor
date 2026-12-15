@@ -35,8 +35,6 @@
  *   (it is done in `servermanage/app.py:run_status_once`). Per the Task 6
  *   brief it is folded into {@link AlertEngine.process} using the shared
  *   {@link StreakTracker} (Task 4), before the `_should_skip` gate.
- * - The alert table has no `resolved_at` column (neither does Python's
- *   storage layer), so {@link AlertEngine.resolve} only flips `status`.
  */
 import type { Database as SqliteDatabase } from 'better-sqlite3';
 
@@ -52,16 +50,19 @@ import {
 } from './streak';
 import type { SilenceRegistry } from './silence';
 import {
-  findLatestAlert,
+  findOpenIncident,
   insertAlert,
   listOpenAlertsForHost,
-  updateAlert,
+  observeIncident,
+  recordNotification,
+  resolveAlert,
   type AlertRow,
 } from '../storage/alerts';
-import { clearDeliveryRetry, recordDeliveryFailure } from '../storage/alert-delivery';
+import { DELIVERY_RETRY_BASE_SECONDS, DELIVERY_RETRY_MAX_SECONDS, recordDeliveryFailure } from '../storage/alert-delivery';
 import { buildMessage, sendReport, type SendReportOptions, type SmtpConfig } from './mailer';
 import {
   sendWebhook,
+  webhookConfigured,
   type FetchLike,
   type SendWebhookOptions,
   type WebhookConfig,
@@ -150,9 +151,7 @@ export interface DispatchHooks {
 /** Derives a best-effort destination label for a channel from the config. */
 function channelTarget(name: string, config: AlertsConfig): string | null {
   if (name === 'webhook') {
-    const webhook = config.webhook;
-    const url = webhook?.url ?? webhook?.urlEnv ?? webhook?.url_env;
-    return typeof url === 'string' && url ? url : null;
+    return config.webhook?.type || 'webhook';
   }
   return null;
 }
@@ -485,17 +484,19 @@ export function createNotifierFromTask5(options: Task5NotifierOptions = {}): Not
       sendDesktopNotification(_alert_subject(event), _alert_text_body(event), {
         bridge: bridge ?? null,
       }),
-    webhook: (event, config) => {
+    webhook: async (event, config) => {
       const webhook = config.webhook;
-      if (!webhook) {
+      if (!webhook || !webhookConfigured(webhook)) {
         return false;
       }
-      return sendWebhook(
+      const accepted = await sendWebhook(
         webhook.type ?? '',
         event,
         webhook,
         options.webhookSendOptions ?? {},
       );
+      if (!accepted) throw new Error('Webhook 请求未成功，请检查网络与接收端状态');
+      return true;
     },
   };
   if (smtp) {
@@ -566,8 +567,7 @@ export interface ResolveMissingOptions {
  *   it was last notified. Reads the DB, so it survives a restart.
  * - **Error-increase bypass** — a fingerprint / reason containing
  *   `error_increase` always notifies, even inside the cooldown window.
- * - **Persistence** — every notification inserts an `active` row, records the
- *   channels that accepted it, and lets {@link resolve} close the condition.
+ * - **Persistence** — observations and dispatches share an incident until resolution.
  * - **Graceful degradation** — DB / notifier failures are swallowed so a broken
  *   dependency never aborts the polling cycle.
  *
@@ -586,6 +586,8 @@ export class AlertEngine {
   private readonly hostGroups: HostGroupSource | null;
   private readonly perHostRules: PerHostRules | null;
   private readonly recordSilenced: boolean;
+  private readonly clearStreaks = new Map<number, number>();
+  private readonly dispatching = new Set<number>();
   /** Per-host fingerprints observed on the previous cycle (for absent detection). */
   private readonly streakSeen = new Map<string, Set<string>>();
 
@@ -626,9 +628,7 @@ export class AlertEngine {
         this._persist_suppressed(event, now, match.reason ?? '维护窗口');
       }
     }
-    const candidates = this._gate_by_streak(afterSilence).filter(
-      (event) => !this._should_skip(event, now),
-    );
+    const candidates = this._gate_by_streak(afterSilence);
 
     if (candidates.length === 0) {
       return [];
@@ -649,7 +649,7 @@ export class AlertEngine {
         continue;
       }
       const channels = await this._dispatch(event, alertId);
-      this._record_channels(alertId, channels);
+      this._record_channels(alertId, channels, event, now);
       if (channels.length > 0) {
         notified.push(event);
       }
@@ -671,17 +671,8 @@ export class AlertEngine {
 
     const notified: AlertEvent[] = [];
     for (const group of groups.values()) {
-      if (group.length === 1) {
-        const event = group[0];
-        const alertId = this._persist(event, now);
-        if (alertId === null) {
-          continue;
-        }
-        const channels = await this._dispatch(event, alertId);
-        this._record_channels(alertId, channels);
-        if (channels.length > 0) {
-          notified.push(event);
-        }
+      if (group.length === 1 || !this.notifier.dispatchBatch) {
+        notified.push(...await this._process_individually(group, now));
         continue;
       }
 
@@ -702,7 +693,7 @@ export class AlertEngine {
         persisted.map((item) => item.alertId),
       );
       for (const item of persisted) {
-        this._record_channels(item.alertId, channels);
+        this._record_channels(item.alertId, channels, item.event, now);
       }
       if (channels.length > 0) {
         notified.push(...batchEvents);
@@ -730,26 +721,26 @@ export class AlertEngine {
       return [];
     }
 
-    let closedConditions = 0;
+    const closedConditions: number[] = [];
     for (const row of rows) {
       if (row.host_name !== host_name || row.category !== category) {
         continue;
       }
       const isRecovery = String(row.fingerprint ?? '').startsWith('recovery:');
       try {
-        updateAlert(this.db, row.id, { status: 'resolved' });
-        if (!isRecovery) {
-          closedConditions += 1;
+        this.clearStreaks.delete(row.id);
+        if (resolveAlert(this.db, row.id, { now: this.clock() }) && !isRecovery) {
+          closedConditions.push(row.id);
         }
       } catch {
         // Graceful degradation: log-and-continue in Python; swallow here.
       }
     }
 
-    if (closedConditions === 0) {
+    if (closedConditions.length === 0) {
       return [];
     }
-    return this._emit_recovery([[host_name, category]], options.notify ?? NOTIFY_DEFAULT);
+    return this._emit_recovery([[host_name, category, closedConditions]], options.notify ?? NOTIFY_DEFAULT);
   }
 
   /**
@@ -776,7 +767,8 @@ export class AlertEngine {
       return [];
     }
 
-    const closedCategories: string[] = [];
+    const closedCategories = new Map<string, number[]>();
+    const periods = effectivePeriods(host_name, this.perHostRules, this.config.consecutive_periods);
     for (const row of rows) {
       if (row.host_name !== host_name) {
         continue;
@@ -789,11 +781,18 @@ export class AlertEngine {
         continue;
       }
       if (row.fingerprint !== null && remaining.has(String(row.fingerprint))) {
+        this.clearStreaks.delete(row.id);
         continue;
       }
+      const clear = (this.clearStreaks.get(row.id) ?? 0) + 1;
+      if (clear < periods) {
+        this.clearStreaks.set(row.id, clear);
+        continue;
+      }
+      this.clearStreaks.delete(row.id);
       const isRecovery = fingerprint.startsWith('recovery:');
       try {
-        updateAlert(this.db, row.id, { status: 'resolved' });
+        if (!resolveAlert(this.db, row.id, { now: this.clock() })) continue;
       } catch {
         continue;
       }
@@ -802,16 +801,18 @@ export class AlertEngine {
         continue;
       }
       const rowCategory = row.category;
-      if (typeof rowCategory === 'string' && !closedCategories.includes(rowCategory)) {
-        closedCategories.push(rowCategory);
+      if (typeof rowCategory === 'string') {
+        const ids = closedCategories.get(rowCategory) ?? [];
+        ids.push(row.id);
+        closedCategories.set(rowCategory, ids);
       }
     }
 
-    if (closedCategories.length === 0) {
+    if (closedCategories.size === 0) {
       return [];
     }
     return this._emit_recovery(
-      closedCategories.map((value) => [host_name, value] as [string, string]),
+      [...closedCategories].map(([value, ids]) => [host_name, value, ids]),
       options.notify ?? NOTIFY_DEFAULT,
     );
   }
@@ -869,15 +870,22 @@ export class AlertEngine {
    * events regardless of whether they were dispatched.
    */
   async _emit_recovery(
-    keys: Array<[string, string]>,
+    keys: Array<[string, string, number[]]>,
     notify: NotifyOption,
   ): Promise<AlertEvent[]> {
     const events = keys.map(([hostName, category]) => recoveryEvent(hostName, category));
     if (
-      this._should_notify_recovery(notify) &&
+      this.config.enabled && this._should_notify_recovery(notify) &&
       Boolean(this.config.notify_on_recovery ?? true)
     ) {
-      await this.process(events);
+      const now = this.clock();
+      for (const [index, event] of events.entries()) {
+        if (this._is_silenced(event, now)) continue;
+        const channels = await this._dispatch(event);
+        for (const alertId of keys[index][2]) {
+          recordNotification(this.db, alertId, 'recovery', channels, event.severity, now);
+        }
+      }
     }
     return events;
   }
@@ -971,14 +979,14 @@ export class AlertEngine {
    * - An `active` row follows cooldown + un-notified-retry semantics; an
    *   `active` row with no `notified_channels` is retried (no cooldown consumed).
    */
-  _should_skip(event: AlertEvent, now: Date): boolean {
+  _should_skip(event: AlertEvent, now: Date, previous?: AlertRow | null): boolean {
     if (_has_error_increase(event)) {
       return false;
     }
 
     let latest: AlertRow | null;
     try {
-      latest = findLatestAlert(this.db, event.fingerprint);
+      latest = previous === undefined ? findOpenIncident(this.db, event) : previous;
     } catch {
       // Cannot prove a duplicate: let it through rather than drop it.
       return false;
@@ -995,12 +1003,15 @@ export class AlertEngine {
       return false;
     }
 
-    // A previous attempt that no channel accepted must be retried.
     if (!latest.notified_channels) {
-      return false;
+      if (this.db.prepare('SELECT 1 FROM alert_delivery_retries WHERE alert_id = ? LIMIT 1').get(latest.id)) return true;
+      const lastAttempt = _parse_iso(latest.last_attempt_at);
+      const exponent = Math.min(16, Math.max(0, (latest.notification_attempts ?? 0) - 1));
+      const delay = Math.min(DELIVERY_RETRY_MAX_SECONDS, DELIVERY_RETRY_BASE_SECONDS * 2 ** exponent);
+      return lastAttempt !== null && now.getTime() - lastAttempt.getTime() < delay * 1000;
     }
 
-    const createdAt = _parse_iso(latest.created_at);
+    const createdAt = _parse_iso(latest.last_notified_at ?? latest.created_at);
     if (createdAt === null) {
       return false;
     }
@@ -1022,20 +1033,11 @@ export class AlertEngine {
     return false;
   }
 
-  /** `_persist`: insert an `active` row at `now`; DB errors -> `null`. */
   private _persist(event: AlertEvent, now: Date): number | null {
     try {
-      return insertAlert(
+      const observation = observeIncident(
         this.db,
-        {
-          host_name: event.host_name,
-          category: event.category,
-          severity: event.severity,
-          title: event.title,
-          message: event.message,
-          fingerprint: event.fingerprint,
-          reasons: event.reasons,
-        },
+        event,
         {
           createdAt: now,
           slaDueAt: this._sla_due(event, now),
@@ -1045,6 +1047,10 @@ export class AlertEngine {
               : null,
         },
       );
+      this.clearStreaks.delete(observation.id);
+      if (this.dispatching.has(observation.id) || this._should_skip(event, now, observation.previous)) return null;
+      this.dispatching.add(observation.id);
+      return observation.id;
     } catch {
       return null;
     }
@@ -1099,27 +1105,9 @@ export class AlertEngine {
         this.config,
         this._failureHook(alertId === null ? [] : [alertId]),
       );
-      const accepted = Array.isArray(channels) ? [...channels] : [];
-      if (alertId !== null) {
-        this._clearDelivered([alertId], accepted);
-      }
-      return accepted;
+      return Array.isArray(channels) ? [...channels] : [];
     } catch {
       return [];
-    }
-  }
-
-  /** Drops pending retries for channels that finally accepted the alert. */
-  private _clearDelivered(alertIds: readonly number[], channels: readonly string[]): void {
-    if (alertIds.length === 0 || channels.length === 0) return;
-    for (const alertId of alertIds) {
-      for (const channel of channels) {
-        try {
-          clearDeliveryRetry(this.db, alertId, channel);
-        } catch {
-          // Retry queue is optional on older/minimal schemas.
-        }
-      }
     }
   }
 
@@ -1143,9 +1131,7 @@ export class AlertEngine {
     if (typeof batch === 'function') {
       try {
         const channels = await batch.call(this.notifier, events, this.config, hooks);
-        const accepted = Array.isArray(channels) ? [...channels] : [];
-        this._clearDelivered(alertIds, accepted);
-        return accepted;
+        return Array.isArray(channels) ? [...channels] : [];
       } catch {
         return [];
       }
@@ -1195,18 +1181,20 @@ export class AlertEngine {
         channel: failure.channel,
         target: failure.target ?? null,
         error: failure.error,
-      });
+      }, { at: this.clock() });
     } catch {
       // Visibility is best-effort; never break the polling cycle.
     }
   }
 
   /** `_record_channels`: write the comma-joined accepted channels back. */
-  private _record_channels(alertId: number, channels: string[]): void {
+  private _record_channels(alertId: number, channels: string[], event: AlertEvent, now: Date): void {
     try {
-      updateAlert(this.db, alertId, { notifiedChannels: channels.join(',') });
+      recordNotification(this.db, alertId, 'notification', channels, event.severity, now);
     } catch {
       // Graceful degradation.
+    } finally {
+      this.dispatching.delete(alertId);
     }
   }
 
@@ -1223,7 +1211,7 @@ export class AlertEngine {
     // host -> fingerprint -> the events observed this cycle (usually one).
     const presentByHost = new Map<string, Map<string, AlertEvent[]>>();
     for (const event of events) {
-      if (event.fingerprint.startsWith('recovery:')) {
+      if (event.category === 'telemetry' || event.fingerprint.startsWith('recovery:')) {
         passThrough.push(event);
         continue;
       }
