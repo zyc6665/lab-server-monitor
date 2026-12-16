@@ -339,7 +339,10 @@ export function registerPagesRoutes(app: Express, deps: PagesRouteDeps): void {
         issues,
       ]);
     }
-    const csvCell = (value: string): string => `"${value.replace(/"/g, '""')}"`;
+    const csvCell = (value: string): string => {
+      const neutralized = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+      return `"${neutralized.replace(/"/g, '""')}"`;
+    };
     const csv = rows.map((row) => row.map(csvCell).join(',')).join('\r\n');
     const stamp = new Date().toISOString().slice(0, 10);
     res
