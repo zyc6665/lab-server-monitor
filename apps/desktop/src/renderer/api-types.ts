@@ -279,6 +279,8 @@ export interface TaskCatalogItem {
   parameters: TaskField[];
   toggleable: boolean;
   runnable: boolean;
+  /** 是否允许编辑调度；缺省视为可编辑（旧服务端）。 */
+  schedule_editable?: boolean;
 }
 
 /** `GET /api/system/tasks/config` payload. */

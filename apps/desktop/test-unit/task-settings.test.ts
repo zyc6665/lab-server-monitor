@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   availabilityBadge,
   groupLabel,
+  pickDurationUnit,
   scheduleLabel,
   toScheduleForm,
   weekdayLabel,
@@ -56,5 +57,13 @@ describe('ScheduleForm — editable draft shape', () => {
     const form: ScheduleForm = { kind: 'interval', interval_seconds: 900 };
     expect(form.kind).toBe('interval');
     expect(form.interval_seconds).toBe(900);
+  });
+
+  it('picks the most natural duration unit', () => {
+    expect(pickDurationUnit(3600)).toBe(3600); // 1 小时
+    expect(pickDurationUnit(900)).toBe(60); // 15 分钟
+    expect(pickDurationUnit(259200)).toBe(86400); // 3 天
+    expect(pickDurationUnit(30)).toBe(1); // 秒
+    expect(pickDurationUnit(0)).toBe(1);
   });
 });

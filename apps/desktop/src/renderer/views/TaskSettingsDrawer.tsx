@@ -5,6 +5,12 @@
  * 变更摘要。保存走 `PUT /api/system/tasks/:name/config`（带 revision 乐观
  * 并发控制），冲突时保留草稿提示刷新。旧服务端没有 config 接口时自动回到
  * 原有任务列表（本组件因此对缺失字段全部做空值兜底）。
+ *
+ * 设计要点：
+ * - 「调度」只按任务真实的节奏类型渲染（间隔 / 每天 / 每周 / 每月），不再提供
+ *   会被服务端忽略的「切换节奏」下拉；固定节奏的任务只读展示。
+ * - 时间/周期类参数统一用「数值 + 单位（秒/分钟/小时/天）」表达，避免满屏「秒」。
+ * - 与调度重复的参数（如「扫描周期」「星期」「时间」）不再重复出现。
  */
 import { useState } from 'react';
 import type {
@@ -102,43 +108,102 @@ function schedulePayload(form: ScheduleForm): Record<string, unknown> {
   }
 }
 
+/** 时长单位（基准秒）。 */
+const DURATION_UNITS = [
+  { label: '秒', factor: 1 },
+  { label: '分钟', factor: 60 },
+  { label: '小时', factor: 3600 },
+  { label: '天', factor: 86400 },
+] as const;
+
+/** 为秒数挑选最直观的整数单位（天 > 小时 > 分钟 > 秒）。 */
+export function pickDurationUnit(seconds: number): number {
+  if (Number.isFinite(seconds) && seconds > 0) {
+    if (seconds % 86400 === 0) return 86400;
+    if (seconds % 3600 === 0) return 3600;
+    if (seconds % 60 === 0) return 60;
+  }
+  return 1;
+}
+
+/** 秒数友好输入：数值 + 单位（秒/分钟/小时/天）。 */
+function DurationInput({ seconds, min, onChange }: {
+  seconds: number; min?: number; onChange(next: number): void;
+}): React.JSX.Element {
+  const [factor, setFactor] = useState(() => pickDurationUnit(seconds));
+  const display = seconds / factor;
+  const minValue = min !== undefined ? Math.max(1, Math.ceil(min / factor)) : 1;
+  return (
+    <span className="duration-input">
+      <input
+        type="number"
+        min={minValue}
+        step="any"
+        value={Number.isFinite(display) ? String(Number(display.toFixed(2))) : ''}
+        onChange={(event) => {
+          const raw = Number(event.target.value);
+          if (!Number.isFinite(raw)) return;
+          const next = Math.round(raw * factor);
+          onChange(min !== undefined ? Math.max(min, next) : next);
+        }}
+      />
+      <select value={String(factor)} onChange={(event) => setFactor(Number(event.target.value))}>
+        {DURATION_UNITS.map((unit) => <option key={unit.factor} value={unit.factor}>{unit.label}</option>)}
+      </select>
+    </span>
+  );
+}
+
 /** 单字段编辑控件（按类型渲染）。 */
 function FieldControl({ field, value, onChange }: {
   field: TaskField; value: number | string | boolean | string[]; onChange(next: number | string | boolean | string[]): void;
 }): React.JSX.Element {
   if (field.type === 'boolean') {
     return (
-      <label className="gpu-filter toggle">
+      <label className="task-field task-field-toggle">
         <input type="checkbox" checked={value === true} onChange={(event) => onChange(event.target.checked)} />
-        {field.label}
+        <span>{field.label}</span>
+        {field.hint ? <small className="task-hint">{field.hint}</small> : null}
       </label>
     );
   }
   if (field.type === 'select') {
     const current = String(value ?? field.default ?? '');
     return (
-      <label className="gpu-filter">
+      <label className="task-field">
         <span>{field.label}</span>
         <select value={current} onChange={(event) => onChange(event.target.value)}>
           {(field.options ?? []).map((option) => <option key={option} value={option}>{option === 'off' ? '关闭' : option === 'daily' ? '每日' : option === 'weekly' ? '每周' : option}</option>)}
         </select>
+        {field.hint ? <small className="task-hint">{field.hint}</small> : null}
       </label>
     );
   }
   if (field.type === 'multiselect') {
     const selected = Array.isArray(value) ? value : [];
     return (
-      <label className="gpu-filter">
+      <label className="task-field">
         <span>{field.label}</span>
         <select multiple value={selected} onChange={(event) => onChange(Array.from(event.target.selectedOptions, (opt) => opt.value))}>
           {(field.options ?? []).map((option) => <option key={option} value={option}>{option}</option>)}
         </select>
+        {field.hint ? <small className="task-hint">{field.hint}</small> : null}
       </label>
     );
   }
   if (field.type === 'number') {
+    const isDuration = field.unit === '秒';
+    if (isDuration) {
+      return (
+        <label className="task-field">
+          <span>{field.label}</span>
+          <DurationInput seconds={Number(value ?? field.default ?? 0)} min={field.min} onChange={(next) => onChange(next)} />
+          {field.hint ? <small className="task-hint">{field.hint}</small> : null}
+        </label>
+      );
+    }
     return (
-      <label className="gpu-filter">
+      <label className="task-field">
         <span>{field.label}{field.unit ? `（${field.unit}）` : ''}</span>
         <input
           type="number"
@@ -146,13 +211,15 @@ function FieldControl({ field, value, onChange }: {
           value={String(value ?? field.default ?? '')}
           onChange={(event) => onChange(Number(event.target.value))}
         />
+        {field.hint ? <small className="task-hint">{field.hint}</small> : null}
       </label>
     );
   }
   return (
-    <label className="gpu-filter">
+    <label className="task-field">
       <span>{field.label}</span>
       <input type="text" value={String(value ?? field.default ?? '')} onChange={(event) => onChange(event.target.value)} />
+      {field.hint ? <small className="task-hint">{field.hint}</small> : null}
     </label>
   );
 }
@@ -166,6 +233,16 @@ function formatClock(iso: string | number): string {
   const date = typeof iso === 'number' ? new Date(iso) : new Date(iso);
   if (Number.isNaN(date.getTime())) return '—';
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+/** 调度编辑器已覆盖的参数键（避免与其重复显示）。 */
+function scheduleBoundKeys(kind: ScheduleForm['kind']): Set<string> {
+  const keys = new Set<string>();
+  if (kind === 'interval') keys.add('scan_interval_seconds');
+  if (kind === 'weekly') { keys.add('weekday'); keys.add('time'); }
+  if (kind === 'monthly') { keys.add('day_of_month'); keys.add('time'); }
+  if (kind === 'daily') keys.add('time');
+  return keys;
 }
 
 export function TaskSettingsDrawer({ item, revision, timezone, onSave, onClose }: {
@@ -188,6 +265,10 @@ export function TaskSettingsDrawer({ item, revision, timezone, onSave, onClose }
   const changeDraft = (key: string, value: number | string | boolean | string[]): void => {
     setDrafts((current) => ({ ...current, [key]: value }));
   };
+
+  const scheduleEditable = item.schedule_editable !== false;
+  const hiddenKeys = scheduleEditable ? scheduleBoundKeys(schedule.kind) : new Set<string>();
+  const visibleFields = item.parameters.filter((field) => !hiddenKeys.has(field.key));
 
   async function save(): Promise<void> {
     setBusy(true);
@@ -222,83 +303,84 @@ export function TaskSettingsDrawer({ item, revision, timezone, onSave, onClose }
   const badge = availabilityBadge(item.availability, item.reason);
   return (
     <Card className="task-drawer" title={`设置 · ${item.label}`} hint={item.name}>
-      <div className="gpu-rules">
+      <div className="task-drawer-head">
         <Pill text={badge.text} tone={badge.tone} />
         <Pill text={scheduleLabel(item.schedule)} tone="muted" />
         <button type="button" className="btn-link" onClick={onClose}>关闭</button>
       </div>
       {item.reason ? <small className="booking-warning">{item.reason}</small> : null}
 
-      {item.toggleable ? (
-        <label className="gpu-filter toggle">
-          <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
-          启用此任务
-        </label>
-      ) : null}
+      <div className="task-drawer-content">
+        {item.toggleable ? (
+          <label className="task-field task-field-toggle">
+            <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
+            <span>启用此任务</span>
+          </label>
+        ) : null}
 
-      <div className="task-schedule-form">
-        <label className="gpu-filter">
-          <span>节奏</span>
-          <select value={schedule.kind} onChange={(event) => setSchedule({
-            kind: event.target.value as ScheduleForm['kind'],
-            interval_seconds: 600, hhmm: '09:00', weekday: 4, day_of_month: 1,
-          })}>
-            <option value="interval">按间隔</option>
-            <option value="daily">每天</option>
-            <option value="weekly">每周</option>
-            <option value="monthly">每月</option>
-            {item.name === 'backup' ? <option value="off">关闭</option> : null}
-          </select>
-        </label>
-        {schedule.kind === 'interval' ? (
-          <label className="gpu-filter">
-            <span>间隔（秒）</span>
-            <input type="number" min={60} value={String(schedule.interval_seconds ?? 600)}
-              onChange={(event) => setSchedule({ ...schedule, interval_seconds: Math.max(60, Number(event.target.value)) })} />
-          </label>
-        ) : null}
-        {(schedule.kind === 'daily' || schedule.kind === 'weekly' || schedule.kind === 'monthly') ? (
-          <label className="gpu-filter">
-            <span>时间</span>
-            <input type="time" value={schedule.hhmm ?? '09:00'}
-              onChange={(event) => setSchedule({ ...schedule, hhmm: event.target.value || '09:00' })} />
-          </label>
-        ) : null}
-        {schedule.kind === 'weekly' ? (
-          <label className="gpu-filter">
-            <span>星期</span>
-            <select value={String(schedule.weekday ?? 4)} onChange={(event) => setSchedule({ ...schedule, weekday: Number(event.target.value) })}>
-              {Array.from({ length: 7 }, (_, index) => <option key={index} value={String(index)}>{weekdayLabel(index)}</option>)}
-            </select>
-          </label>
-        ) : null}
-        {schedule.kind === 'monthly' ? (
-          <label className="gpu-filter">
-            <span>每月日期</span>
-            <input type="number" min={1} max={28} value={String(schedule.day_of_month ?? 1)}
-              onChange={(event) => setSchedule({ ...schedule, day_of_month: Number(event.target.value) })} />
-          </label>
+        <section className="task-section">
+          <h4>调度</h4>
+          {scheduleEditable ? (
+            <div className="task-field-grid">
+              {schedule.kind === 'interval' ? (
+                <label className="task-field">
+                  <span>{item.name === 'user-scan' ? '扫描间隔' : '运行间隔'}</span>
+                  <DurationInput
+                    seconds={schedule.interval_seconds ?? 600}
+                    min={60}
+                    onChange={(next) => setSchedule({ ...schedule, interval_seconds: next })}
+                  />
+                </label>
+              ) : null}
+              {(schedule.kind === 'daily' || schedule.kind === 'weekly' || schedule.kind === 'monthly') ? (
+                <label className="task-field">
+                  <span>执行时间</span>
+                  <input type="time" value={schedule.hhmm ?? '09:00'}
+                    onChange={(event) => setSchedule({ ...schedule, hhmm: event.target.value || '09:00' })} />
+                </label>
+              ) : null}
+              {schedule.kind === 'weekly' ? (
+                <label className="task-field">
+                  <span>星期</span>
+                  <select value={String(schedule.weekday ?? 4)} onChange={(event) => setSchedule({ ...schedule, weekday: Number(event.target.value) })}>
+                    {Array.from({ length: 7 }, (_, index) => <option key={index} value={String(index)}>{weekdayLabel(index)}</option>)}
+                  </select>
+                </label>
+              ) : null}
+              {schedule.kind === 'monthly' ? (
+                <label className="task-field">
+                  <span>每月日期</span>
+                  <input type="number" min={1} max={28} value={String(schedule.day_of_month ?? 1)}
+                    onChange={(event) => setSchedule({ ...schedule, day_of_month: Number(event.target.value) })} />
+                </label>
+              ) : null}
+            </div>
+          ) : (
+            <div className="task-readonly">固定调度：{scheduleLabel(item.schedule)}（不可修改）</div>
+          )}
+        </section>
+
+        {visibleFields.length > 0 ? (
+          <section className="task-section">
+            <h4>参数</h4>
+            <div className="task-field-grid">
+              {visibleFields.map((field) => (
+                <FieldControl key={field.key} field={field} value={drafts[field.key]}
+                  onChange={(next) => changeDraft(field.key, next)} />
+              ))}
+            </div>
+          </section>
         ) : null}
       </div>
 
-      {item.parameters.length > 0 ? (
-        <div className="task-drawer-fields">
-          <h4>参数</h4>
-          {(item.parameters ?? []).map((field) => (
-            <FieldControl key={field.key} field={field} value={drafts[field.key]}
-              onChange={(next) => changeDraft(field.key, next)} />
-          ))}
-        </div>
-      ) : null}
-
-      <div className="task-drawer-footer gpu-rules">
+      <div className="task-drawer-footer">
         <button type="button" className="btn-primary" disabled={busy} onClick={() => void save()}>
           {busy ? '保存中…' : '保存'}
         </button>
         <button type="button" className="btn-secondary" disabled={busy} onClick={onClose}>取消</button>
         {notice ? <small role="status">{notice}</small> : null}
+        <small className="task-drawer-note">调度按 {timezone || '服务端时区'} 计算 · 已保存修改在下次计划评估生效</small>
       </div>
-      <small>调度按 {timezone || '服务端时区'} 计算 · 已保存修改在下次计划评估生效</small>
     </Card>
   );
 }
