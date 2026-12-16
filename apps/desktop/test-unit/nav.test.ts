@@ -72,7 +72,7 @@ describe('navigation model', () => {
     expect(operator).not.toContain('audit');
     expect(operator).not.toContain('access');
     expect(operator).not.toContain('settings');
-    expect(navItems(identity({ role: 'viewer' })).map((item) => item.id)).toEqual(['home', 'alerts', 'profile']);
+    expect(navItems(identity({ role: 'viewer' })).map((item) => item.id)).toEqual(['home', 'wall', 'alerts', 'profile']);
   });
 
   it('offers the operation centre to administrators only', () => {
@@ -89,16 +89,17 @@ describe('navigation model', () => {
   });
 
   it('keeps the admin landing page and queue out of restricted navigation', () => {
+    expect(navItems(identity({ role: 'operator' })).map(item => item.label)).not.toContain('监控大屏');
     for (const user of [identity({ role: 'operator' }), identity({ scope: 'self' }), identity({ view_mode: 'user' })]) {
-      expect(navItems(user).map(item => item.label)).not.toContain('监控大屏');
       expect(navItems(user).map(item => item.id)).not.toContain('queue');
     }
   });
 
-  it('limits self-scoped members to their own server, alerts and account settings', () => {
+  it('gives self-scoped members their server, wall, alerts and account settings', () => {
     const member = identity({ role: 'viewer', scope: 'self', view_mode: 'user' });
-    expect(navItems(member).map((item) => item.id)).toEqual(['home', 'alerts', 'profile']);
+    expect(navItems(member).map((item) => item.id)).toEqual(['home', 'wall', 'alerts', 'profile']);
     expect(navItems(member)[0].label).toBe('我的服务器');
+    expect(navItems(member)[1].label).toBe('监控大屏');
     expect(isFleetWide(member)).toBe(false);
   });
 });

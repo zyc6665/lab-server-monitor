@@ -167,7 +167,9 @@ export function AlertsView(props: {
         <div>
           <h1>{props.canManage ? '告警中心' : '我的告警'}</h1>
           <p className="home-sub">
-            共 {counts.total ?? '—'} 个告警事件 · 重复触发与通知尝试分别统计
+            {props.canManage
+              ? `共 ${counts.total ?? '—'} 个告警事件 · 重复触发与通知尝试分别统计`
+              : `仅显示与本人服务器账号相关的告警 · 共 ${counts.total ?? '—'} 条`}
             {notice ? ` ｜ ${notice}` : ''}
           </p>
         </div>

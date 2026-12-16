@@ -22,6 +22,7 @@ import { HostDetailView } from './views/HostDetailView';
 import { HostsView } from './views/HostsView';
 import { LaunchProgress, LoginView } from './views/LoginView';
 import { MemberHome } from './views/MemberHome';
+import { MemberWall } from './views/MemberWall';
 import { OperationsView } from './views/OperationsView';
 import { OperatorHome } from './views/OperatorHome';
 import { ProfileView } from './views/ProfileView';
@@ -179,8 +180,8 @@ export function App(): React.JSX.Element {
 
   const ready = phase === 'ready' && identity !== null;
   const fleetWide = identity !== null && isFleetWide(identity);
-  const wall = ready && screen === 'home' && homeFor(identity) === 'admin';
   const member = ready && homeFor(identity) === 'member';
+  const wall = ready && ((screen === 'home' && homeFor(identity) === 'admin') || (member && screen === 'wall'));
 
   const groups = identity ? navigationFor(identity) : [];
   const group = groups.find(g => g.items.some(item => item.id === screen));
@@ -245,7 +246,9 @@ export function App(): React.JSX.Element {
                   setTimeout(() => setToasts(current => current.filter(toast => toast.id !== id)), 8000);
                   void bridge().memberNotice?.(kind).catch(() => undefined);
                 }} />}
-              {screen === 'alerts' ? (
+              {screen === 'wall' && member ? (
+                <MemberWall onOpenHost={openHost} />
+              ) : screen === 'alerts' ? (
                 <AlertsView identity={identity} canManage={fleetWide} onOpenHost={openHost} />
               ) : screen === 'hosts' && fleetWide ? (
                 <HostsView canManage onOpenHost={openHost} />

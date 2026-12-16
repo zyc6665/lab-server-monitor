@@ -8,7 +8,7 @@ import { roleLabel } from './home';
 import type { NavGroup, Screen } from './nav';
 
 export const screenIcons = {
-  home: Radar, queue: LayoutDashboard, alerts: Bell, hosts: Server, compute: Layers3,
+  home: Radar, wall: Layers3, queue: LayoutDashboard, alerts: Bell, hosts: Server, compute: Layers3,
   tasks: CalendarClock, settings: SlidersHorizontal, profile: UserRoundCog,
   users: UsersRound, terminal: SquareTerminal, disk: HardDrive, inventory: Database,
   reports: FileChartColumn, slurm: Activity, operations: ListChecks, access: ShieldCheck, audit: ScrollText,

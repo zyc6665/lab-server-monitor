@@ -94,8 +94,9 @@ interface MemberOptions {
   onOpenHost?(name: string): void;
 }
 
-function MemberGpu({ hosts, onOpenHost, onNotice, hidden, failed, reservations, reload }: MemberOptions & {
+function MemberGpu({ hosts, onOpenHost, onNotice, hidden, failed, reservations, reload, view }: MemberOptions & {
   hosts: MemberHost[]; failed: boolean; reservations?: ReservationData; reload(): void;
+  view: 'gpu' | 'booking';
 }) {
   const { series, now } = useTelemetry('self');
   const [minimum, setMinimum] = useState('');
@@ -150,7 +151,7 @@ function MemberGpu({ hosts, onOpenHost, onNotice, hidden, failed, reservations, 
   const hasSamples = rows.some(row => row.latest);
   const total = jobs.every(({ job }) => job.used_mb != null)
     ? jobs.reduce((sum, { job }) => sum + (job.used_mb ?? 0), 0) : null;
-  return <>
+  const jobsSection = (
     <DashSection title="我的 GPU 作业" hint={jobs.length ? `已观测 ${jobs.length} 个进程 · 我的显存 ${gib(total)}` : undefined}>
       <DashPanel>
         {jobs.map(({ host, points, job, gpu, reading }) => <DashRow key={`${host.name}/${job.uuid}/${job.pid}`} icon={Cpu}
@@ -173,6 +174,8 @@ function MemberGpu({ hosts, onOpenHost, onNotice, hidden, failed, reservations, 
           meta={job.ended ? '已停止观测' : '未确认结束'} />)}
       </details>}
     </DashSection>
+  );
+  const bookingSection = (
     <DashSection title="按需找卡" hint="按剩余显存筛选，已排除维护主机和风险卡。实际使用请遵守调度分配。">
       <DashPanel>
         <div className="gpu-rules">
@@ -208,13 +211,16 @@ function MemberGpu({ hosts, onOpenHost, onNotice, hidden, failed, reservations, 
             label: `${host.name} · GPU ${gpu.index} · ${unavailableSoon(host.name,gpu.uuid) ? '近期有安排' : state}` };
         }).sort((a,b)=>Number(b.idle)-Number(a.idle))} />}
     </DashSection>
-  </>;
+  );
+  return view === 'gpu' ? <>{jobsSection}</> : <>{bookingSection}</>;
 }
 
 export function MemberHome(props: MemberOptions & {
   identity: { username: string };
+  initialTab?: 'overview' | 'gpu' | 'booking';
 }): React.JSX.Element {
   const { data, error, loading, reload } = usePolled<MySummaryPayload>('/api/my/summary?jobs=1');
+  const [tab, setTab] = useState<'overview' | 'gpu' | 'booking'>(props.initialTab ?? 'overview');
   const hosts = data?.hosts ?? [];
   const summary = data?.summary;
 
@@ -246,9 +252,23 @@ export function MemberHome(props: MemberOptions & {
 
       {error ? <ErrorBanner message={error} onRetry={reload} /> : null}
 
-      <MemberGpu hosts={hosts} onOpenHost={props.onOpenHost} onNotice={props.onNotice} hidden={props.hidden} failed={!!error}
-        reservations={data.reservations} reload={reload} />
+      <nav className="tabs member-tabs" role="tablist" aria-label="我的服务器视图">
+        {([
+          ['overview', '概览'],
+          ['gpu', 'GPU 作业'],
+          ['booking', 'GPU 预约'],
+        ] as const).map(([id, label]) => (
+          <button key={id} type="button" role="tab" aria-selected={tab === id}
+            className={`tab ${tab === id ? 'is-active' : ''}`} onClick={() => setTab(id)}>{label}</button>
+        ))}
+      </nav>
 
+      <MemberGpu hosts={hosts} onOpenHost={props.onOpenHost} onNotice={props.onNotice}
+        hidden={props.hidden || tab === 'overview'} failed={!!error}
+        reservations={data.reservations} reload={reload}
+        view={tab === 'booking' ? 'booking' : 'gpu'} />
+
+      {tab !== 'overview' ? null : <>
       <div className="ll-dash-stats">
         <DashStat
           icon={Server}
@@ -328,6 +348,7 @@ export function MemberHome(props: MemberOptions & {
           )}
         </DashPanel>
       </DashSection>
+      </>}
     </div>
   );
 }

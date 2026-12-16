@@ -160,12 +160,18 @@ describe('real-time GPU readings', () => {
     vi.spyOn(polling, 'usePolled').mockReturnValue({ data: { member: 'alice', hosts: [
       { name: 'gpu-lab', account: { state: 'present', issues: [] } },
     ] }, loading: false, error: null, reload: vi.fn() });
-    const html = renderToStaticMarkup(createElement(MemberHome, { identity: { username: 'alice' } }));
+    const gpuHtml = renderToStaticMarkup(createElement(MemberHome, {
+      identity: { username: 'alice' }, initialTab: 'gpu',
+    }));
     expect(live).toHaveBeenCalledWith('self');
-    expect(html).toContain('PID 1234');
-    expect(html).toContain('我的显存 2 GiB');
-    expect(html).toContain('剩余 43 GiB');
-    expect(html).not.toContain('unbound');
+    expect(gpuHtml).toContain('PID 1234');
+    expect(gpuHtml).toContain('我的显存 2 GiB');
+    expect(gpuHtml).not.toContain('unbound');
+    const bookingHtml = renderToStaticMarkup(createElement(MemberHome, {
+      identity: { username: 'alice' }, initialTab: 'booking',
+    }));
+    expect(bookingHtml).toContain('剩余 43 GiB');
+    expect(bookingHtml).not.toContain('unbound');
   });
 
   it('renders owned, host and unclaimed processes with container facts and durations', () => {
