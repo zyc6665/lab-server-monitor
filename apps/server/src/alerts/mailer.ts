@@ -94,17 +94,30 @@ export function buildMessage(input: BuildMessageInput): MailMessage {
   };
 }
 
+function smtpTransport(smtp: Pick<SmtpConfig, 'host' | 'port' | 'username' | 'password' | 'useSsl'>, probe = false) {
+  return nodemailer.createTransport({
+    host: smtp.host,
+    port: smtp.port,
+    secure: smtp.useSsl,
+    auth: smtp.username ? { user: smtp.username, pass: smtp.password } : undefined,
+    ...(probe ? { connectionTimeout: 8000, greetingTimeout: 8000, socketTimeout: 15000 } : {}),
+  });
+}
+
+export async function verifySmtp(config: {
+  host: string; port: number; username: string; password: string; use_ssl: boolean;
+}): Promise<void> {
+  const transport = smtpTransport({ ...config, useSsl: config.use_ssl }, true);
+  try {
+    await transport.verify();
+  } finally {
+    transport.close();
+  }
+}
+
 function defaultClientFactory(smtp: SmtpConfig): MailClientFactory {
   return (host: string, port: number): MailClient => {
-    const transporter = nodemailer.createTransport({
-      host,
-      port,
-      secure: smtp.useSsl,
-      auth:
-        smtp.username !== ''
-          ? { user: smtp.username, pass: smtp.password }
-          : undefined,
-    });
+    const transporter = smtpTransport({ ...smtp, host, port });
     return {
       sendMail: (message: MailMessage) => transporter.sendMail(message),
       close: () => transporter.close(),

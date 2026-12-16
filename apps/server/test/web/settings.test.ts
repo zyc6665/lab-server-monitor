@@ -375,6 +375,25 @@ describe('POST /api/settings/test-desktop', () => {
 });
 
 describe('POST /api/settings/test-webhook', () => {
+  it('waits for asynchronous webhook delivery to fail', async () => {
+    const h = setup({ deps: { sendWebhook: async () => false } });
+    const res = await request(h.app).post('/api/settings/test-webhook')
+      .set(authHeaders(h)).send({ url: 'https://8.8.8.8/hook', type: 'feishu' });
+    expect(res.body.ok).toBe(false);
+  });
+
+  it('tests the encrypted Feishu URL after editing other settings', async () => {
+    const url = 'https://8.8.8.8/example';
+    const h = setup({ deps: { sendWebhook: async (config) => config.url === url && config.type === 'feishu' } });
+    saveSection(h.fresh.db, 'alerts', { webhook: { type: 'feishu', enabled: true, url } });
+    saveSection(h.fresh.db, 'alerts', { webhook: { type: 'feishu', enabled: true } });
+    const res = await request(h.app).post('/api/settings/test-webhook')
+      .set(authHeaders(h)).send({ type: 'feishu' });
+    expect(res.body.ok).toBe(true);
+    const settings = await request(h.app).get('/api/settings').set(authHeaders(h));
+    expect(settings.body.alerts.webhook).toEqual({ type: 'feishu', enabled: true, url_configured: true });
+  });
+
   it('rejects an empty url', async () => {
     const h = setup();
     const res = await request(h.app)

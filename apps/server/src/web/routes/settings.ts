@@ -42,12 +42,14 @@ import {
   saveSection,
   type PublicSettings,
 } from '../../config/service';
-import { SECRET_SMTP_PASSWORD } from '../../config/secrets';
+import { sendWebhook, type WebhookAlertEvent } from '../../alerts/webhook';
+import { verifySmtp } from '../../alerts/mailer';
+import { SECRET_WEBHOOK_URL, SECRET_SMTP_PASSWORD } from '../../config/secrets';
 import { listConfigHistory } from '../../storage/config-history';
 import { listHosts } from '../../config/hosts';
 import { listSilences } from '../../config/silences';
-import { dpapiAvailable, unprotect } from '../../storage/dpapi';
-import { getSecret } from '../../storage/secrets';
+import { dpapiAvailable } from '../../storage/dpapi';
+import { readSecretText } from '../../config/admin';
 import { assertSafeTarget, SSRFError } from '../security/ssrf';
 import { createTemplating, type Templating } from '../templating';
 import { ENDPOINTS } from './registry';
@@ -114,7 +116,7 @@ export interface SettingsRouteDeps {
   /** Desktop notification sender; returns whether it was delivered. */
   sendDesktopNotification?: (config: DesktopTestConfig) => boolean;
   /** Webhook sender; returns whether it was delivered. */
-  sendWebhook?: (config: WebhookTestConfig, event: Obj) => boolean;
+  sendWebhook?: (config: WebhookTestConfig, event: WebhookAlertEvent) => boolean | Promise<boolean>;
 }
 
 /** Converts an `ENDPOINTS` template (`/x/{name}`) into an Express path. */
@@ -357,13 +359,11 @@ export function registerSettingsRoutes(app: Express, deps: SettingsRouteDeps): v
       }
       let password = String(payload.password ?? '');
       if (password === '') {
-        password = readSecretText(db, SECRET_SMTP_PASSWORD);
+        password = readSecretText(db, SECRET_SMTP_PASSWORD) || '';
       }
       try {
-        if (deps.testSmtp === undefined) {
-          throw new Error('SMTP 连接测试不可用');
-        }
-        await deps.testSmtp({
+        const verify = deps.testSmtp ?? verifySmtp;
+        await verify({
           host,
           port: asInt(payload.port, 25),
           username: String(payload.username ?? ''),
@@ -398,7 +398,7 @@ export function registerSettingsRoutes(app: Express, deps: SettingsRouteDeps): v
         res.status(400).json({ error: 'invalid_payload' });
         return;
       }
-      const url = String(payload.url ?? '').trim();
+      const url = String(payload.url ?? '').trim() || readSecretText(db, SECRET_WEBHOOK_URL) || '';
       if (url === '') {
         res.json({ ok: false, detail: 'url 不能为空' });
         return;
@@ -410,10 +410,8 @@ export function registerSettingsRoutes(app: Express, deps: SettingsRouteDeps): v
       }
       const type = String(payload.type ?? 'generic');
       try {
-        if (deps.sendWebhook === undefined) {
-          throw new Error('Webhook 发送不可用');
-        }
-        const sent = deps.sendWebhook(
+        const deliver = deps.sendWebhook ?? ((channel, event) => sendWebhook(channel.type, event, channel));
+        const sent = await deliver(
           { enabled: true, type, url },
           {
             host_name: 'test',
@@ -430,17 +428,6 @@ export function registerSettingsRoutes(app: Express, deps: SettingsRouteDeps): v
       }
     }),
   );
-}
-
-/** Reads and unprotects a stored secret as UTF-8 text (`''` when absent). */
-function readSecretText(db: SqliteDatabase, name: string): string {
-  const ciphertext = getSecret(db, name);
-  if (ciphertext === null) return '';
-  try {
-    return unprotect(ciphertext).toString('utf8');
-  } catch {
-    return '';
-  }
 }
 
 /** Extracts a user-facing message from an unknown thrown value. */

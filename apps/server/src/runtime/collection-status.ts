@@ -54,13 +54,12 @@ export class CollectionStatusRegistry {
     }
   }
 
-  /** Marks `names` as actively collecting (preserves `started_at`). */
+  /** Marks `names` as actively collecting with a new start time for this cycle. */
   markRunning(names: readonly string[], now: Date = new Date()): void {
     for (const name of names) {
-      const prev = this.prior(name, now);
       this.set(name, {
         state: 'running',
-        started_at: prev.started_at ?? now.toISOString(),
+        started_at: now.toISOString(),
         finished_at: null,
         error: null,
       });

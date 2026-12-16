@@ -225,7 +225,7 @@ export function saveSection(
       if (isPlainObject(stored)) toStore = mergeSections(stored, toStore);
     } else if (section === 'user_monitoring') {
       const stored = loadAppSettings(db)[section];
-      if (isPlainObject(stored)) toStore = { ...stored, ...payload };
+      if (isPlainObject(stored)) toStore = mergeSections(stored, payload);
     } else if (section === 'report') {
       const stored = loadAppSettings(db)[section];
       if (isPlainObject(stored)) toStore = mergeSections(stored, toStore);
@@ -373,6 +373,7 @@ export function publicSettings(db: SqliteDatabase): PublicSettings {
       member_account: monitoring.member_account,
     },
     user_monitoring: {
+      account_policy: userMonitoring.account_policy,
       enabled: userMonitoring.enabled,
       scan_interval_seconds: userMonitoring.scan_interval_seconds,
       usage_interval_seconds: userMonitoring.usage_interval_seconds,

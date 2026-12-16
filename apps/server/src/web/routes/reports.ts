@@ -6,7 +6,7 @@
  *   POST /api/reports/send          { variant }
  *   GET  /reports                   报表页（`reports.html`）
  *
- * 预览默认按需采集一次最新快照再渲染（与日报任务一致）；测试可通过
+ * 手动预览和发送使用最近一次采集快照，周报使用历史汇总。测试可通过
  * `deps.buildReports` / `deps.sendReport` 注入桩，避免真实 SSH/SMTP。
  */
 import type { Express, Request, Response } from 'express';
@@ -23,9 +23,12 @@ import {
 import {
   buildDailyReport,
   generateWeeklyReport,
+  type WeeklyReportConfigLike,
 } from '../../report/assemble';
 import { renderReport as defaultRenderReport } from '../../report/render';
-import { collectAllHosts } from '../../collect/collectors';
+import { emptyHostMetrics, type HostReport } from '../../collect/types';
+import { snakeToCamelDeep } from '../../report/model';
+import { getHostSnapshot, getHostCheckResults } from '../../storage/hosts';
 import { recordReportRun, listReportRuns } from '../../storage/report-runs';
 import {
   createReportSubscription,
@@ -55,7 +58,7 @@ export interface ReportsRouteDeps {
   config: AppConfig;
   templating?: Templating;
   appVersion?: string;
-  /** Build the underlying report payloads (defaults to a real collection). */
+  /** Build the underlying report payloads for injected report sources. */
   buildReports?: (db: SqliteDatabase, config: AppConfig) => Promise<BuiltReports>;
   /** Deliver a rendered message (defaults to the mailer). */
   sendReport?: typeof defaultSendReport;
@@ -83,21 +86,47 @@ function parseVariant(raw: unknown): ReportVariant | null {
   return VARIANTS.includes(raw as ReportVariant) ? (raw as ReportVariant) : null;
 }
 
-async function defaultBuildReports(db: SqliteDatabase, config: AppConfig): Promise<BuiltReports> {
-  const settings = loadEffectiveSettings(db) as unknown as Record<string, unknown>;
-  const report = section(settings, 'report');
-  const monitoring = section(settings, 'monitoring');
-  const subjectPrefix = readString(report, 'subject_prefix', '[Server Daily Report]');
-  const tz = readString(monitoring, 'timezone', 'UTC');
+function snapshotReport(db: SqliteDatabase, server: AppConfig['servers'][number]): HostReport {
+  const snapshot = getHostSnapshot(db, server.name);
+  const metrics = emptyHostMetrics();
+  if (snapshot) {
+    Object.assign(metrics, snakeToCamelDeep(snapshot.metrics));
+    metrics.collectedAt ??= snapshot.collected_at;
+  }
+  return {
+    hostName: server.name,
+    host: server.host,
+    success: snapshot?.success ?? false,
+    metrics,
+    errors: snapshot ? snapshot.errors as HostReport['errors'] : [{ stage: 'snapshot', message: '暂无采集记录' }],
+    checks: getHostCheckResults(db, server.name).map((check) => ({
+      name: check.check_name, type: check.check_type, target: check.target, status: check.status,
+      message: check.message, latencyMs: check.latency_ms, checkedAt: check.checked_at,
+    })),
+    users: [],
+  };
+}
 
-  const reports = await collectAllHosts(
-    { servers: config.servers, monitoring: { stage_retries: 1 } },
-    {},
-  );
-  const generatedAt = new Date().toISOString();
-  const daily = buildDailyReport(reports, { generatedAt, subjectPrefix });
-  const weekly = generateWeeklyReport(db, { tz });
-  return { daily, weekly };
+async function buildSource(deps: ReportsRouteDeps, variant: ReportVariant) {
+  const { db, config } = deps;
+  if (deps.buildReports) {
+    const built = await deps.buildReports(db, config);
+    return variant === 'weekly' ? built.weekly : built.daily;
+  }
+  const settings = loadEffectiveSettings(db);
+  const report = section(settings, 'report');
+  if (variant === 'weekly') {
+    return generateWeeklyReport(db, {
+      tz: readString(section(settings, 'monitoring'), 'timezone', 'UTC'),
+      config: snakeToCamelDeep(report.weekly) as WeeklyReportConfigLike,
+    });
+  }
+  const reports = config.servers.map((server) => snapshotReport(db, server));
+  if (!reports.some((row) => row.metrics.collectedAt)) {
+    throw new Error('暂无采集快照，请先在主机清单中执行采集');
+  }
+  const subjectPrefix = readString(report, 'subject_prefix', '[Server Daily Report]');
+  return buildDailyReport(reports, { generatedAt: new Date().toISOString(), subjectPrefix });
 }
 
 /** Resolve the SMTP transport from settings + DB secrets (mirrors wiring). */
@@ -126,7 +155,6 @@ function resolveSmtpConfig(db: SqliteDatabase, settings: Record<string, unknown>
 export function registerReportsRoutes(app: Express, deps: ReportsRouteDeps): void {
   const templating =
     deps.templating ?? createTemplating({ appVersion: deps.appVersion ?? deps.config.appVersion });
-  const build = deps.buildReports ?? defaultBuildReports;
   const render = deps.renderReport ?? defaultRenderReport;
   const send = deps.sendReport ?? defaultSendReport;
 
@@ -136,16 +164,13 @@ export function registerReportsRoutes(app: Express, deps: ReportsRouteDeps): voi
       res.status(400).json({ error: 'invalid_variant' });
       return;
     }
-    let built: BuiltReports;
     try {
-      built = await build(deps.db, deps.config);
+      const rendered = render(await buildSource(deps, variant), variant);
+      res.json({ variant, subject: rendered.subject, text: rendered.textBody, html: rendered.htmlBody });
     } catch (err) {
       res.status(500).json({ error: 'preview_failed', message: (err as Error).message });
       return;
     }
-    const source = variant === 'weekly' ? built.weekly : built.daily;
-    const rendered = render(source as never, variant);
-    res.json({ variant, subject: rendered.subject, text: rendered.textBody, html: rendered.htmlBody });
   };
 
   const history = (_req: Request, res: Response): void => {
@@ -168,12 +193,14 @@ export function registerReportsRoutes(app: Express, deps: ReportsRouteDeps): voi
       return;
     }
     const kind = variant === 'weekly' ? 'weekly' : variant === 'executive' ? 'executive' : 'daily';
-    let built: BuiltReports;
+    let recipients: string[] = [];
     try {
-      built = await build(deps.db, deps.config);
-      const source = variant === 'weekly' ? built.weekly : built.daily;
-      const rendered = render(source as never, variant);
-      const recipients = resolveReportRecipients(deps.db, kind, smtp.toAddrs);
+      const rendered = render(await buildSource(deps, variant), variant);
+      const executive = section(section(settings, 'report'), 'executive').to_addrs;
+      const defaults = variant === 'executive' && Array.isArray(executive) && executive.length
+        ? executive.map(String) : smtp.toAddrs;
+      recipients = resolveReportRecipients(deps.db, kind, defaults);
+      if (!recipients.length) throw new Error('请先在邮件设置中填写收件人');
       await send(
         smtp,
         buildMessage({
@@ -189,7 +216,7 @@ export function registerReportsRoutes(app: Express, deps: ReportsRouteDeps): voi
     } catch (err) {
       const message = (err as Error).message;
       try {
-        recordReportRun(deps.db, { kind, variant, status: 'error', error: message, recipients: smtp.toAddrs });
+        recordReportRun(deps.db, { kind, variant, status: 'error', error: message, recipients });
       } catch {
         /* history write must not mask the send error */
       }

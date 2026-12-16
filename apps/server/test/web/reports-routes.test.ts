@@ -2,6 +2,10 @@ import type { Express } from 'express';
 import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('../../src/collect/collectors', () => ({
+  collectAllHosts: vi.fn().mockRejectedValue(new Error('Unexpected SSH collection')),
+}));
+
 vi.mock('../../src/storage/dpapi', () => ({
   dpapiAvailable: () => true,
   protect: (buffer: Buffer) => Buffer.from(buffer),
@@ -9,7 +13,8 @@ vi.mock('../../src/storage/dpapi', () => ({
   DpapiUnavailableError: class DpapiUnavailableError extends Error {},
 }));
 
-import type { AppConfig } from '../../src/config/config';
+import { saveHostSnapshot } from '../../src/storage/hosts';
+import { normalizeHost, type AppConfig } from '../../src/config/config';
 import { saveSection } from '../../src/config/service';
 import { buildDailyReport, generateWeeklyReport } from '../../src/report/assemble';
 import { openDatabase } from '../../src/storage/db';
@@ -66,6 +71,7 @@ interface Harness {
 }
 
 function setup(options: {
+  snapshots?: boolean;
   authenticate?: boolean;
   smtpReady?: boolean;
   sendImpl?: () => Promise<void>;
@@ -92,6 +98,14 @@ function setup(options: {
       sent.push({ subject: message.subject, to: message.to.split(',').map((v) => v.trim()) });
     },
   };
+  if (options.snapshots) {
+    delete deps.buildReports;
+    config.servers.push(normalizeHost({ name: 'gpu-lab', host: '127.0.0.1', username: 'test', auth: { type: 'key', key_path: 'unused' } }));
+    saveHostSnapshot(db, {
+      host_name: 'gpu-lab', host: '127.0.0.1', success: true,
+      metrics: { cpu_usage_percent: 72.3 },
+    });
+  }
   const app = createWebApp({
     db,
     config,
@@ -137,6 +151,14 @@ describe('reports routes — auth + validation', () => {
 });
 
 describe('reports routes — preview', () => {
+  it('renders the stored CPU reading without polling the host', async () => {
+    const h = setup({ snapshots: true });
+    const res = await request(h.app).get('/api/reports/preview?variant=technical').set('Cookie', h.cookie);
+    expect(res.status).toBe(200);
+    expect(res.body.text).toContain('gpu-lab');
+    expect(res.body.text).toContain('72.3');
+  });
+
   it('returns subject/text/html for each variant', async () => {
     const h = setup();
     for (const variant of ['technical', 'executive', 'weekly']) {

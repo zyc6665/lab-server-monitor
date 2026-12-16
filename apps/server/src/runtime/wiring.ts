@@ -101,7 +101,7 @@ import {
 } from '../alerts/mailer';
 import { resolveReportRecipients } from '../storage/report-subscriptions';
 import { readSecretText } from '../config/admin';
-import { SECRET_SMTP_PASSWORD } from '../config/secrets';
+import { SECRET_SMTP_PASSWORD, SECRET_WEBHOOK_URL } from '../config/secrets';
 import {
   collectDiskHealth as defaultCollectDiskHealth,
   type CollectDiskHealthOptions,
@@ -953,10 +953,9 @@ export async function buildDefaultAlertEngine(
   settings: Settings,
 ): Promise<DiskPollAlertEngine | null> {
   try {
-    const alerts = section(settings, 'alerts');
     const { AlertEngine, createNotifierFromTask5 } = await import('../alerts/engine');
     const notifier = createNotifierFromTask5({ smtp: resolveSmtpConfig(db, settings) });
-    const alertsConfig = alerts as unknown as import('../alerts/engine').AlertsConfig;
+    const alertsConfig = resolveAlertConfig(db, settings);
     const hostGroups: Record<string, string> = {};
     for (const host of config.servers ?? []) {
       hostGroups[host.name] = host.group && host.group.trim() !== '' ? host.group : '未分组';
@@ -1334,7 +1333,13 @@ function fileSize(path: string): number {
   }
 }
 
-/** Daily storage-size sample (P2-4 growth trend). */
+/** Resolve protected channel credentials only when building a notifier. */
+function resolveAlertConfig(db: SqliteDatabase, settings: Settings): import('../alerts/engine').AlertsConfig {
+  const alerts = section(settings, 'alerts') as unknown as import('../alerts/engine').AlertsConfig;
+  const url = readSecretText(db, SECRET_WEBHOOK_URL);
+  return url ? { ...alerts, webhook: { ...alerts.webhook, url } } : alerts;
+}
+
 async function defaultEscalateAlerts(
   db: SqliteDatabase,
   settings: Settings,
@@ -1342,7 +1347,7 @@ async function defaultEscalateAlerts(
 ): Promise<number> {
   const { runAlertEscalation } = await import('../alerts/escalation');
   const { createNotifierFromTask5 } = await import('../alerts/engine');
-  const alerts = section(settings, 'alerts') as unknown as import('../alerts/engine').AlertsConfig;
+  const alerts = resolveAlertConfig(db, settings);
   const notifier = createNotifierFromTask5({ smtp: resolveSmtpConfig(db, settings) });
   return runAlertEscalation(db, alerts, notifier, { now });
 }
@@ -1354,7 +1359,7 @@ async function defaultRunDeliveryRetries(
 ): Promise<import('../alerts/delivery-retry').DeliveryRetryResult> {
   const { runDeliveryRetries } = await import('../alerts/delivery-retry');
   const { createNotifierFromTask5 } = await import('../alerts/engine');
-  const alerts = section(settings, 'alerts') as unknown as import('../alerts/engine').AlertsConfig;
+  const alerts = resolveAlertConfig(db, settings);
   const notifier = createNotifierFromTask5({ smtp: resolveSmtpConfig(db, settings) });
   return runDeliveryRetries({ db, config: alerts, notifier, now });
 }
