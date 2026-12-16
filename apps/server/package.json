@@ -1,6 +1,6 @@
 {
   "name": "servermonitor-backend",
-  "version": "0.21.5",
+  "version": "0.21.7",
   "private": true,
   "type": "commonjs",
   "main": "dist/server.js",
