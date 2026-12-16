@@ -218,3 +218,18 @@ describe('preview sanity', () => {
     expect(after.revision).toBe(before.revision);
   });
 });
+
+describe('task catalog schedule metadata', () => {
+  it('marks editable vs fixed schedules and keeps user-scan interval-only', () => {
+    const db = memoryDb();
+    const catalog = buildTaskCatalog(db, config());
+    const byName = new Map(catalog.items.map((item) => [item.name, item]));
+    // 账号扫描是固定 interval 节奏，但间隔可编辑（不再暴露成"每周/每天"选择）。
+    expect(byName.get('user-scan')?.schedule.kind).toBe('interval');
+    expect(byName.get('user-scan')?.schedule_editable).toBe(true);
+    // 巡检类可编辑间隔；固定节奏的任务不可编辑。
+    expect(byName.get('collect')?.schedule_editable).toBe(true);
+    expect(byName.get('inventory')?.schedule_editable).toBe(false);
+    expect(byName.get('prune')?.schedule_editable).toBe(false);
+  });
+});

@@ -91,6 +91,8 @@ export interface TaskCatalogItem {
   toggleable: boolean;
   /** 是否支持「立即运行」。 */
   runnable: boolean;
+  /** 是否允许编辑调度（否则为固定节奏，只能查看）。 */
+  schedule_editable?: boolean;
 }
 
 /** `GET /api/system/tasks/config` 的响应。 */
@@ -432,6 +434,13 @@ export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCat
       num('backup_keep', '保留份数', backupKeep, 7, { section: 'monitoring', path: ['backup_keep'], min: 1, max: 60, unit: '份' }),
     ],
   });
+
+  // Which tasks allow editing their cadence (have a SCHEDULE_PATHS landing in
+  // task-settings). Others run on a fixed cadence and are shown read-only.
+  const editableSchedules = new Set([
+    'collect', 'disk-poll', 'user-scan', 'daily-report', 'weekly-report', 'monthly-report',
+  ]);
+  for (const item of items) item.schedule_editable = editableSchedules.has(item.name);
 
   // 稳定 revision：全部任务名 + 每个参数当前值 + 调度值 + 启停意愿的摘要。
   const digestSource = JSON.stringify(items.map(item => ({
