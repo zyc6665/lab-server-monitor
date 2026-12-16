@@ -85,10 +85,12 @@ export interface UpdaterControl {
   check: () => Promise<UpdaterEvent>;
   download: () => Promise<UpdaterEvent>;
   install: () => UpdaterEvent;
+  /** Last event emitted (for a freshly opened settings panel to seed its view). */
+  state: () => UpdaterEvent | null;
   dispose: () => void;
 }
 
-const IPC_CHANNELS = ['update:check', 'update:download', 'update:install'] as const;
+const IPC_CHANNELS = ['update:check', 'update:download', 'update:install', 'update:state'] as const;
 
 function toMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -142,9 +144,11 @@ export function createUpdater(options: CreateUpdaterOptions): UpdaterControl {
   let disposed = false;
   let downloading = false;
   let downloaded = false;
+  let last: UpdaterEvent | null = null;
 
   function emit(event: UpdaterEvent): void {
     if (disposed) return;
+    last = event;
     try {
       notify(event);
     } catch (error) {
@@ -281,6 +285,12 @@ export function createUpdater(options: CreateUpdaterOptions): UpdaterControl {
     const result = install();
     return { ...result, ok: result.status !== 'error' };
   });
+  ipcMain.handle('update:state', (event) => {
+    if (!trusted(event)) {
+      return { status: 'error', error: 'forbidden', ok: false };
+    }
+    return { ...(last ?? { status: 'idle' }), ok: true };
+  });
 
   function dispose(): void {
     if (disposed) return;
@@ -302,5 +312,5 @@ export function createUpdater(options: CreateUpdaterOptions): UpdaterControl {
     }
   }
 
-  return { check, download, install, dispose };
+  return { check, download, install, state: () => last, dispose };
 }

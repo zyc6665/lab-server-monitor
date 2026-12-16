@@ -43,6 +43,7 @@ interface UpdateStatus {
 }
 
 const UPDATE_TEXT: Record<string, string> = {
+  idle: '尚未检查更新',
   checking: '正在检查更新…',
   'update-available': '发现新版本，正在自动准备',
   available: '发现新版本，正在自动准备',
@@ -82,10 +83,19 @@ export function SettingsView(props: {
   }, [load]);
 
   useEffect(() => {
+    // Seed from the last known status so a panel opened mid-download shows it,
+    // then follow live `update:status` pushes for progress/completion.
+    let cancelled = false;
+    void bridge().getUpdateStatus?.().then((payload) => {
+      if (!cancelled && payload) setUpdate(payload as UpdateStatus);
+    }).catch(() => {});
     const stop = bridge().onUpdateStatus?.((payload) => {
       setUpdate((payload ?? {}) as UpdateStatus);
     });
-    return () => stop?.();
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
   }, []);
 
   async function checkUpdate(): Promise<void> {
@@ -97,6 +107,25 @@ export function SettingsView(props: {
       setUpdate(result as UpdateStatus);
     } catch (cause) {
       setUpdate({ status: 'error', error: cause instanceof Error ? cause.message : '检查更新失败' });
+    }
+  }
+
+  async function downloadUpdate(): Promise<void> {
+    setUpdate((prev) => ({ ...prev, status: 'downloading' }));
+    try {
+      const result = (await bridge().downloadUpdate?.()) ?? {};
+      setUpdate(result as UpdateStatus);
+    } catch (cause) {
+      setUpdate({ status: 'error', error: cause instanceof Error ? cause.message : '下载更新失败' });
+    }
+  }
+
+  async function installUpdate(): Promise<void> {
+    try {
+      const result = (await bridge().installUpdate?.()) ?? {};
+      setUpdate(result as UpdateStatus);
+    } catch (cause) {
+      setUpdate({ status: 'error', error: cause instanceof Error ? cause.message : '安装更新失败' });
     }
   }
 
@@ -182,7 +211,7 @@ export function SettingsView(props: {
               <button
                 type="button"
                 className="btn-primary"
-                onClick={() => void bridge().downloadUpdate?.()}
+                onClick={() => void downloadUpdate()}
               >
                 立即下载
               </button>
@@ -191,7 +220,7 @@ export function SettingsView(props: {
               <button
                 type="button"
                 className="btn-primary"
-                onClick={() => void bridge().installUpdate?.()}
+                onClick={() => void installUpdate()}
               >
                 立即重启安装
               </button>

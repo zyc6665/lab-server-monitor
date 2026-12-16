@@ -42,6 +42,7 @@ export interface DesktopBridge {
   checkForUpdate?(force?: boolean): Promise<unknown>;
   downloadUpdate?(payload?: unknown): Promise<unknown>;
   installUpdate?(payload?: unknown): Promise<unknown>;
+  getUpdateStatus?(): Promise<unknown>;
   onUpdateStatus?(callback: (payload: unknown) => void): () => void;
 }
 

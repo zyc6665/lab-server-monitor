@@ -53,6 +53,8 @@ describe('renderer preload wiring', () => {
     const main = read('src/main/main.ts');
     expect(main).toContain("ipcMain.handle('server:switch'");
     expect(main).toContain('void switchServer()');
+    // Live update lifecycle changes must be pushed to the settings panel.
+    expect(main).toContain("broadcast('update:status'");
   });
 
   it('exposes the trusted-certificate settings channels', () => {
@@ -73,10 +75,10 @@ describe('renderer preload wiring', () => {
   it('preload exposes the desktopBridge updater API used by settings-update.js', () => {
     const preload = read('src/main/preload.ts');
     expect(preload).toContain("exposeInMainWorld('desktopBridge'");
-    for (const key of ['checkForUpdate', 'downloadUpdate', 'installUpdate', 'onUpdateStatus']) {
+    for (const key of ['checkForUpdate', 'downloadUpdate', 'installUpdate', 'getUpdateStatus', 'onUpdateStatus']) {
       expect(preload).toContain(key);
     }
-    for (const ch of ['update:check', 'update:download', 'update:install', 'update:status']) {
+    for (const ch of ['update:check', 'update:download', 'update:install', 'update:state', 'update:status']) {
       expect(preload).toContain(ch);
     }
   });

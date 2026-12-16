@@ -57,6 +57,7 @@ contextBridge.exposeInMainWorld('desktopBridge', {
   checkForUpdate: (force?: boolean) => ipcRenderer.invoke('update:check', Boolean(force)),
   downloadUpdate: (payload?: unknown) => ipcRenderer.invoke('update:download', payload),
   installUpdate: (payload?: unknown) => ipcRenderer.invoke('update:install', payload),
+  getUpdateStatus: () => ipcRenderer.invoke('update:state'),
   onUpdateStatus: (callback: (payload: unknown) => void) => subscribe('update:status', callback),
   saveServerUrl: (url: string) => ipcRenderer.invoke('client-config:save', url),
   cancelServerUrl: () => ipcRenderer.invoke('client-config:cancel'),

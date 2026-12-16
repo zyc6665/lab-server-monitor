@@ -108,13 +108,23 @@ describe('createUpdater wiring', () => {
     expect(autoUpdater.autoInstallOnAppQuit).toBe(true);
   });
 
-  it('registers update:check / update:download / update:install IPC handlers', () => {
+  it('registers update:check / update:download / update:install / update:state IPC handlers', () => {
     const { ipcMain } = setup();
     expect([...ipcMain.handlers.keys()].sort()).toEqual([
       'update:check',
       'update:download',
       'update:install',
+      'update:state',
     ]);
+  });
+
+  it('exposes the last emitted status through update:state', async () => {
+    const { autoUpdater, ipcMain } = setup();
+    expect(ipcMain.invoke('update:state')).toMatchObject({ status: 'idle' });
+    autoUpdater.emit('download-progress', { percent: 33 });
+    expect(ipcMain.invoke('update:state')).toMatchObject({ status: 'downloading', percent: 33 });
+    expect((await ipcMain.invoke('update:download'))).toMatchObject({ status: 'downloaded' });
+    expect(ipcMain.invoke('update:state')).toMatchObject({ status: 'downloaded' });
   });
 
   it('rejects update IPC calls from other origins', async () => {
@@ -292,7 +302,7 @@ describe('event forwarding', () => {
 describe('dispose', () => {
   it('removes handlers/listeners through the returned control', () => {
     const { autoUpdater, ipcMain, control } = setup();
-    expect(ipcMain.handlers.size).toBe(3);
+    expect(ipcMain.handlers.size).toBe(4);
     expect(autoUpdater.listenerCount('update-available')).toBe(1);
     control.dispose();
     expect(ipcMain.handlers.size).toBe(0);

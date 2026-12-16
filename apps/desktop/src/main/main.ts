@@ -383,6 +383,10 @@ function initUpdater(): void {
         console.log(`[update] ${message}`);
       },
       notify: (event) => {
+        // Push every update lifecycle change to the renderer so the settings
+        // panel reflects checking/downloading/downloaded/error live instead of
+        // only when the user clicks a button.
+        broadcast('update:status', event);
         if (event.status === 'error') {
           // eslint-disable-next-line no-console
           console.warn(`[update] error: ${event.error ?? 'unknown'}`);
