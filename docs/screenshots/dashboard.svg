@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 750" width="1200" height="750" role="img" aria-label="实时监控大屏界面示意">
+  <rect width="1200" height="750" fill="#eef2f7"/>
+  <!-- top bar -->
+  <rect x="0" y="0" width="1200" height="64" fill="#ffffff"/>
+  <rect x="0" y="63" width="1200" height="1" fill="#e2e8f0"/>
+  <rect x="20" y="16" width="32" height="32" rx="9" fill="#2563eb"/>
+  <path d="M28 25 h16 M28 31 h16 M30 40 l4 -6 3 8 3 -6 2 4 h6" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+  <text x="62" y="38" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#0f172a">LiaoLab 监控</text>
+  <g font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="13" fill="#64748b">
+    <rect x="210" y="18" width="64" height="28" rx="14" fill="#e0edff"/>
+    <text x="225" y="37" fill="#1d4ed8" font-weight="600">总览</text>
+    <text x="300" y="37">主机</text>
+    <text x="356" y="37">GPU</text>
+    <text x="410" y="37">告警</text>
+    <text x="464" y="37">报表</text>
+  </g>
+  <circle cx="1140" cy="32" r="15" fill="#dbeafe"/>
+  <text x="1140" y="37" font-family="Segoe UI, Arial" font-size="12" fill="#1d4ed8" text-anchor="middle" font-weight="700">A</text>
+  <!-- stat cards -->
+  <g font-family="Segoe UI, Helvetica, Arial, sans-serif">
+    <rect x="24" y="88" width="276" height="96" rx="12" fill="#fff" stroke="#e2e8f0"/>
+    <text x="44" y="118" font-size="13" fill="#64748b">在线主机</text>
+    <text x="44" y="158" font-size="30" font-weight="700" fill="#0f172a">6 / 6</text>
+    <rect x="232" y="112" width="46" height="46" rx="12" fill="#e7f6ee"/>
+    <path d="M247 135 l7 7 12 -14" stroke="#16a34a" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <rect x="316" y="88" width="276" height="96" rx="12" fill="#fff" stroke="#e2e8f0"/>
+    <text x="336" y="118" font-size="13" fill="#64748b">GPU 显卡</text>
+    <text x="336" y="158" font-size="30" font-weight="700" fill="#0f172a">12 卡</text>
+    <rect x="524" y="112" width="46" height="46" rx="12" fill="#e0edff"/>
+    <rect x="537" y="124" width="20" height="20" rx="4" fill="#2563eb"/>
+
+    <rect x="608" y="88" width="276" height="96" rx="12" fill="#fff" stroke="#e2e8f0"/>
+    <text x="628" y="118" font-size="13" fill="#64748b">平均利用率</text>
+    <text x="628" y="158" font-size="30" font-weight="700" fill="#0f172a">68%</text>
+    <rect x="816" y="112" width="46" height="46" rx="12" fill="#eef2ff"/>
+    <path d="M828 146 l9 -14 7 10 7 -16" stroke="#6366f1" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <rect x="900" y="88" width="276" height="96" rx="12" fill="#fff" stroke="#e2e8f0"/>
+    <text x="920" y="118" font-size="13" fill="#64748b">待处理告警</text>
+    <text x="920" y="158" font-size="30" font-weight="700" fill="#0f172a">2</text>
+    <rect x="1108" y="112" width="46" height="46" rx="12" fill="#fef3c7"/>
+    <path d="M1131 122 l10 20 h-20 z" fill="none" stroke="#d97706" stroke-width="2.4" stroke-linejoin="round"/>
+  </g>
+  <!-- chart card -->
+  <rect x="24" y="204" width="748" height="330" rx="12" fill="#fff" stroke="#e2e8f0"/>
+  <text x="44" y="236" font-family="Segoe UI, Arial" font-size="15" font-weight="700" fill="#0f172a">GPU 实时利用率</text>
+  <text x="44" y="256" font-family="Segoe UI, Arial" font-size="12" fill="#94a3b8">最近 10 分钟 · 每 10 秒采样</text>
+  <g stroke="#eef2f7" stroke-width="1">
+    <line x1="60" y1="300" x2="736" y2="300"/><line x1="60" y1="350" x2="736" y2="350"/>
+    <line x1="60" y1="400" x2="736" y2="400"/><line x1="60" y1="450" x2="736" y2="450"/>
+    <line x1="60" y1="500" x2="736" y2="500"/>
+  </g>
+  <path d="M60 470 L120 430 L180 452 L240 392 L300 410 L360 350 L420 372 L480 322 L540 350 L600 300 L660 338 L736 312"
+        fill="none" stroke="#2563eb" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M60 470 L120 430 L180 452 L240 392 L300 410 L360 350 L420 372 L480 322 L540 350 L600 300 L660 338 L736 312 L736 510 L60 510 Z"
+        fill="#2563eb" opacity="0.08"/>
+  <path d="M60 500 L120 486 L180 470 L240 490 L300 452 L360 470 L420 438 L480 456 L540 430 L600 448 L660 420 L736 436"
+        fill="none" stroke="#22c55e" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- right column: host load -->
+  <rect x="788" y="204" width="388" height="330" rx="12" fill="#fff" stroke="#e2e8f0"/>
+  <text x="808" y="236" font-family="Segoe UI, Arial" font-size="15" font-weight="700" fill="#0f172a">主机负载</text>
+  <g font-family="Segoe UI, Arial" font-size="12" fill="#475569">
+    <text x="808" y="278">A100</text><rect x="856" y="266" width="250" height="14" rx="7" fill="#eef2f7"/><rect x="856" y="266" width="205" height="14" rx="7" fill="#2563eb"/><text x="1116" y="278" fill="#64748b">82%</text>
+    <text x="808" y="312">4090</text><rect x="856" y="300" width="250" height="14" rx="7" fill="#eef2f7"/><rect x="856" y="300" width="140" height="14" rx="7" fill="#22c55e"/><text x="1116" y="312" fill="#64748b">56%</text>
+    <text x="808" y="346">H100</text><rect x="856" y="334" width="250" height="14" rx="7" fill="#eef2f7"/><rect x="856" y="334" width="178" height="14" rx="7" fill="#6366f1"/><text x="1116" y="346" fill="#64748b">71%</text>
+    <text x="808" y="380">k80</text><rect x="856" y="368" width="250" height="14" rx="7" fill="#eef2f7"/><rect x="856" y="368" width="92" height="14" rx="7" fill="#f59e0b"/><text x="1116" y="380" fill="#64748b">37%</text>
+    <text x="808" y="414">p100-1</text><rect x="856" y="402" width="250" height="14" rx="7" fill="#eef2f7"/><rect x="856" y="402" width="60" height="14" rx="7" fill="#94a3b8"/><text x="1116" y="414" fill="#64748b">24%</text>
+    <text x="808" y="448">p100-2</text><rect x="856" y="436" width="250" height="14" rx="7" fill="#eef2f7"/><rect x="856" y="436" width="120" height="14" rx="7" fill="#22c55e"/><text x="1116" y="448" fill="#64748b">48%</text>
+  </g>
+  <rect x="808" y="474" width="348" height="40" rx="10" fill="#f8fafc"/>
+  <text x="824" y="499" font-family="Segoe UI, Arial" font-size="12" fill="#64748b">GPU 预约窗口：2 位成员排队中</text>
+  <!-- table -->
+  <rect x="24" y="552" width="1152" height="174" rx="12" fill="#fff" stroke="#e2e8f0"/>
+  <text x="44" y="584" font-family="Segoe UI, Arial" font-size="15" font-weight="700" fill="#0f172a">主机一览</text>
+  <g font-family="Segoe UI, Arial" font-size="12" fill="#94a3b8">
+    <text x="44" y="616">主机</text><text x="220" y="616">GPU</text><text x="360" y="616">利用率</text><text x="500" y="616">显存</text><text x="660" y="616">状态</text><text x="820" y="616">负责人</text>
+  </g>
+  <line x1="24" y1="628" x2="1176" y2="628" stroke="#eef2f7"/>
+  <g font-family="Segoe UI, Arial" font-size="12" fill="#334155">
+    <text x="44" y="654">A100</text><text x="220" y="654">2 × A100</text><text x="360" y="654">82%</text><text x="500" y="654">61 / 80 GB</text>
+    <rect x="660" y="642" width="72" height="20" rx="10" fill="#e7f6ee"/><text x="676" y="656" fill="#16a34a" font-size="11">运行中</text><text x="820" y="654">成员 A</text>
+    <text x="44" y="682">H100</text><text x="220" y="682">1 × H100</text><text x="360" y="682">71%</text><text x="500" y="682">55 / 80 GB</text>
+    <rect x="660" y="670" width="72" height="20" rx="10" fill="#e7f6ee"/><text x="676" y="684" fill="#16a34a" font-size="11">运行中</text><text x="820" y="682">成员 B</text>
+    <text x="44" y="710">k80</text><text x="220" y="710">8 × K80</text><text x="360" y="710">37%</text><text x="500" y="710">—</text>
+    <rect x="660" y="698" width="72" height="20" rx="10" fill="#eef2f7"/><text x="676" y="712" fill="#64748b" font-size="11">在线</text><text x="820" y="710">成员 C</text>
+  </g>
+  <text x="1180" y="740" font-family="Segoe UI, Arial" font-size="10" fill="#cbd5e1" text-anchor="end">示意图 · 非真实数据</text>
+</svg>

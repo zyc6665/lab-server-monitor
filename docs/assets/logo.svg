@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="120" height="120" role="img" aria-label="LiaoLab ServerMonitor">
+  <defs>
+    <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3b82f6"/>
+      <stop offset="1" stop-color="#1d4ed8"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="224" height="224" rx="52" fill="url(#lg)"/>
+  <g fill="none" stroke="#ffffff" stroke-width="10" stroke-linecap="round">
+    <rect x="62" y="58" width="116" height="30" rx="8"/>
+    <rect x="62" y="98" width="116" height="30" rx="8"/>
+  </g>
+  <circle cx="82" cy="73" r="5" fill="#bfdbfe"/>
+  <circle cx="82" cy="113" r="5" fill="#bfdbfe"/>
+  <path d="M54 182 H92 l12 -28 18 54 17 -42 12 16 H186" fill="none" stroke="#ffffff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

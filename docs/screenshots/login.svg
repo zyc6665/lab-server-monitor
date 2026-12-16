@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 720" width="1200" height="720" role="img" aria-label="登录与邀请码注册界面示意">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b2a5b"/><stop offset="1" stop-color="#1e40af"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="720" fill="url(#bg)"/>
+  <circle cx="980" cy="120" r="220" fill="#ffffff" opacity="0.04"/>
+  <circle cx="180" cy="640" r="260" fill="#ffffff" opacity="0.05"/>
+  <!-- brand -->
+  <rect x="80" y="90" width="120" height="120" rx="30" fill="#ffffff" opacity="0.12"/>
+  <rect x="104" y="112" width="72" height="20" rx="6" fill="none" stroke="#fff" stroke-width="5"/>
+  <rect x="104" y="140" width="72" height="20" rx="6" fill="none" stroke="#fff" stroke-width="5"/>
+  <path d="M96 184 h22 l7 -15 10 30 9 -24 7 9 h22" fill="none" stroke="#93c5fd" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="80" y="270" font-family="Segoe UI, Arial" font-size="34" font-weight="800" fill="#fff">LiaoLab</text>
+  <text x="80" y="308" font-family="Segoe UI, Arial" font-size="18" fill="#bfdbfe">实验室服务器监控平台</text>
+  <text x="80" y="352" font-family="Segoe UI, Arial" font-size="13" fill="#93c5fd">GPU · 主机 · 容器归属 · 预约 · 告警</text>
+
+  <!-- login card -->
+  <rect x="560" y="96" width="560" height="528" rx="20" fill="#ffffff"/>
+  <text x="600" y="152" font-family="Segoe UI, Arial" font-size="24" font-weight="800" fill="#0f172a">欢迎登录</text>
+  <text x="600" y="180" font-family="Segoe UI, Arial" font-size="13" fill="#64748b">选择身份，进入你的工作空间</text>
+
+  <rect x="600" y="206" width="480" height="96" rx="14" fill="#f8fafc" stroke="#e2e8f0"/>
+  <circle cx="648" cy="254" r="22" fill="#e0edff"/><text x="648" y="260" font-family="Segoe UI, Arial" font-size="16" fill="#1d4ed8" text-anchor="middle" font-weight="700">人</text>
+  <text x="690" y="248" font-family="Segoe UI, Arial" font-size="15" font-weight="700" fill="#0f172a">实验室成员</text>
+  <text x="690" y="270" font-family="Segoe UI, Arial" font-size="12" fill="#94a3b8">查看我的服务器与资源用量</text>
+
+  <rect x="600" y="316" width="480" height="96" rx="14" fill="#f8fafc" stroke="#e2e8f0"/>
+  <circle cx="648" cy="364" r="22" fill="#e0e7ff"/><text x="648" y="370" font-family="Segoe UI, Arial" font-size="16" fill="#4338ca" text-anchor="middle" font-weight="700">管</text>
+  <text x="690" y="358" font-family="Segoe UI, Arial" font-size="15" font-weight="700" fill="#0f172a">管理与运维</text>
+  <text x="690" y="380" font-family="Segoe UI, Arial" font-size="12" fill="#94a3b8">管理集群、告警与账号</text>
+
+  <rect x="600" y="440" width="480" height="1" fill="#eef2f7"/>
+  <text x="600" y="486" font-family="Segoe UI, Arial" font-size="13" fill="#64748b">没有账号？</text>
+  <rect x="690" y="466" width="180" height="34" rx="17" fill="#eff6ff" stroke="#bfdbfe"/>
+  <text x="710" y="488" font-family="Segoe UI, Arial" font-size="13" fill="#1d4ed8" font-weight="600">用邀请码注册 →</text>
+
+  <!-- small register modal hint -->
+  <rect x="600" y="520" width="480" height="76" rx="14" fill="#f0f6ff" stroke="#bfdbfe"/>
+  <text x="620" y="548" font-family="Segoe UI, Arial" font-size="13" font-weight="700" fill="#1d4ed8">邀请码自助注册</text>
+  <text x="620" y="572" font-family="Segoe UI, Arial" font-size="12" fill="#475569">填写邀请码 + 用户名 + 密码，注册后仅能查看本人关联的服务器</text>
+
+  <text x="1160" y="700" font-family="Segoe UI, Arial" font-size="10" fill="#93c5fd" text-anchor="end">示意图 · 非真实数据</text>
+</svg>

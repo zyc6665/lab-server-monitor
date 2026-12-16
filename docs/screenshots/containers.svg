@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 720" width="1200" height="720" role="img" aria-label="我的容器多选认领界面示意">
+  <rect width="1200" height="720" fill="#eef2f7"/>
+  <rect x="0" y="0" width="1200" height="60" fill="#fff"/><rect x="0" y="59" width="1200" height="1" fill="#e2e8f0"/>
+  <rect x="20" y="14" width="32" height="32" rx="9" fill="#2563eb"/>
+  <text x="62" y="36" font-family="Segoe UI, Arial" font-size="16" font-weight="700" fill="#0f172a">LiaoLab 监控 · 我的容器</text>
+
+  <!-- host tabs -->
+  <g font-family="Segoe UI, Arial" font-size="13">
+    <rect x="24" y="80" width="120" height="30" rx="15" fill="#e0edff"/><text x="52" y="100" fill="#1d4ed8" font-weight="600">4090</text><text x="108" y="100" fill="#64748b">1</text>
+    <rect x="152" y="80" width="120" height="30" rx="15" fill="#fff" stroke="#e2e8f0"/><text x="180" y="100" fill="#475569">H100</text>
+    <rect x="280" y="80" width="120" height="30" rx="15" fill="#fff" stroke="#e2e8f0"/><text x="308" y="100" fill="#475569">A100</text>
+  </g>
+
+  <!-- account card -->
+  <rect x="24" y="126" width="560" height="72" rx="12" fill="#fff" stroke="#e2e8f0"/>
+  <text x="44" y="152" font-family="Segoe UI, Arial" font-size="13" fill="#64748b">服务器账号</text>
+  <rect x="44" y="162" width="330" height="26" rx="6" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="56" y="180" font-family="Segoe UI, Arial" font-size="12" fill="#334155">zhuwy（朱文字）</text>
+
+  <!-- claim card with checklist -->
+  <rect x="24" y="214" width="560" height="340" rx="12" fill="#fff" stroke="#e2e8f0"/>
+  <text x="44" y="244" font-family="Segoe UI, Arial" font-size="15" font-weight="700" fill="#0f172a">认领新容器</text>
+  <text x="44" y="264" font-family="Segoe UI, Arial" font-size="12" fill="#94a3b8">勾选一台主机上运行中的容器，一次提交多条申请</text>
+  <g font-family="Segoe UI, Arial" font-size="12" fill="#475569">
+    <text x="44" y="292" fill="#64748b">运行中的容器（可多选） · 已选 2 / 3</text>
+    <rect x="44" y="304" width="500" height="44" rx="9" fill="#f0f6ff" stroke="#bfdbfe"/>
+    <rect x="60" y="318" width="16" height="16" rx="4" fill="#2563eb"/><path d="M64 326 l3 3 6 -7" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="88" y="331" fill="#0f172a" font-weight="600">vision-train</text><text x="230" y="331" fill="#94a3b8">3f7ac9d2b1e0 · 占用 GPU</text>
+
+    <rect x="44" y="356" width="500" height="44" rx="9" fill="#f0f6ff" stroke="#bfdbfe"/>
+    <rect x="60" y="370" width="16" height="16" rx="4" fill="#2563eb"/><path d="M64 378 l3 3 6 -7" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="88" y="383" fill="#0f172a" font-weight="600">exp-team</text><text x="230" y="383" fill="#94a3b8">a91c47e0f255</text>
+
+    <rect x="44" y="408" width="500" height="44" rx="9" fill="#fff" stroke="#e2e8f0"/>
+    <rect x="60" y="422" width="16" height="16" rx="4" fill="#fff" stroke="#cbd5e1"/>
+    <text x="88" y="435" fill="#0f172a" font-weight="600">agent-zhang</text><text x="230" y="435" fill="#94a3b8">c0d5e6f7a8b9 · 占用 GPU</text>
+  </g>
+  <rect x="44" y="470" width="150" height="34" rx="8" fill="#2563eb"/>
+  <text x="66" y="492" font-family="Segoe UI, Arial" font-size="13" fill="#fff" font-weight="600">提交认领申请（2）</text>
+  <text x="44" y="530" font-family="Segoe UI, Arial" font-size="11" fill="#94a3b8">认领只影响平台作业归属，不改变服务器登录或容器权限</text>
+
+  <!-- my claims -->
+  <rect x="604" y="214" width="572" height="340" rx="12" fill="#fff" stroke="#e2e8f0"/>
+  <text x="624" y="244" font-family="Segoe UI, Arial" font-size="15" font-weight="700" fill="#0f172a">我的申请</text>
+  <g font-family="Segoe UI, Arial" font-size="12">
+    <g fill="#94a3b8"><text x="624" y="276">类型</text><text x="704" y="276">容器</text><text x="860" y="276">状态</text><text x="1000" y="276">提交时间</text></g>
+    <line x1="604" y1="288" x2="1176" y2="288" stroke="#eef2f7"/>
+    <text x="624" y="314" fill="#334155">认领</text><text x="704" y="314" fill="#334155">vision-train</text>
+    <rect x="860" y="300" width="72" height="20" rx="10" fill="#e7f6ee"/><text x="876" y="314" fill="#16a34a" font-size="11">已通过</text>
+    <text x="1000" y="314" fill="#94a3b8">12-16 20:21</text>
+    <text x="624" y="348" fill="#334155">认领</text><text x="704" y="348" fill="#334155">exp-team</text>
+    <rect x="860" y="334" width="72" height="20" rx="10" fill="#fef3c7"/><text x="876" y="348" fill="#d97706" font-size="11">待审核</text>
+    <text x="1000" y="348" fill="#94a3b8">12-16 21:02</text>
+  </g>
+
+  <!-- bound containers -->
+  <rect x="24" y="572" width="1152" height="120" rx="12" fill="#fff" stroke="#e2e8f0"/>
+  <text x="44" y="602" font-family="Segoe UI, Arial" font-size="15" font-weight="700" fill="#0f172a">4090 · 已认领容器</text>
+  <g font-family="Segoe UI, Arial" font-size="12">
+    <text x="44" y="634" fill="#334155">vision-train</text><text x="220" y="634" fill="#64748b">独占</text><text x="360" y="634" fill="#64748b">zhuwy</text>
+    <rect x="500" y="620" width="64" height="20" rx="10" fill="#e7f6ee"/><text x="514" y="635" fill="#16a34a" font-size="11">运行中</text>
+    <text x="1100" y="634" fill="#2563eb" font-size="12">申请解绑</text>
+  </g>
+  <text x="1180" y="708" font-family="Segoe UI, Arial" font-size="10" fill="#cbd5e1" text-anchor="end">示意图 · 非真实数据</text>
+</svg>
