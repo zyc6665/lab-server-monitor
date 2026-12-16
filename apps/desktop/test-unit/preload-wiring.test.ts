@@ -10,6 +10,7 @@ describe('renderer preload wiring', () => {
     const main = read('src/main/main.ts');
     expect(main).toMatch(/preload:\s*path\.join\(__dirname,\s*'preload\.cjs'\)/);
     expect(main).toMatch(/contextIsolation:\s*true/);
+    expect(main).toMatch(/sandbox:\s*true/);
   });
 
   it('main process never spawns a local backend', () => {
