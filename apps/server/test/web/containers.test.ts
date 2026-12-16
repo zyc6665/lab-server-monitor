@@ -434,3 +434,61 @@ describe('member claims', () => {
     expect(withdrawn.body.claim.status).toBe('withdrawn');
   });
 });
+
+describe('member available containers', () => {
+  it('lists claimable running containers only for the member hosts', async () => {
+    const fresh = freshDb();
+    const other = 'd'.repeat(64);
+    const catalog: Catalog = {
+      [HOST]: snapshot(),
+      otherHost: snapshot({ instance: 'inst-other', containers: [{ id: other, name: 'secret' }] }),
+    };
+    const member = memberFixture(fresh, catalog);
+
+    const first = await request(member.app).get('/api/my/containers').set('Cookie', member.cookie);
+    expect(first.status).toBe(200);
+    expect(first.body.available).toEqual([
+      { host: HOST, container_ref: A.slice(0, 12), name: 'vision-train', on_gpu: false },
+      { host: HOST, container_ref: B.slice(0, 12), name: 'exp-team', on_gpu: false },
+    ]);
+    expect(first.body.catalogs).toContainEqual(expect.objectContaining({ host: HOST, fresh: true }));
+    // Never leak full ids or another host's containers.
+    expect(JSON.stringify(first.body)).not.toContain(A);
+    expect(JSON.stringify(first.body)).not.toContain(B);
+    expect(JSON.stringify(first.body)).not.toContain('secret');
+
+    // A bound container and the member's own pending target are no longer offered.
+    const adminApp = buildApp(fresh, catalog);
+    const adminCookieValue = adminCookie(adminApp);
+    const bound = await request(adminApp)
+      .post('/api/containers/bindings')
+      .set('Cookie', adminCookieValue)
+      .set('X-CSRF-Token', 't')
+      .send({ host: HOST, container_ref: A.slice(0, 12), kind: 'exclusive', link_id: member.linkId });
+    expect(bound.status).toBe(201);
+
+    const afterBind = await request(member.app).get('/api/my/containers').set('Cookie', member.cookie);
+    expect(afterBind.body.available.map((item: { container_ref: string }) => item.container_ref))
+      .toEqual([B.slice(0, 12)]);
+
+    const claimed = await request(member.app)
+      .post('/api/my/container-claims')
+      .set('Cookie', member.cookie)
+      .set('X-CSRF-Token', 'csrf-token')
+      .send({ host: HOST, link_id: member.linkId, name: B.slice(0, 12), kind: 'claim' });
+    expect(claimed.status).toBe(201);
+
+    const afterClaim = await request(member.app).get('/api/my/containers').set('Cookie', member.cookie);
+    expect(afterClaim.body.available).toEqual([]);
+  });
+
+  it('marks a stale catalog and offers no containers', async () => {
+    const fresh = freshDb();
+    const catalog: Catalog = { [HOST]: snapshot({ sampled_at: Date.now() - 120_000 }) };
+    const member = memberFixture(fresh, catalog);
+    const res = await request(member.app).get('/api/my/containers').set('Cookie', member.cookie);
+    expect(res.status).toBe(200);
+    expect(res.body.available).toEqual([]);
+    expect(res.body.catalogs).toContainEqual(expect.objectContaining({ host: HOST, fresh: false }));
+  });
+});

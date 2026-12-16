@@ -476,9 +476,12 @@ export function registerContainersRoutes(app: Express, deps: ContainersRouteDeps
     }
     const view = listMemberContainers(db, memberId);
     const snapshots = new Map<string, ContainerSnapshotLike | undefined>();
+    const snapshotOf = (host: string): ContainerSnapshotLike | undefined => {
+      if (!snapshots.has(host)) snapshots.set(host, snapshotFor(host));
+      return snapshots.get(host);
+    };
     const containers = view.containers.map((item) => {
-      if (!snapshots.has(item.host)) snapshots.set(item.host, snapshotFor(item.host));
-      const snapshot = snapshots.get(item.host);
+      const snapshot = snapshotOf(item.host);
       const live = snapshot?.containers.find(
         (entry) => normalizeContainerId(entry.id) === item.container_id,
       );
@@ -495,7 +498,59 @@ export function registerContainersRoutes(app: Express, deps: ContainersRouteDeps
         started_at: item.started_at,
       };
     });
-    res.json({ containers, accounts: view.accounts, claims: view.claims.map(claimItem) });
+
+    // Live containers the member can pick from, restricted to the hosts where
+    // they hold an active account. Only the 12-char reference, name and GPU hint
+    // are exposed — never the full id or the host instance hash. Containers that
+    // already have an active binding (anyone's) and this member's own pending
+    // claim targets are left out so the list only offers claimable containers.
+    const accountHosts = [...new Set(view.accounts.map((account) => account.host))].sort(
+      (left, right) => left.localeCompare(right),
+    );
+    const available: Array<Record<string, unknown>> = [];
+    const catalogs: Array<Record<string, unknown>> = [];
+    for (const host of accountHosts) {
+      const snapshot = snapshotOf(host);
+      const fresh = isFreshCatalog(snapshot);
+      catalogs.push({
+        host,
+        quality: snapshot?.quality ?? 'unsupported',
+        sampled_at: snapshot?.sampled_at ?? 0,
+        fresh,
+      });
+      if (!fresh || !snapshot) continue;
+      const bound = new Set(
+        listActiveBindings(db, host, snapshot.instance).map((binding) => binding.container_id),
+      );
+      const ownPending = new Set(
+        view.claims
+          .filter((claim) =>
+            claim.kind === 'claim'
+            && claim.status === 'pending'
+            && claim.host_name === host
+            && claim.host_instance === snapshot.instance)
+          .map((claim) => claim.container_id),
+      );
+      const onGpu = onGpuFor(host);
+      for (const entry of snapshot.containers) {
+        const id = normalizeContainerId(entry.id);
+        if (id === null || bound.has(id) || ownPending.has(id)) continue;
+        available.push({
+          host,
+          container_ref: containerRef(id),
+          name: entry.name,
+          on_gpu: onGpu.has(id),
+        });
+      }
+    }
+
+    res.json({
+      containers,
+      accounts: view.accounts,
+      claims: view.claims.map(claimItem),
+      available,
+      catalogs,
+    });
   });
 
   app.post(ENDPOINTS.api_my_container_claims, (req, res) => {
