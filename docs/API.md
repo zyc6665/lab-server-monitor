@@ -3,7 +3,7 @@
 > 自动生成，请勿手工编辑。运行 `pnpm --filter servermonitor-backend run api:doc` 重新生成。
 > 端点注册表来源：`apps/server/src/web/routes/registry.ts`。
 
-- API 端点：135 个
+- API 端点：147 个
 - 页面路由：23 个（仅 `SERVERMONITOR_API_ONLY=0` 兼容模式提供；生产默认纯 API 模式会返回 JSON 404）
 - 运行时可通过 `GET /api/system/endpoints` 获取 JSON 版本，`GET /api/version` 可在登录前检查服务端版本。
 - [实时监控接口与数据保留](architecture/realtime-monitoring.md#实时监控接口) 包含采样字段、订阅范围、作业历史和告警证据。
@@ -118,10 +118,22 @@
 | `api_system_tasks` | `/api/system/tasks` |
 | `api_system_task_runs` | `/api/system/tasks/{name}/runs` |
 | `api_run_system_task` | `/api/system/tasks/{name}/run` |
+| `api_system_tasks_config` | `/api/system/tasks/config` |
+| `api_system_task_preview` | `/api/system/tasks/{name}/preview` |
+| `api_system_task_config` | `/api/system/tasks/{name}/config` |
 | `api_events` | `/api/events` |
 | `api_my_events` | `/api/my/events` |
 | `api_my_telemetry` | `/api/my/telemetry` |
 | `api_telemetry` | `/api/telemetry` |
+| `api_containers` | `/api/containers` |
+| `api_container_bindings` | `/api/containers/bindings` |
+| `api_container_binding_revoke` | `/api/containers/bindings/{binding_id}/revoke` |
+| `api_container_claims` | `/api/containers/claims` |
+| `api_container_claim_approve` | `/api/containers/claims/{claim_id}/approve` |
+| `api_container_claim_reject` | `/api/containers/claims/{claim_id}/reject` |
+| `api_my_containers` | `/api/my/containers` |
+| `api_my_container_claims` | `/api/my/container-claims` |
+| `api_my_container_claim_withdraw` | `/api/my/container-claims/{claim_id}/withdraw` |
 | `api_reports_preview` | `/api/reports/preview` |
 | `api_reports_history` | `/api/reports/history` |
 | `api_reports_send` | `/api/reports/send` |
