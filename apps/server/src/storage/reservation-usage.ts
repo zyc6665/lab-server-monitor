@@ -1,4 +1,5 @@
 import { normalizeDt, toLocalWall } from '../runtime/schedule-time';
+import { resolveJobOwner, type OwnershipIndex } from '../runtime/job-owner';
 import type { LiveSample } from '../runtime/telemetry';
 
 type Database = import('better-sqlite3').Database;
@@ -107,13 +108,18 @@ export function reliableJobs(point: LiveSample | undefined, now: number) {
 }
 
 interface Observation {
-  host: string; start: number; end: number; users: Map<string, Set<string>>;
+  host: string; start: number; end: number;
+  /** Card uuid → usernames observed running (unresolved jobs keep the raw account). */
+  users: Map<string, Set<string>>;
+  /** Card uuid → member ids that own a job observed running on the card. */
+  owners: Map<string, Set<number>>;
 }
 
 // Accumulate disjoint intervals in memory, then write only reservation totals at the usual stats flush.
 export class ReservationMeter {
   private previous = new Map<string, LiveSample>();
   private pending: Observation[] = [];
+  constructor(private readonly ownership?: OwnershipIndex) {}
   detach(host: string) { this.previous.delete(host); }
 
   observe(point: LiveSample) {
@@ -125,15 +131,20 @@ export class ReservationMeter {
       || point.jobs_sampled_at! - prev.jobs_sampled_at! > 30000 || point.received_at <= prev.received_at
       || point.received_at - prev.received_at > 30000) return;
     const users = new Map<string,Set<string>>();
+    const owners = new Map<string,Set<number>>();
     for (const gpu of point.gpus) {
-      if (prev.gpus.some(g => g.uuid === gpu.uuid)) users.set(gpu.uuid,new Set());
+      if (prev.gpus.some(g => g.uuid === gpu.uuid)) { users.set(gpu.uuid,new Set()); owners.set(gpu.uuid,new Set()); }
     }
     const prior = new Set(prev.jobs!.map(job => JSON.stringify([job.uuid,job.user])));
+    const ownership = this.ownership ? this.ownership.ownership(point.host, point.instance ?? '', point.received_at) : undefined;
     for (const job of point.jobs!) {
-      if (prior.has(JSON.stringify([job.uuid,job.user]))) users.get(job.uuid)?.add(job.user);
+      if (!prior.has(JSON.stringify([job.uuid,job.user]))) continue;
+      const resolved = ownership ? resolveJobOwner(job, ownership) : undefined;
+      if (resolved?.member_id != null) owners.get(job.uuid)?.add(resolved.member_id);
+      else users.get(job.uuid)?.add(job.user);
     }
-    if (!users.size) return;
-    this.pending.push({ host:point.host, start:prev.received_at, end:point.received_at, users });
+    if (!users.size && !owners.size) return;
+    this.pending.push({ host:point.host, start:prev.received_at, end:point.received_at, users, owners });
     if (this.pending.length > 8192) this.pending.splice(0,1024);
   }
 
@@ -153,11 +164,12 @@ export class ReservationMeter {
       for (const sample of this.pending) {
         if (sample.host !== row.host) continue;
         const users = sample.users.get(row.uuid);
-        if (!users) continue;
+        const memberOwners = sample.owners.get(row.uuid);
+        if (!users && !memberOwners) continue;
         const duration = Math.min(sample.end,row.cancelled_at ?? row.ends_at) - Math.max(sample.start,row.available_from ?? row.starts_at);
         if (duration <= 0) continue;
         observed += duration;
-        if ([...users].some(name => owners.has(name))) used += duration;
+        if (memberOwners?.has(row.member_id) || (owners && [...users!].some(name => owners.has(name)))) used += duration;
       }
       if (observed) write.run(observed,used,row.id);
     }

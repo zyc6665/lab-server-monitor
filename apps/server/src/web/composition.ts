@@ -70,6 +70,8 @@ import { registerSftpRoutes } from './routes/sftp';
 import { canUseTerminal } from './middleware/authorize';
 import { registerMetricsRoutes } from './routes/metrics';
 import { registerEventsRoutes } from './routes/events';
+import { registerContainersRoutes, type ContainersRouteDeps } from './routes/containers';
+import { getContainerSnapshot } from '../runtime/container-catalog';
 
 type SqliteDatabase = import('better-sqlite3').Database;
 
@@ -93,6 +95,7 @@ export interface CompositionDeps {
   sshTerminal?: Partial<SshTerminalRouteDeps>;
   tasks?: Partial<TasksRouteDeps>;
   reports?: Partial<ReportsRouteDeps>;
+  containers?: Partial<ContainersRouteDeps>;
 }
 
 /** Options accepted by {@link createServerApp}. */
@@ -535,6 +538,28 @@ export function createServerApp(opts: CreateServerAppOptions): Express {
       });
       registerSystemRoutes(app, { ...overrides.system, db, config, appVersion });
       registerEventsRoutes(app, { bus: eventBus, db });
+      registerContainersRoutes(app, {
+        ...overrides.containers,
+        db,
+        appVersion,
+        getContainerSnapshot:
+          overrides.containers?.getContainerSnapshot ?? getContainerSnapshot,
+        getOnGpuContainers: overrides.containers?.getOnGpuContainers ?? ((host: string) => {
+          const now = Date.now();
+          const points = eventBus.live.history(host, now);
+          for (let index = points.length - 1; index >= 0; index -= 1) {
+            const point = points[index];
+            if (!point.jobs || point.jobs_quality !== 'ok') continue;
+            if (now - point.received_at > 90_000) continue;
+            const ids = new Set<string>();
+            for (const job of point.jobs) {
+              if (job.container_id) ids.add(job.container_id.toLowerCase());
+            }
+            return ids;
+          }
+          return new Set<string>();
+        }),
+      });
       registerPagesRoutes(app, {
         ...defaults.pages,
         ...overrides.pages,

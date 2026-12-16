@@ -1,5 +1,6 @@
-import type { LiveSample, LiveWindow } from './telemetry';
+import type { LiveJob, LiveSample, LiveWindow } from './telemetry';
 import { ReservationMeter } from '../storage/reservation-usage';
+import { resolveJobOwner, type OwnershipIndex } from './job-owner';
 
 type Database = import('better-sqlite3').Database;
 const HOUR = 3600000;
@@ -13,17 +14,20 @@ function bucket(hour: number, host: string) {
 interface JobRecord {
   host: string; account: string; uuid: string; pid: number; first_seen: number; last_seen: number;
   peak_mb: number | null; ended: number | null; absent: boolean; runtime?: number | null;
+  instance?: string; process_key?: string; container_id?: string; container_state?: 'host' | 'docker' | 'unresolved' | 'unsupported';
 }
 
 export class LiveStats {
-  private readonly meter = new ReservationMeter();
+  private readonly meter: ReservationMeter;
   private readonly buckets = new Map<string, ReturnType<typeof bucket>>();
   private readonly clocks = new Map<string, { last: number; interval: number; jobs?: number }>();
   private readonly running = new Map<string, Map<string, JobRecord>>();
   private readonly changes = new Set<JobRecord>();
   private pruneAt = 0;
 
-  constructor(private readonly db: Database) {}
+  constructor(private readonly db: Database, private readonly ownership?: OwnershipIndex) {
+    this.meter = new ReservationMeter(ownership);
+  }
 
   private row(host: string, now: number) {
     const hour = Math.floor(now / HOUR) * HOUR;
@@ -88,10 +92,13 @@ export class LiveStats {
       const entry = previous && (previous.runtime ?? 0) <= (job.runtime_s ?? 0) ? previous : {
         host, account: job.user, uuid: job.uuid, pid: job.pid, first_seen: now, ended: null,
         last_seen: now, peak_mb: null, absent: false, runtime: job.runtime_s,
+        instance: point.instance, process_key: job.process_key,
+        container_id: job.container_id, container_state: job.container_state,
       };
       entry.last_seen = now;
       entry.runtime = job.runtime_s;
       entry.absent = false;
+      entry.instance = point.instance;
       const peak = job.peak_mb ?? job.used_mb;
       if (peak != null) entry.peak_mb = Math.max(entry.peak_mb ?? 0, peak);
       active.set(key, entry);
@@ -140,12 +147,43 @@ export class LiveStats {
         ended=excluded.ended,peak_mb=excluded.peak_mb`);
       for (const entry of this.changes) jobs.run(entry);
       this.meter.persist(db,now);
+      if (this.ownership) this.writeOwnerSegments(db, now);
       if (now >= this.pruneAt) {
         db.prepare('DELETE FROM gpu_reservations WHERE ends_at < ? OR cancelled_at < ?').run(now - 30 * DAY, now - 30 * DAY);
         db.prepare('DELETE FROM live_hourly WHERE hour < ?').run(now - 30 * DAY);
         db.prepare('DELETE FROM live_job_history WHERE last_seen < ?').run(now - 30 * DAY);
+        db.prepare('DELETE FROM job_owner_segments WHERE ended_at < ?').run(now - 30 * DAY);
       }
     })();
+  }
+
+  /**
+   * Persist ownership segments for ended jobs so personal history and usage can
+   * be attributed "as observed". Only jobs resolved to a real member are kept;
+   * shared / unclaimed / unknown / conflict histories stay absent, matching the
+   * spec's "旧 root 历史保留未知".
+   */
+  private writeOwnerSegments(db: Database, now: number) {
+    if (!this.ownership) return;
+    const insert = db.prepare(`INSERT INTO job_owner_segments
+      (host, account, uuid, pid, first_seen, process_key, started_at, ended_at,
+       member_id, link_id, binding_id, source, observed_at, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    for (const entry of this.changes) {
+      if (entry.ended == null) continue;
+      const sampling: LiveJob = {
+        uuid: entry.uuid, pid: entry.pid, user: entry.account, used_mb: entry.peak_mb,
+        process_key: entry.process_key, container_id: entry.container_id,
+        container_state: entry.container_state,
+      };
+      const ownership = this.ownership.ownership(entry.host, entry.instance ?? '', now);
+      const owned = resolveJobOwner(sampling, ownership);
+      if (owned.member_id == null) continue;
+      insert.run(entry.host, entry.account, entry.uuid, entry.pid, entry.first_seen,
+        entry.process_key ?? null, entry.first_seen, entry.ended,
+        owned.member_id, owned.link_id ?? null, owned.binding_id ?? null,
+        owned.source, entry.ended, new Date().toISOString());
+    }
   }
 }
 
@@ -177,6 +215,37 @@ export function resourceReport(db: Database, now = Date.now()) {
   }
   return { day: query.all(now - DAY, now), week: query.all(now - 7 * DAY, now),
     completed_day: [...completed.values()], completed_until: end };
+}
+
+export interface MemberJobHistoryRow {
+  pid: number;
+  first_seen: number;
+  last_seen: number;
+  ended: number | null;
+  peak_mb: number | null;
+  host: string;
+  account: string;
+  uuid: string;
+  source: string;
+  binding_id: number | null;
+}
+
+/**
+ * A member's GPU job history, attributed via the ownership segments written at
+ * observation time (container-root jobs count for the bound member, native
+ * jobs for the linked account). Ungathered / shared / unclaimed / unknown jobs
+ * never appear because no segment row was written for them.
+ */
+export function memberJobHistory(db: Database, memberId: number, now = Date.now(), limit = 10): MemberJobHistoryRow[] {
+  return db.prepare(`SELECT h.host, h.account, h.uuid, h.pid, h.first_seen, h.last_seen, h.ended, h.peak_mb,
+      s.source, s.binding_id
+    FROM job_owner_segments s
+    JOIN live_job_history h
+      ON h.host = s.host AND h.account = s.account AND h.uuid = s.uuid
+     AND h.pid = s.pid AND h.first_seen = s.first_seen
+    WHERE s.member_id = ? AND h.last_seen >= ?
+    ORDER BY h.last_seen DESC LIMIT ?`)
+    .all(memberId, now - 30 * 86400000, limit) as MemberJobHistoryRow[];
 }
 
 export function captureEvidence(db: Database, live: LiveWindow, host: string, fingerprint: string) {

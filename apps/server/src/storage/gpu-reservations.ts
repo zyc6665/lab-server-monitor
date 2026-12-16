@@ -3,6 +3,7 @@ import { loadEffectiveSettings } from '../config/service';
 import type { LiveWindow } from '../runtime/telemetry';
 import { listSilences } from './alerts';
 import { bindings, charge, DAY, MINUTE, promotions, reliableJobs, savePromotions, usage, waitingUntil, windowAt, type Booking } from './reservation-usage';
+import { getOwnershipIndex, resolveJobOwner } from '../runtime/job-owner';
 
 type Database = import('better-sqlite3').Database;
 type Limits = { quota: number; daily_minutes: number | null; weekly_minutes: number | null };
@@ -88,10 +89,22 @@ export function reservations(db: Database, config: AppConfig, memberId: number |
     const point = latest.get(host);
     let conflict: boolean | null = null;
     if (status === 'confirmed' && starts_at <= now && point && reliableJobs(point,now) && point.gpus.some(g=>g.uuid === uuid)) {
-      const others = point.jobs!.filter(job => job.uuid === uuid && !owner?.has(job.user));
-      conflict = !!others.length;
-      if (memberId != null && !mine && others.some(job => allowed.get(memberId+'/'+host)?.has(job.user))) {
-        conflicts.push({host,uuid,gpu_index});
+      const jobsHere = point.jobs!.filter(job => job.uuid === uuid);
+      const ownersHere = jobsHere.map(job =>
+        resolveJobOwner(job, getOwnershipIndex(db).ownership(host, point.instance ?? '', now)));
+      // A named conflict requires a verified other member owning a job on the
+      // card. Shared / unclaimed / unknown / conflict stays a busy card whose
+      // owner is unresolved ("归属待确认"), never a named conflict.
+      const verifiedOther = ownersHere.some(entry =>
+        (entry.source === 'account' || entry.source === 'container') && entry.member_id != null && entry.member_id !== member_id);
+      const verifiedSelf = ownersHere.some(entry =>
+        (entry.source === 'account' || entry.source === 'container') && entry.member_id === member_id);
+      conflict = verifiedOther ? true : jobsHere.length ? (verifiedSelf ? false : null) : null;
+      // The viewer warning fires only for their own verified job inside someone
+      // else's active reservation.
+      if (memberId != null && !mine) {
+        const myJob = ownersHere.some(entry => entry.member_id === memberId);
+        if (myJob) conflicts.push({host,uuid,gpu_index});
       }
     }
     if (memberId !== null && (!mine || !eligible)) continue;

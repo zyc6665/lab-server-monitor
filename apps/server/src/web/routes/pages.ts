@@ -31,6 +31,7 @@ import { listSilences } from '../../storage/alerts';
 import { getLatestGpuInventoryByHost } from '../../storage/inventory';
 import { getMember, updateMember, MembersError } from '../../storage/members';
 import { getWebUser, updateWebUser, verifyWebUser } from '../../auth/users';
+import { memberJobHistory } from '../../runtime/live-stats';
 import {
   createLinkRequest,
   LinkRequestError,
@@ -203,11 +204,32 @@ export function registerPagesRoutes(app: Express, deps: PagesRouteDeps): void {
         WHERE host=? AND account=? AND last_seen>=? ORDER BY last_seen DESC LIMIT 10`);
       const since = Date.now() - 30 * 86400000;
       const silences = listSilences(db, { activeOnly: true, now: new Date() });
-      for (const host of payload.hosts) {
+      const memberHistory = memberJobHistory(db, context.memberId!, Date.now());
+      const hosts = payload.hosts as Array<Obj & { name: string; recent_jobs?: Array<Record<string, unknown>> }>;
+      const seen = new Map<string, Record<string, unknown>>();
+      for (const host of hosts) {
         const group = config.servers.find(server => server.name === host.name)?.group || '未分组';
         host.silenced = silences.some(entry => entry.scope_type === 'all' || (entry.scope_type === 'host' && entry.scope === host.name)
           || (entry.scope_type === 'group' && entry.scope === group));
-        if (host.account?.username) host.recent_jobs = recent.all(host.name, host.account.username, since);
+        const account = asObj(host['account']);
+        const username = String(account['username'] ?? '');
+        if (username) host.recent_jobs = recent.all(host.name, username, since) as Array<Record<string, unknown>>;
+        for (const job of host.recent_jobs ?? []) {
+          seen.set(`${host.name}/${job.pid}/${job.first_seen}`, { ...job, host: host.name });
+        }
+      }
+      // Container-owned jobs (root account) are invisible to the per-account
+      // history query above, so merge the member's ownership segments.
+      for (const row of memberHistory) {
+        const key = `${row.host}/${row.pid}/${row.first_seen}`;
+        if (seen.has(key)) continue;
+        seen.set(key, { host: row.host, pid: row.pid, first_seen: row.first_seen, last_seen: row.last_seen, ended: row.ended, peak_mb: row.peak_mb });
+      }
+      for (const entry of hosts) {
+        entry.recent_jobs = [...(seen.values() as unknown as Iterable<Record<string, unknown>>)]
+          .filter(job => job.host === entry.name)
+          .sort((left, right) => Number(right.last_seen) - Number(left.last_seen))
+          .slice(0, 10);
       }
     }
     res.json(payload);

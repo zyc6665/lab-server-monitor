@@ -42,6 +42,7 @@ const ADMIN_PREFIXES = [
   '/api/ssh',
   '/api/sftp',
   '/api/audit',
+  '/api/containers',
 ];
 
 /** Sensitive read-only APIs: settings/secrets, accounts, audit, logs, runtime. */
@@ -55,6 +56,7 @@ const ADMIN_READ_PREFIXES = [
   '/api/logs',
   '/api/runtime',
   '/api/users/bulk',
+  '/api/containers',
 ];
 
 /** User-management read endpoints that are not covered by an admin prefix. */
@@ -134,6 +136,11 @@ export function requiredRole(method: string, path: string): Role | null {
     return null;
   }
   if (isOperatorHostAction(path)) return 'operator';
+  // Members manage their own container claims (self-scoped) without the admin
+  // role; the route re-checks the member id from the session for every write.
+  if (path === '/api/my/container-claims' || path.startsWith('/api/my/container-claims/')) {
+    return null;
+  }
   // Self members may acknowledge/note their own visible alerts; the route
   // re-checks host scope before writing.
   if (/^\/api\/alerts\/\d+\/(ack|note)$/.test(path)) return null;

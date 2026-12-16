@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HostConfig } from '../../src/config/config';
 import { EventBus } from '../../src/runtime/event-bus';
 import { collectLive, expectedGpuCount } from '../../src/runtime/live-collector';
+import { ContainerCatalog } from '../../src/runtime/container-catalog';
 import { openDatabase } from '../../src/storage/db';
 import { initSchema } from '../../src/storage/schema';
 
@@ -64,5 +65,30 @@ describe('live collector', () => {
     const calls = openStream.mock.calls.length;
     await vi.advanceTimersByTimeAsync(90000);
     expect(openStream).toHaveBeenCalledTimes(calls);
+  });
+
+  it('feeds low-frequency container snapshots into the catalog without storing them on samples', async () => {
+    vi.useFakeTimers();
+    const bus = new EventBus();
+    const config = { servers: [host] };
+    const catalog = new ContainerCatalog();
+    const channel = Object.assign(new EventEmitter(), { stderr: new EventEmitter(), close: vi.fn() });
+    const openStream = vi.fn(async () => channel);
+    const stop = collectLive(config, bus, () => ({ openStream, close: vi.fn() }), { interval: 1, catalog });
+    await vi.advanceTimersByTimeAsync(1000);
+    const id = 'a'.repeat(64);
+    const frame = (at: number, quality: string, containers: object[]) => Buffer.from(JSON.stringify({
+      sampled_at: at, cpu: 10, memory: 20, source: 'proc', gpus: [],
+      containers: { instance: 'inst', sampled_at: at, quality, containers },
+    }) + '\n');
+    channel.emit('data', frame(1, 'ok', [{ id, name: 'web' }]));
+    expect(catalog.get('lab')).toMatchObject({ instance: 'inst', quality: 'ok' });
+    expect(catalog.get('lab')!.containers[0]).toEqual({ id, name: 'web' });
+    expect((bus.live.latest()[0] as unknown as { containers?: unknown }).containers).toBeUndefined();
+    // A failed docker query keeps the last known list but downgrades quality.
+    channel.emit('data', frame(2, 'error', []));
+    expect(catalog.get('lab')).toMatchObject({ quality: 'error', containers: [{ id, name: 'web' }] });
+    stop();
+    vi.useRealTimers();
   });
 });

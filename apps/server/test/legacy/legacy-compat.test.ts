@@ -236,8 +236,10 @@ describe('migrateLegacy: fixture copy', () => {
     expect(columns(db, 'host_user_snapshot')).toContain('usage_readable');
     expect(columns(db, 'host_daily_summary')).toContain('tz');
 
-    // The full schema now exists: 20 oracle tables + 2 Node-only P1 tables.
-    expect(userTables(db)).toHaveLength(45);
+    // The full schema now exists (including the three schema-v20 container
+    // ownership tables: container_bindings / container_claims /
+    // job_owner_segments).
+    expect(userTables(db)).toHaveLength(48);
 
     // No rows gained or lost in any pre-existing table (incl. rebuilt summary).
     expect(countSnapshot(db, LEGACY_TABLES)).toEqual(before);

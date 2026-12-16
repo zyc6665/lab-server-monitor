@@ -10,6 +10,8 @@ import { LiveStats } from '../../src/runtime/live-stats';
 import { migrateLegacy } from '../../src/storage/migrate';
 import { migrateWithBackup } from '../../src/runtime/first-run';
 import { openDatabase } from '../../src/storage/db';
+import { createBinding } from '../../src/storage/container-bindings';
+import { getOwnershipIndex } from '../../src/runtime/job-owner';
 
 afterEach(cleanupStorageTests);
 const now = Date.parse('2026-12-13T23:30:00+08:00');
@@ -118,7 +120,7 @@ it('migrates v18 in place and retains old bookings and count limits on repeat mi
   for (const column of ['available_from','cancelled_at','observed_ms','used_ms']) db.exec('ALTER TABLE gpu_reservations DROP COLUMN '+column);
   for (const column of ['daily_minutes','weekly_minutes']) db.exec('ALTER TABLE gpu_quotas DROP COLUMN '+column);
   db.pragma('user_version = 18');
-  expect(migrateLegacy(db).userVersion).toBe(19);
+  expect(migrateLegacy(db).userVersion).toBe(20);
   expect(migrateLegacy(db).addedColumns).toEqual([]);
   expect(get(a)).toMatchObject({quota:5,daily_minutes:null,weekly_minutes:null,items:[{status:'confirmed'}]});
 });
@@ -129,7 +131,7 @@ it('backs up the previous v18 database and does not expose a cancelled reservati
   for (const column of ['daily_minutes','weekly_minutes']) db.exec('ALTER TABLE gpu_quotas DROP COLUMN '+column);
   db.pragma('user_version = 18');
   const result=await migrateWithBackup(db.name,db);
-  expect(result.userVersion).toBe(19);
+  expect(result.userVersion).toBe(20);
   change(a,{action:'cancel',id:item.id});
   expect(get(a).items).toEqual([]);
   const old=openDatabase(result.backupPath!);
@@ -148,4 +150,51 @@ it('does not mark a reservation unused with missing samples; counts fully observ
     if(t%30000===0) stats.flush(now+t);
   }
   expect(get(a,now+16*min).usage).toMatchObject({observed_ms:15*min,used_ms:0,unused:1,completed:1});
+});
+it('counts a root container job as the bound member usage on a reservation',()=>{
+  const {db,change,get,live,a}=setup();
+  // Create a container binding on host alpha for the account of member a.
+  const link = db.prepare(
+    `SELECT id FROM server_account_links WHERE host_name='alpha' AND username=?`).get('alice') as {id:number};
+  createBinding(db, { hostName: 'alpha', hostInstance: 'inst-a', containerId: 'd'.repeat(64), kind: 'exclusive', linkId: link.id });
+  change(a,{...slot,minutes:15});
+  const stats = new LiveStats(db, getOwnershipIndex(db));
+  const containerFrame = (at:number): LiveFrame => ({ ...frame(at), instance: 'inst-a',
+    jobs: [{ pid: 9, user: 'root', uuid: 'one', used_mb: 100, container_id: 'd'.repeat(64), container_state: 'docker' }] });
+  for(let t=0;t<=15*min;t+=15000){
+    stats.observe(live.append('alpha',containerFrame(now+t),now+t),2);
+    if(t%30000===0) stats.flush(now+t);
+  }
+  expect(get(a,now+16*min).usage).toMatchObject({observed_ms:15*min,used_ms:15*min,used:1,completed:1});
+});
+it('only raises a named conflict for a verified other owner, not shared or unclaimed',()=>{
+  const {db,live,change,get,a,b}=setup();
+  const third = createMember(db,{displayName:'carol'});
+  linkAccountToMember(db,'alpha','carol',third.id,'admin');
+  saveHostUserSnapshot(db,'alpha',['alice','bob','carol'].map((username,index)=>({
+    username, uid: 2000+index, gid: 1000, in_docker: false, home_exists: true, home_owner: username, data_supported: false,
+  })));
+  // Member b owns a container running on the card.
+  const bobLink = db.prepare(`SELECT id FROM server_account_links WHERE host_name='alpha' AND username='bob'`).get() as {id:number};
+  createBinding(db, { hostName: 'alpha', hostInstance: 'inst-a', containerId: 'e'.repeat(64), kind: 'exclusive', linkId: bobLink.id });
+  // The third member's native account is running as the "other owner".
+  saveHostUserSnapshot(db,'alpha',['alice','bob','carol'].map((username,index)=>({
+    username, uid: 2000+index, gid: 1000, in_docker: false, home_exists: true, home_owner: username, data_supported: false,
+  })));
+
+  change(a,slot);
+  const at = now + 5000;
+  // Card has: bob's container (verified other owner) + an unbound root container (unclaimed).
+  live.append('alpha',{...frame(at), instance:'inst-a',
+    jobs:[
+      { pid: 1, user:'root', uuid:'one', used_mb:100, container_id:'e'.repeat(64), container_state:'docker' },
+      { pid: 2, user:'root', uuid:'one', used_mb:100, container_id:'f'.repeat(64), container_state:'docker' },
+    ]}, at);
+
+  // a's reservation is genuinely occupied by a verified other member (b).
+  expect(get(a, at).items[0].conflict).toBe(true);
+  // b is the verified owner -> the conflict warning points at b, never carol.
+  expect(get(b, at).conflicts).toEqual([{host:'alpha',uuid:'one',gpu_index:0}]);
+  // A third member with no verified job never appears in anyone's conflicts.
+  expect(get(third.id, at).conflicts).toEqual([]);
 });

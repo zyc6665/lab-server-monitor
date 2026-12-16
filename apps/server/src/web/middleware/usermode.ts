@@ -27,6 +27,8 @@ export const USER_MODE_ALLOWED_PATHS: ReadonlySet<string> = new Set([
   '/api/my/reservations',
   '/api/my/events',
   '/api/my/telemetry',
+  '/api/my/containers',
+  '/api/my/container-claims',
   '/api/auth/me',
   '/api/auth/login',
   '/api/auth/logout',
@@ -51,6 +53,9 @@ export function isUserMode(mode: string | undefined): boolean {
 /** True when a path is reachable in restricted `user` mode. */
 export function userModeAllows(path: string): boolean {
   if (isStaticRequest(path)) {
+    return true;
+  }
+  if (path.startsWith('/api/my/container-claims/')) {
     return true;
   }
   return USER_MODE_ALLOWED_PATHS.has(path);

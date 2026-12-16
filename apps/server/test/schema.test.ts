@@ -76,6 +76,8 @@ const EXPECTED_TABLES = [
   'app_settings',
   'audit_log',
   'config_history',
+  'container_bindings',
+  'container_claims',
   'disk_controller_snapshot',
   'disk_health_snapshot',
   'disk_pd_snapshot',
@@ -92,6 +94,7 @@ const EXPECTED_TABLES = [
   'host_user_snapshot',
   'host_user_usage_history',
   'inventory_snapshot',
+  'job_owner_segments',
   'live_hourly',
   'live_job_history',
   'member_aliases',
@@ -123,6 +126,13 @@ const EXPECTED_INDEXES = [
   'idx_audit_log_action',
   'idx_audit_log_at',
   'idx_config_history_at',
+  'idx_container_bindings_active',
+  'idx_container_bindings_host',
+  'idx_container_bindings_link',
+  'idx_container_bindings_member',
+  'idx_container_claims_container',
+  'idx_container_claims_pending',
+  'idx_container_claims_status',
   'idx_disk_controller_snapshot_host_time',
   'idx_disk_pd_snapshot_host_time',
   'idx_disk_vd_snapshot_host_time',
@@ -135,6 +145,8 @@ const EXPECTED_INDEXES = [
   'idx_host_metrics_history_host_collected',
   'idx_host_user_snapshot_host',
   'idx_inventory_host_time',
+  'idx_job_owner_segments_lookup',
+  'idx_job_owner_segments_member',
   'idx_link_requests_pending',
   'idx_link_requests_status',
   'idx_member_aliases_member',
@@ -162,9 +174,9 @@ describe('schema DDL constants', () => {
     const indexes = CREATE_STATEMENTS.filter((sql) =>
       /^CREATE INDEX IF NOT EXISTS/i.test(sql.trim()),
     );
-    expect(CREATE_STATEMENTS).toHaveLength(81);
-    expect(tables).toHaveLength(45);
-    expect(indexes).toHaveLength(33);
+    expect(CREATE_STATEMENTS).toHaveLength(93);
+    expect(tables).toHaveLength(48);
+    expect(indexes).toHaveLength(40);
   });
 });
 
@@ -194,7 +206,7 @@ describe('initSchema on a fresh database', () => {
   it('sets PRAGMA user_version to SCHEMA_VERSION', () => {
     const db = freshDb();
     initSchema(db);
-    expect(SCHEMA_VERSION).toBe(19);
+    expect(SCHEMA_VERSION).toBe(20);
     expect(db.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION);
   });
 });

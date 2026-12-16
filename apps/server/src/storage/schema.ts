@@ -26,7 +26,7 @@ type SqliteDatabase = import('better-sqlite3').Database;
  * Node-side initial version (the full 20-table DDL below). Task 3's migration
  * runner bumps it when a legacy database is upgraded.
  */
-export const SCHEMA_VERSION = 19;
+export const SCHEMA_VERSION = 20;
 
 /**
  * Every `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS` statement
@@ -703,6 +703,99 @@ export const CREATE_STATEMENTS: string[] = [
       (SELECT at FROM alert_notification_attempts WHERE alert_id = root.id ORDER BY id DESC LIMIT 1) AS last_attempt_at,
       (SELECT at FROM alert_notification_attempts WHERE alert_id = root.id AND channels <> '' ORDER BY id DESC LIMIT 1) AS last_notified_at
     FROM grouped JOIN alerts root ON root.id = grouped.incident_id;`,
+
+  // --- schema v20: Docker container ownership bindings, claims, history -----
+  //
+  // `container_bindings` records who is responsible for one running Docker
+  // container on one host instance. A binding is keyed by the stable machine
+  // instance hash plus the full 64-char container id (never the short id or
+  // name); the display name column keeps the last observed container name for
+  // UI only. Shared bindings store just a contact (`display_name`) and carry no
+  // member/account. Only `exclusive` bindings with a still-valid member and
+  // server-account link attribute a job to a person.
+  `CREATE TABLE IF NOT EXISTS container_bindings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    host_name TEXT NOT NULL,
+    host_instance TEXT NOT NULL,
+    container_id TEXT NOT NULL,
+    container_name TEXT,
+    kind TEXT NOT NULL DEFAULT 'exclusive',
+    member_id INTEGER,
+    link_id INTEGER,
+    account TEXT,
+    display_name TEXT,
+    reason TEXT,
+    created_by TEXT,
+    created_at TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    ended_by TEXT,
+    end_reason TEXT
+);`,
+  // At most one *active* (not-yet-ended) binding per host instance container.
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_container_bindings_active
+    ON container_bindings(host_name, host_instance, container_id) WHERE ended_at IS NULL;`,
+  `CREATE INDEX IF NOT EXISTS idx_container_bindings_host
+    ON container_bindings(host_name, host_instance);`,
+  `CREATE INDEX IF NOT EXISTS idx_container_bindings_member
+    ON container_bindings(member_id);`,
+  `CREATE INDEX IF NOT EXISTS idx_container_bindings_link
+    ON container_bindings(link_id);`,
+
+  // Member-raised claim / release requests for a container. `kind` is `claim`
+  // (ask to own a container) or `release` (ask an admin to drop an existing
+  // binding). `binding_id` is set for release requests.
+  `CREATE TABLE IF NOT EXISTS container_claims (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_id INTEGER NOT NULL,
+    host_name TEXT NOT NULL,
+    host_instance TEXT NOT NULL,
+    container_id TEXT NOT NULL,
+    container_name TEXT,
+    kind TEXT NOT NULL DEFAULT 'claim',
+    binding_id INTEGER,
+    link_id INTEGER,
+    reason TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL,
+    created_by TEXT,
+    handled_at TEXT,
+    handled_by TEXT,
+    handle_note TEXT
+);`,
+  // At most one pending request per member per container.
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_container_claims_pending
+    ON container_claims(host_name, host_instance, container_id, member_id) WHERE status = 'pending';`,
+  `CREATE INDEX IF NOT EXISTS idx_container_claims_status
+    ON container_claims(status, created_at);`,
+  `CREATE INDEX IF NOT EXISTS idx_container_claims_container
+    ON container_claims(host_name, host_instance, container_id, status);`,
+
+  // Historical job-owner segments (populated by the later B5 phase). Keyed by
+  // the original live_job_history primary key plus the process key; each row
+  // records the resolved owner over a time window so usage can be attributed
+  // "as observed" later.
+  `CREATE TABLE IF NOT EXISTS job_owner_segments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    host TEXT NOT NULL,
+    account TEXT NOT NULL,
+    uuid TEXT NOT NULL,
+    pid INTEGER NOT NULL,
+    first_seen INTEGER NOT NULL,
+    process_key TEXT,
+    started_at INTEGER NOT NULL,
+    ended_at INTEGER,
+    member_id INTEGER,
+    link_id INTEGER,
+    binding_id INTEGER,
+    source TEXT NOT NULL,
+    observed_at INTEGER,
+    created_at TEXT NOT NULL
+);`,
+  `CREATE INDEX IF NOT EXISTS idx_job_owner_segments_lookup
+    ON job_owner_segments(host, first_seen, uuid, pid);`,
+  `CREATE INDEX IF NOT EXISTS idx_job_owner_segments_member
+    ON job_owner_segments(member_id, started_at);`,
 ];
 
 export interface InitSchemaOptions {

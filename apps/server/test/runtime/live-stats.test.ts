@@ -4,6 +4,23 @@ import { initSchema } from '../../src/storage/schema';
 import { LiveWindow, parseFrame } from '../../src/runtime/telemetry';
 import { captureEvidence, LiveStats, resourceReport } from '../../src/runtime/live-stats';
 import { generateWeeklyReport } from '../../src/report/assemble';
+import { createBinding } from '../../src/storage/container-bindings';
+import { getOwnershipIndex } from '../../src/runtime/job-owner';
+
+const CONTAINER_A = 'a'.repeat(64);
+
+function seedContainerOwner(): ReturnType<typeof openDatabase> {
+  const db = openDatabase(':memory:');
+  initSchema(db);
+  db.prepare("INSERT INTO members (display_name, status, created_at, updated_at) VALUES ('李', 'active', 'x', 'x')").run();
+  const memberId = Number((db.prepare("SELECT id FROM members WHERE display_name = '李'").get() as { id: number }).id);
+  const info = db.prepare(`INSERT INTO server_account_links
+    (host_name, username, member_id, status, source, confidence, manual, created_at, updated_at)
+    VALUES ('lab', 'li', ?, 'confirmed', 'manual', 1, 1, 'x', 'x')`).run(memberId);
+  db.prepare("INSERT OR REPLACE INTO host_user_snapshot (host_name, username, uid, gid, collected_at) VALUES ('lab', 'li', 1001, 1001, 'x')").run();
+  createBinding(db, { hostName: 'lab', hostInstance: 'inst', containerId: CONTAINER_A, kind: 'exclusive', linkId: Number(info.lastInsertRowid) });
+  return db;
+}
 
 it('measures hourly coverage independently of validity across rate changes and restarts', () => {
   const db = openDatabase(':memory:');
@@ -108,5 +125,73 @@ it('counts gaps, summarizes rather than storing frames, and requires repeated he
   stats.flush(now + 32 * 86400000);
   expect(resourceReport(db, now + 32 * 86400000).week).toEqual([]);
   expect(db.prepare('SELECT COUNT(*) FROM live_job_history').pluck().get()).toBe(0);
+  db.close();
+});
+
+it('writes container job owner segments and exposes them per member', () => {
+  const db = seedContainerOwner();
+  const stats = new LiveStats(db, getOwnershipIndex(db));
+  const window = new LiveWindow();
+  const start = Date.UTC(2026, 11, 15);
+  const job = (pid: number, opts: Record<string, unknown> = {}) => ({
+    uuid: 'gpu', pid, user: 'root', used_mb: 50, runtime_s: 5,
+    container_id: CONTAINER_A, container_name: 'train', container_state: 'docker', instance: 'inst', ...opts,
+  });
+  const push = (seconds: number, jobs?: ReturnType<typeof job>[]) => {
+    const received = start + seconds * 1000;
+    const point = window.append('lab', parseFrame(JSON.stringify({ sampled_at: received - 12, jobs,
+      jobs_quality: jobs ? 'ok' : 'error', cpu: 10, memory: 20, source: 'nvml', instance: 'inst',
+      gpus: [{ index: 0, uuid: 'gpu', util: 90, temperature: 60, power_w: 50, used_mb: 50, total_mb: 100 }],
+    })), received);
+    stats.observe(point, 1);
+    stats.flush(received);
+  };
+  push(0, [job(1)]);
+  push(10, [job(1)]);
+  push(20, [job(1)]);
+  // Two consecutive job-less observations mark the job ended.
+  push(30, []);
+  push(40, []);
+  const segments = db.prepare('SELECT * FROM job_owner_segments').all() as Array<Record<string, unknown>>;
+  expect(segments).toHaveLength(1);
+  const segment = segments[0];
+  expect(segment.host).toBe('lab');
+  expect(segment.account).toBe('root');
+  expect(segment.uuid).toBe('gpu');
+  expect(segment.pid).toBe(1);
+  expect(segment.member_id).toBeGreaterThan(0);
+  expect(segment.source).toBe('container');
+  expect(segment.binding_id).toBeGreaterThan(0);
+  expect(segment.started_at).toBe(start);
+  expect(segment.ended_at).toBe(start + 40_000);
+  // 30-day retention prunes old segments.
+  stats.flush(start + 32 * 86400000);
+  expect(db.prepare('SELECT COUNT(*) FROM job_owner_segments').pluck().get()).toBe(0);
+  db.close();
+});
+
+it('keeps shared and unclaimed jobs out of the per-member history', () => {
+  const db = seedContainerOwner();
+  const stats = new LiveStats(db, getOwnershipIndex(db));
+  const window = new LiveWindow();
+  const start = Date.UTC(2026, 11, 15);
+  const job = (pid: number, over: Record<string, unknown> = {}) => ({
+    uuid: 'gpu', pid, user: 'root', used_mb: 50, runtime_s: 5, container_state: 'docker', instance: 'inst', ...over,
+  });
+  const push = (seconds: number, jobs?: ReturnType<typeof job>[]) => {
+    const received = start + seconds * 1000;
+    const point = window.append('lab', parseFrame(JSON.stringify({ sampled_at: received - 12, jobs,
+      jobs_quality: jobs ? 'ok' : 'error', cpu: 10, memory: 20, source: 'nvml', instance: 'inst',
+      gpus: [{ index: 0, uuid: 'gpu', util: 90, temperature: 60, power_w: 50, used_mb: 50, total_mb: 100 }],
+    })), received);
+    stats.observe(point, 1);
+    stats.flush(received);
+  };
+  // Unbound container id -> unclaimed; shared container -> shared (contact only).
+  push(0, [job(1, { container_id: 'c'.repeat(64) })]);
+  push(10, [job(2, { container_id: 'b'.repeat(64) })]);
+  push(20, []);
+  push(30, []);
+  expect(db.prepare('SELECT COUNT(*) FROM job_owner_segments').pluck().get()).toBe(0);
   db.close();
 });

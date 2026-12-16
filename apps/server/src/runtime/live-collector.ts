@@ -7,6 +7,7 @@ import { SshClient, type Ssh2ChannelLike } from '../collect/ssh-client';
 import type { EventBus } from './event-bus';
 import { liveCommand } from './live-probe';
 import { parseFrame } from './telemetry';
+import { containerCatalog, type ContainerCatalog } from './container-catalog';
 import { LiveHealth } from './live-health';
 import { captureEvidence, LiveStats } from './live-stats';
 import { collectionCommitted } from './collection-revision';
@@ -14,12 +15,16 @@ import { buildDefaultAlertEngine } from './wiring';
 import { listOpenAlertsForHost } from '../storage/alerts';
 import { getLatestGpuInventoryByHost } from '../storage/inventory';
 import { getHostSnapshot } from '../storage/hosts';
+import { getOwnershipIndex } from './job-owner';
 
 type Stream = Pick<Ssh2ChannelLike, 'on' | 'stderr' | 'close'>;
 interface Connection {
   openStream(command: string): Promise<Stream>;
   close(): void;
 }
+
+/** Hard upper bound for one buffered frame (well above a full job+container frame). */
+const MAX_FRAME_BYTES = 1 << 20;
 
 interface Watch {
   key: string;
@@ -40,6 +45,8 @@ interface LiveOptions {
   hasAlert?: (name: string) => boolean;
   gpuCount?: (name: string) => number | undefined;
   transition?: (name: string, state: 'lost' | 'restored') => Promise<void>;
+  /** Container catalog the collector feeds with low-frequency docker snapshots. */
+  catalog?: ContainerCatalog;
 }
 
 export function expectedGpuCount(db: import('better-sqlite3').Database, name: string): number | undefined {
@@ -59,6 +66,7 @@ export function collectLive(
 ): () => void {
   const watches = new Map<string, Watch>();
   const command = liveCommand(options.interval);
+  const catalog = options.catalog ?? containerCatalog;
   const start = async (host: HostConfig, watch: Watch) => {
     let active = true;
     let client: Connection | undefined;
@@ -92,13 +100,28 @@ export function collectLive(
       channel.on('data', (chunk: Buffer) => {
         if (!active) return;
         pending += decoder.write(chunk);
-        if (pending.length > 262144) return stop();
+        // A full 1024-job frame plus a container snapshot can legitimately
+        // exceed the old 256 KiB guard. Keep a generous hard cap so a runaway
+        // agent cannot exhaust memory, but drop the oversized buffer instead of
+        // tearing down the whole SSH stream.
+        if (pending.length > MAX_FRAME_BYTES) {
+          pending = '';
+          console.warn('[live] dropped an oversized telemetry frame');
+          return;
+        }
         const lines = pending.split('\n');
         pending = lines.pop()!;
         for (const line of lines) {
           if (!line.startsWith('{')) continue;
           try {
-            const sample = bus.live.append(host.name, parseFrame(line));
+            const frame = parseFrame(line);
+            // Container data is a low-frequency side channel: feed the catalog,
+            // then drop it so it is never retained in the 600-point window.
+            if (frame.containers) {
+              catalog.update(host.name, frame.containers);
+              delete frame.containers;
+            }
+            const sample = bus.live.append(host.name, frame);
             if (!watch.last || sample.seq === 60 || sample.seq % 600 === 0) {
               console.info(`[live] source=${sample.source} gpu=${sample.gpus.length} interval=${sample.interval_ms}ms seq=${sample.seq} quality=${sample.quality} points=${bus.live.history(host.name).length}`);
             }
@@ -126,6 +149,7 @@ export function collectLive(
       if (hosts.get(name)?.key !== watch.key) {
         watch.stop?.();
         bus.live.remove(name);
+        catalog.remove(name);
         options.stats?.detach(name);
         watches.delete(name);
         continue;
@@ -164,6 +188,7 @@ export function collectLive(
     for (const [name, watch] of watches) {
       watch.stop?.();
       bus.live.remove(name);
+      catalog.remove(name);
     }
     watches.clear();
   };
@@ -172,7 +197,7 @@ export function collectLive(
 export function startLiveCollector(db: import('better-sqlite3').Database, config: AppConfig, bus: EventBus): () => void {
   if (process.env.SERVERMONITOR_REALTIME === '0') return () => {};
   const names = process.env.SERVERMONITOR_REALTIME_HOSTS?.split(',').map(name => name.trim()).filter(Boolean);
-  const stats = new LiveStats(db);
+  const stats = new LiveStats(db, getOwnershipIndex(db));
   const flush = () => {
     try { stats.flush(); } catch (error) { console.warn('[live] statistics unavailable', error); }
   };
