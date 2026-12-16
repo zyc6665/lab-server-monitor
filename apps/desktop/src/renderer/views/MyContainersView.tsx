@@ -7,7 +7,13 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
-import type { ContainerClaim, MyContainerBinding, MyContainersResponse } from '../api-types';
+import type {
+  ContainerClaim,
+  MyAvailableContainer,
+  MyContainerBinding,
+  MyContainerCatalogStatus,
+  MyContainersResponse,
+} from '../api-types';
 import { formatTime, fetchJson, sendJson } from '../bridge';
 import { Card, EmptyRow, ErrorBanner, Loading, Pill } from '../components';
 import { claimKindLabel, claimStatusLabel, claimStatusTone } from './ContainerBindings';
@@ -26,6 +32,22 @@ export function hostContainerCount(data: MyContainersResponse | null, host: stri
   return (data?.containers ?? []).filter((item) => item.host === host).length;
 }
 
+/** Live containers on one host that the member can pick for claiming. */
+export function hostAvailableContainers(
+  data: MyContainersResponse | null,
+  host: string,
+): MyAvailableContainer[] {
+  return (data?.available ?? []).filter((item) => item.host === host);
+}
+
+/** Freshness/quality of one host's container catalog for the selection UI. */
+export function hostCatalogStatus(
+  data: MyContainersResponse | null,
+  host: string,
+): MyContainerCatalogStatus | undefined {
+  return (data?.catalogs ?? []).find((item) => item.host === host);
+}
+
 export function MyContainersView(): React.JSX.Element {
   const [data, setData] = useState<MyContainersResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -33,7 +55,7 @@ export function MyContainersView(): React.JSX.Element {
   const [busy, setBusy] = useState(false);
   const [host, setHost] = useState('');
   const [linkId, setLinkId] = useState('');
-  const [name, setName] = useState('');
+  const [selectedRef, setSelectedRef] = useState('');
 
   const load = (): void => {
     setError(null);
@@ -48,18 +70,21 @@ export function MyContainersView(): React.JSX.Element {
   const accounts = (data?.accounts ?? []).filter((account) => account.host === currentHost);
   const bound = (data?.containers ?? []).filter((item) => item.host === currentHost);
   const claims = (data?.claims ?? []).filter((claim) => claim.host === currentHost);
+  const available = useMemo(() => hostAvailableContainers(data, currentHost), [data, currentHost]);
+  const catalog = hostCatalogStatus(data, currentHost);
+  const serverSupportsList = data?.available !== undefined;
 
   async function claim(): Promise<void> {
-    if (!currentHost || !linkId || name.trim() === '') return;
+    if (!currentHost || !linkId || selectedRef === '') return;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
       await sendJson('POST', '/api/my/container-claims', {
-        host: currentHost, link_id: Number(linkId), name: name.trim(), kind: 'claim',
+        host: currentHost, link_id: Number(linkId), name: selectedRef, kind: 'claim',
       });
       setNotice('已提交容器认领申请，管理员审核通过后生效。');
-      setName('');
+      setSelectedRef('');
       load();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '提交认领申请失败');
@@ -120,7 +145,7 @@ export function MyContainersView(): React.JSX.Element {
             {hosts.map((item) => (
               <button key={item} type="button" role="tab" aria-selected={currentHost === item}
                 className={`tab ${currentHost === item ? 'is-active' : ''}`}
-                onClick={() => { setHost(item); setLinkId(''); setName(''); }}>
+                onClick={() => { setHost(item); setLinkId(''); setSelectedRef(''); }}>
                 {item} <span className="tab-count">{hostContainerCount(data, item)}</span>
               </button>
             ))}
@@ -153,28 +178,52 @@ export function MyContainersView(): React.JSX.Element {
             </div>
           </Card>
 
-          <Card title="认领新容器" hint="选择本主机的服务器账号，填写精确的容器名或完整 / 至少 12 位容器 ID">
+          <Card title="认领新容器" hint="选择本主机的服务器账号和运行中的容器">
             {accounts.length === 0 ? <p className="muted">该主机暂无有效服务器账号，无法认领容器。</p> : (
-              <div className="filter-fields">
-                <label className="field">
-                  <span>服务器账号</span>
-                  <select className="text-input" value={linkId} onChange={(event) => setLinkId(event.target.value)}>
-                    <option value="">请选择账号</option>
-                    {accounts.map((account) => (
-                      <option key={account.link_id} value={account.link_id}>{account.account}（{account.display_name}）</option>
-                    ))}
-                  </select>
-                </label>
-                <label className="field">
-                  <span>容器名称或 ID</span>
-                  <input className="text-input" value={name} onChange={(event) => setName(event.target.value)}
-                    placeholder="例如 vision-train 或完整容器 ID" />
-                </label>
-                <div className="field-actions">
-                  <button type="button" className="btn-primary" disabled={busy || !linkId || name.trim() === ''}
-                    onClick={() => void claim()}>提交认领申请</button>
+              <>
+                <div className="filter-fields">
+                  <label className="field">
+                    <span>服务器账号</span>
+                    <select className="text-input" value={linkId} onChange={(event) => setLinkId(event.target.value)}>
+                      <option value="">请选择账号</option>
+                      {accounts.map((account) => (
+                        <option key={account.link_id} value={account.link_id}>{account.account}（{account.display_name}）</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>运行中的容器</span>
+                    <select className="text-input" value={selectedRef} disabled={available.length === 0}
+                      onChange={(event) => setSelectedRef(event.target.value)}>
+                      <option value="">
+                        {!serverSupportsList
+                          ? '服务端暂不支持列出容器'
+                          : catalog && !catalog.fresh
+                            ? '容器清单暂不可用'
+                            : available.length === 0
+                              ? '暂无可认领的运行中容器'
+                              : '请选择容器'}
+                      </option>
+                      {available.map((item) => (
+                        <option key={`${item.host}:${item.container_ref}`} value={item.container_ref}>
+                          {item.name}（{item.container_ref}{item.on_gpu ? ' · 占用 GPU' : ''}）
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="field-actions">
+                    <button type="button" className="btn-primary" disabled={busy || !linkId || selectedRef === ''}
+                      onClick={() => void claim()}>提交认领申请</button>
+                  </div>
                 </div>
-              </div>
+                {!serverSupportsList
+                  ? <p className="muted small">当前服务端版本不支持列出已有容器，请升级服务端后重试。</p>
+                  : catalog && !catalog.fresh
+                    ? <p className="muted small">该主机的容器清单暂不可用或已过期，请稍后点击「刷新」再试。</p>
+                    : available.length === 0
+                      ? <p className="muted small">该主机当前没有可认领的运行中容器；已归属的容器需要管理员在「容器归属」中调整。</p>
+                      : null}
+              </>
             )}
             <p className="muted small">认领审批只影响平台上的作业归属，不改变服务器登录、终端或容器权限。</p>
           </Card>

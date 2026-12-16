@@ -782,9 +782,31 @@ export interface MyContainerBinding {
   running?: boolean;
 }
 
+/** A live container on a member's host that can be picked for claiming. */
+export interface MyAvailableContainer {
+  host: string;
+  /** First 12 characters of the full Docker id (never the full id). */
+  container_ref: string;
+  name: string;
+  on_gpu?: boolean;
+}
+
+/** Freshness/quality of one host's live container catalog for a member. */
+export interface MyContainerCatalogStatus {
+  host: string;
+  quality: 'ok' | 'error' | 'unsupported';
+  sampled_at: number;
+  /** True only when the snapshot is ok and within the freshness window. */
+  fresh: boolean;
+}
+
 /** `GET /api/my/containers` payload. */
 export interface MyContainersResponse {
   containers: MyContainerBinding[];
   accounts: ContainerAccount[];
   claims: ContainerClaim[];
+  /** Claimable live containers on the member's hosts (absent on older servers). */
+  available?: MyAvailableContainer[];
+  /** Per-host catalog freshness for the selection UI (absent on older servers). */
+  catalogs?: MyContainerCatalogStatus[];
 }
