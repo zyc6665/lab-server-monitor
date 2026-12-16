@@ -120,7 +120,7 @@ function ProfileDialog({ row, close, saved }: {
     {!row ? <label className="field">服务器用户名（可选）
       <input className="text-input" placeholder="如 zhangs、lisi；多个用顿号或逗号分隔"
         value={servers} onChange={e => setServers(e.target.value)} />
-      <span className="cell-note">用于匹配各主机上的 Linux 账号，保存后到“账号匹配”点一次重新匹配即可。</span>
+      <span className="cell-note">用于匹配各主机上的 Linux 账号，保存后会自动更新账号匹配。</span>
     </label> : null}
     <details className="form-advanced" open={!!row}><summary>身份、学号与备注</summary>
       <div className="form-grid">
@@ -166,7 +166,7 @@ function AliasesDialog({ member, close }: { member: MemberRow; close: () => void
   }
   return <div className="modal-backdrop" role="dialog" aria-label="成员别名"><div className="modal">
     <div className="modal-head"><h2>别名 · {memberLabel(member)}</h2><button className="btn-link" onClick={close}>关闭</button></div>
-    <p className="muted">用户名别名可用于批量开通账号。变更后可在“账号匹配”中重新匹配。</p>
+    <p className="muted">用户名别名可用于批量开通账号；变更后会自动重新匹配。</p>
     {rows.map(row => <div className="step-head" key={row.id}>
       <span>{aliasTypes[row.kind] || row.kind} · {row.value}</span>
       <button className="btn-link btn-link-danger" disabled={busy} onClick={() => void change(row)}>移除</button>

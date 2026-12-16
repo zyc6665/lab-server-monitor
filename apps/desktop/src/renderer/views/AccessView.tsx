@@ -1,5 +1,5 @@
 /** Users and permissions: platform accounts, lab members, account links and API tokens. */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Card, EmptyRow, ErrorBanner, Loading, Pill, StatCard } from '../components';
 import { fetchJson, formatTime, postJson, sendJson } from '../bridge';
 import type { AccountLinkRow, ApiTokenRow, LifecycleRow, LinkRequestRow, MemberRow, UsersResponse, WebUserRow } from '../api-types';
@@ -32,6 +32,22 @@ export function linkStatusTone(status: string): 'ok' | 'warn' | 'danger' | 'mute
   if (status === 'conflict') return 'danger';
   if (status === 'unmatched') return 'warn';
   return 'muted';
+}
+
+/** Friendly summary line for the reconcile result (instead of raw JSON). */
+export function reconcileNotice(result?: {
+  total?: unknown; auto?: unknown; unmatched?: unknown;
+  conflict?: unknown; confirmed?: unknown; ignored?: unknown;
+}): string {
+  const n = (value: unknown): number => (Number.isFinite(Number(value)) ? Number(value) : 0);
+  const parts = [
+    `自动匹配 ${n(result?.auto)}`,
+    `未匹配 ${n(result?.unmatched)}`,
+    `冲突 ${n(result?.conflict)}`,
+    `已确认 ${n(result?.confirmed)}`,
+    `已忽略 ${n(result?.ignored)}`,
+  ];
+  return `已重新匹配（共 ${n(result?.total)} 条）：${parts.join(' · ')}`;
 }
 
 export function AccessView(): React.JSX.Element {
@@ -252,7 +268,12 @@ function AccountsTab(props: { onError: (v: string | null) => void; onNotice: (v:
 
 function LinksTab(props: { onError: (v: string | null) => void; onNotice: (v: string | null) => void }): React.JSX.Element {
   const [rows, setRows] = useState<AccountLinkRow[] | null>(null);
-  const [status, setStatus] = useState('all');
+  const [counts, setCounts] = useState<LinkCounts | null>(null);
+  const [status, setStatus] = useState<LinkStatusFilter>('attention');
+  const [hostFilter, setHostFilter] = useState('');
+  const [query, setQuery] = useState('');
+  const [page, setPage] = useState(0);
+  const [hosts, setHosts] = useState<string[]>([]);
   const [target, setTarget] = useState<AccountLinkRow | null>(null);
   const members = useMembers(props.onError).filter(row => row.status === 'active');
   const [memberId, setMemberId] = useState('');
@@ -268,6 +289,11 @@ function LinksTab(props: { onError: (v: string | null) => void; onNotice: (v: st
       .catch(() => undefined);
   };
   useEffect(loadRequests, []);
+  useEffect(() => {
+    fetchJson<{ hosts: Array<{ name: string }> }>('/api/access/options')
+      .then((payload) => setHosts(payload.hosts.map((row) => row.name).sort()))
+      .catch(() => undefined);
+  }, []);
 
   async function decideRequest(id: number, action: 'approve' | 'reject'): Promise<void> {
     try {
@@ -301,11 +327,14 @@ function LinksTab(props: { onError: (v: string | null) => void; onNotice: (v: st
   }
 
   const load = (): void => {
-    fetchJson<{ links: AccountLinkRow[] }>(`/api/access/links?status=${encodeURIComponent(status)}`)
-      .then((payload) => setRows(payload.links))
+    fetchJson<{ links: AccountLinkRow[]; counts?: LinkCounts }>(
+      `/api/access/links?status=${encodeURIComponent(status)}${hostFilter ? `&host=${encodeURIComponent(hostFilter)}` : ''}`,
+    )
+      .then((payload) => { setRows(payload.links); if (payload.counts) setCounts(payload.counts); })
       .catch((cause: unknown) => props.onError(cause instanceof Error ? cause.message : '读取匹配失败'));
   };
-  useEffect(load, [status]);
+  useEffect(load, [status, hostFilter]);
+  useEffect(() => { setPage(0); }, [status, hostFilter, query]);
 
   async function act(path: string, row: AccountLinkRow, label: string): Promise<void> {
     try {
@@ -318,19 +347,35 @@ function LinksTab(props: { onError: (v: string | null) => void; onNotice: (v: st
 
   async function reconcile(): Promise<void> {
     try {
-      const result = await postJson<{ result?: unknown }>('/api/access/links/reconcile');
-      props.onNotice(`已重新匹配（${JSON.stringify(result.result ?? {})}）`); load();
+      const result = await postJson<{ result?: Parameters<typeof reconcileNotice>[0] }>('/api/access/links/reconcile');
+      props.onNotice(reconcileNotice(result.result)); load();
     } catch (cause) {
       props.onError(cause instanceof Error ? cause.message : '重新匹配失败');
     }
   }
 
+  const filtered = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return rows ?? [];
+    return (rows ?? []).filter((row) => [row.host_name, row.username, row.display_name, row.member_id]
+      .some((value) => String(value ?? '').toLowerCase().includes(needle)));
+  }, [rows, query]);
+  const pages = Math.max(1, Math.ceil(filtered.length / LINK_PAGE_SIZE));
+  const current = Math.min(page, pages - 1);
+  const visible = filtered.slice(current * LINK_PAGE_SIZE, (current + 1) * LINK_PAGE_SIZE);
+  const countOf = (id: LinkStatusFilter): number => {
+    if (!counts) return 0;
+    if (id === 'attention') return (counts.unmatched ?? 0) + (counts.conflict ?? 0);
+    if (id === 'all') return counts.total ?? 0;
+    return counts[id] ?? 0;
+  };
+
   return (
-    <Card title="服务器账号匹配" hint="冲突和未匹配的账号需要人工确认"
+    <Card title="服务器账号匹配" hint="扫描到新账号或成员变更后会自动匹配，只有待处理项需要人工确认"
       action={<div className="page-actions">
-        <select className="text-input" value={status} onChange={(e) => setStatus(e.target.value)}>
-          <option value="all">全部</option><option value="conflict">冲突</option><option value="unmatched">未匹配</option>
-          <option value="auto">自动</option><option value="confirmed">已确认</option><option value="ignored">已忽略</option>
+        <select className="text-input" value={hostFilter} onChange={(e) => setHostFilter(e.target.value)} aria-label="按主机筛选">
+          <option value="">全部主机</option>
+          {hosts.map((name) => <option key={name} value={name}>{name}</option>)}
         </select>
         <button type="button" className="btn-secondary" onClick={() => void reconcile()}>重新匹配</button>
       </div>}>
@@ -346,7 +391,7 @@ function LinksTab(props: { onError: (v: string | null) => void; onNotice: (v: st
                   <td>{request.host_name}</td>
                   <td>{request.username}</td>
                   <td>{request.note ?? '—'}</td>
-                  <td>{request.created_at}</td>
+                  <td>{formatTime(request.created_at)}</td>
                   <td className="cell-actions">
                     <button className="btn-link" onClick={() => void decideRequest(request.id, 'approve')}>批准</button>
                     <button className="btn-link" onClick={() => void decideRequest(request.id, 'reject')}>驳回</button>
@@ -357,29 +402,55 @@ function LinksTab(props: { onError: (v: string | null) => void; onNotice: (v: st
           </table>
         </div>
       ) : null}
-      {rows === null ? <Loading text="正在读取匹配结果…" /> : (
-        <div className="table-scroll">
-          <table className="data-table">
-            <thead><tr><th>主机</th><th>账号</th><th>成员</th><th>状态</th><th>来源</th><th>最后出现</th><th>操作</th></tr></thead>
-            <tbody>
-              {rows.length === 0 ? <EmptyRow colSpan={7} text="没有匹配记录" /> : rows.map((row) => (
-                <tr key={row.id}>
-                  <td>{row.host_name}</td><td>{row.username}</td><td>{row.display_name ?? row.member_id ?? '—'}</td>
-                  <td><Pill text={linkStatusLabel(row.status)} tone={linkStatusTone(row.status)} /></td>
-                  <td>{row.source ?? '—'}</td><td>{row.last_seen_at ?? '—'}</td>
-                  <td className="cell-actions">
-                    <button className="btn-link" onClick={() => { setTarget(row); setMemberId(''); setBindError(''); }}>绑定成员</button>
-                    {row.status === 'unmatched' || row.status === 'conflict' ? (
-                      <button type="button" className="btn-link" onClick={() => openProvision(row)}>创建服务器账号</button>
-                    ) : null}
-                    {row.status !== 'ignored' ? <button type="button" className="btn-link" onClick={() => void act('/api/access/links/ignore', row, '已忽略')}>忽略</button> : null}
-                    {row.status !== 'unmatched' ? <button type="button" className="btn-link" onClick={() => void act('/api/access/links/unlink', row, '已解除')}>解除</button> : null}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      <div className="filter-bar">
+        <div className="tabs" role="tablist" aria-label="按匹配状态筛选">
+          {LINK_STATUS_TABS.map((item) => (
+            <button key={item.id} type="button" role="tab" aria-selected={status === item.id}
+              className={`tab ${status === item.id ? 'is-active' : ''}`} onClick={() => setStatus(item.id)}>
+              {item.label} {counts ? <span className="tab-count">{countOf(item.id)}</span> : null}
+            </button>
+          ))}
         </div>
+        <input className="text-input" type="search" placeholder="搜索主机、账号或成员"
+          aria-label="搜索匹配记录" value={query} onChange={(e) => setQuery(e.target.value)} />
+      </div>
+      {rows === null ? <Loading text="正在读取匹配结果…" /> : (
+        <>
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead><tr><th>主机</th><th>账号</th><th>成员</th><th>状态</th><th>操作</th></tr></thead>
+              <tbody>
+                {visible.length === 0 ? <EmptyRow colSpan={5} text="没有符合条件的匹配记录" /> : visible.map((row) => (
+                  <tr key={row.id}>
+                    <td>{row.host_name}</td>
+                    <td>
+                      {row.username}
+                      {row.last_seen_at ? <span className="cell-note">最后出现 {formatTime(row.last_seen_at)}</span> : null}
+                    </td>
+                    <td>{row.display_name ?? row.member_id ?? '—'}</td>
+                    <td>
+                      <Pill text={linkStatusLabel(row.status)} tone={linkStatusTone(row.status)} />
+                      {row.source && row.status !== 'unmatched' ? <span className="cell-note">{row.source}</span> : null}
+                    </td>
+                    <td className="cell-actions">
+                      <button className="btn-link" onClick={() => { setTarget(row); setMemberId(''); setBindError(''); }}>绑定成员</button>
+                      {row.status === 'unmatched' || row.status === 'conflict' ? (
+                        <button type="button" className="btn-link" onClick={() => openProvision(row)}>创建服务器账号</button>
+                      ) : null}
+                      {row.status !== 'ignored' ? <button type="button" className="btn-link" onClick={() => void act('/api/access/links/ignore', row, '已忽略')}>忽略</button> : null}
+                      {row.status !== 'unmatched' ? <button type="button" className="btn-link" onClick={() => void act('/api/access/links/unlink', row, '已解除')}>解除</button> : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {pages > 1 ? <div className="pager">
+            <button className="btn-secondary" disabled={current === 0} onClick={() => setPage(current - 1)}>上一页</button>
+            <span className="pager-note">{current + 1} / {pages} 页 · 共 {filtered.length} 条</span>
+            <button className="btn-secondary" disabled={current + 1 === pages} onClick={() => setPage(current + 1)}>下一页</button>
+          </div> : null}
+        </>
       )}
       {target && <div className="modal-backdrop" role="dialog"><div className="modal">
         <div className="modal-head"><h2>绑定成员 · {target.host_name} / {target.username}</h2></div>
@@ -416,6 +487,19 @@ function LinksTab(props: { onError: (v: string | null) => void; onNotice: (v: st
     </Card>
   );
 }
+
+type LinkStatusFilter = 'attention' | 'unmatched' | 'conflict' | 'auto' | 'confirmed' | 'ignored' | 'all';
+interface LinkCounts { total?: number; auto?: number; conflict?: number; unmatched?: number; confirmed?: number; ignored?: number; }
+const LINK_PAGE_SIZE = 20;
+const LINK_STATUS_TABS: Array<{ id: LinkStatusFilter; label: string }> = [
+  { id: 'attention', label: '待处理' },
+  { id: 'unmatched', label: '未匹配' },
+  { id: 'conflict', label: '冲突' },
+  { id: 'auto', label: '自动匹配' },
+  { id: 'confirmed', label: '已确认' },
+  { id: 'ignored', label: '已忽略' },
+  { id: 'all', label: '全部' },
+];
 
 const filters = {
   all: '全部', expired: '已到期', expiring: '即将到期', disabled: '已停用', orphaned: '孤立账号', stale: '长期未出现', dormant: '休眠',

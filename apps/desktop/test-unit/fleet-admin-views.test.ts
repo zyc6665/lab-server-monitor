@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { authLabel, cleanSection, getPath, hostPayload, monitorBadge, setPath, silenceScopeLabel } from '../src/renderer/views/SettingsView2';
-import { linkStatusLabel, linkStatusTone, parseServerNames, roleLabel } from '../src/renderer/views/AccessView';
+import { linkStatusLabel, linkStatusTone, parseServerNames, reconcileNotice, roleLabel } from '../src/renderer/views/AccessView';
 
 describe('fleet settings helpers', () => {
   it('labels ssh auth types', () => {
@@ -60,6 +60,12 @@ describe('access helpers', () => {
     expect(linkStatusTone('conflict')).toBe('danger');
     expect(linkStatusTone('confirmed')).toBe('ok');
     expect(linkStatusTone('ignored')).toBe('muted');
+  });
+
+  it('formats reconcile results as a readable summary instead of raw JSON', () => {
+    expect(reconcileNotice({ total: 179, auto: 14, unmatched: 165, conflict: 0, confirmed: 0, ignored: 0 }))
+      .toBe('已重新匹配（共 179 条）：自动匹配 14 · 未匹配 165 · 冲突 0 · 已确认 0 · 已忽略 0');
+    expect(reconcileNotice(undefined)).toContain('共 0 条');
   });
 
   it('splits server login names typed with Chinese or ASCII separators', () => {
