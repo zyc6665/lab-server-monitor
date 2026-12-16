@@ -26,6 +26,7 @@ import { DEFAULT_SESSION_LIFETIME_HOURS, SessionManager, resolveSessionSecret } 
 import { setupGuard } from './middleware/setup-guard';
 import { apiTokenAuth } from './middleware/api-token';
 import { csrf } from './middleware/csrf';
+import { securityHeaders } from './middleware/security-headers';
 import { auth } from './middleware/auth';
 import { isApiRequest } from './middleware/paths';
 import { validateSessionUser } from '../auth/session';
@@ -130,6 +131,10 @@ export function createWebApp(options: CreateWebAppOptions): Express {
 
   const app = express();
   app.disable('x-powered-by');
+
+  // Baseline security headers on every response (health, API, static, pages).
+  // Applied before any route so nothing can be registered ahead of it.
+  app.use(securityHeaders());
 
   // Opt-in only: trusting forwarded headers is unsafe unless a known reverse
   // proxy (normally `loopback`) fronts the server. Internal LAN deployments
