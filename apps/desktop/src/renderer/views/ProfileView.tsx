@@ -1,7 +1,8 @@
 /** Self-service account settings: profile details and credential change. */
 import { useEffect, useState } from 'react';
-import { Card, ErrorBanner, Loading, Pill } from '../components';
+import { Card, EmptyRow, ErrorBanner, Loading, Pill } from '../components';
 import { fetchJson, sendJson } from '../bridge';
+import type { ContainerAccount, ContainerClaim, MyContainerBinding, MyContainersResponse } from '../api-types';
 
 interface Profile {
   username: string;
@@ -190,6 +191,160 @@ function AccountBindingCard(): React.JSX.Element {
   );
 }
 
+const CLAIM_LABEL: Record<string, string> = {
+  pending: '待审核', approved: '已通过', rejected: '已驳回', withdrawn: '已撤回',
+};
+const CLAIM_TONE: Record<string, 'ok' | 'warn' | 'danger' | 'muted'> = {
+  pending: 'warn', approved: 'ok', rejected: 'danger', withdrawn: 'muted',
+};
+
+/**
+ * Member self-service: claim a Docker container on one of your linked hosts,
+ * withdraw a pending request, or ask an admin to release a container you no
+ * longer own. Claim approval only affects platform attribution, never server
+ * login or container access.
+ */
+function MyContainersCard(): React.JSX.Element {
+  const [data, setData] = useState<MyContainersResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [host, setHost] = useState('');
+  const [linkId, setLinkId] = useState('');
+  const [name, setName] = useState('');
+
+  const load = (): void => {
+    fetchJson<MyContainersResponse>('/api/my/containers')
+      .then(payload => setData(payload))
+      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : '读取我的容器失败'));
+  };
+  useEffect(load, []);
+
+  const accounts: ContainerAccount[] = data?.accounts ?? [];
+  const hosts = Array.from(new Set(accounts.map(account => account.host)));
+  const hostAccounts = accounts.filter(account => account.host === host);
+  const bound: MyContainerBinding[] = data?.containers ?? [];
+  const claims: ContainerClaim[] = data?.claims ?? [];
+
+  async function claim(): Promise<void> {
+    if (!host || !linkId || name.trim() === '') return;
+    setBusy(true); setError(null); setNotice(null);
+    try {
+      await sendJson('POST', '/api/my/container-claims', { host, link_id: Number(linkId), name: name.trim(), kind: 'claim' });
+      setNotice('已提交容器认领申请，管理员审核通过后生效。');
+      setName('');
+      load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '提交认领申请失败');
+    } finally { setBusy(false); }
+  }
+
+  async function release(item: MyContainerBinding): Promise<void> {
+    const bindingId = item.binding_id ?? item.id;
+    if (!bindingId) return;
+    if (!window.confirm(`申请解绑容器「${item.name ?? item.container_ref ?? ''}」？审批通过后停止个人归属。`)) return;
+    setBusy(true); setError(null); setNotice(null);
+    try {
+      await sendJson('POST', '/api/my/container-claims', { kind: 'release', binding_id: bindingId });
+      setNotice('已提交解绑申请，等待管理员确认。');
+      load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '提交解绑申请失败');
+    } finally { setBusy(false); }
+  }
+
+  async function withdraw(claimId: number): Promise<void> {
+    setBusy(true); setError(null); setNotice(null);
+    try {
+      await sendJson('POST', `/api/my/container-claims/${claimId}/withdraw`, {});
+      setNotice('已撤回申请。');
+      load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '撤回申请失败');
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <Card title="我的容器" hint="认领你名下运行的 Docker 容器；审批通过后，「我的作业」会显示对应进程">
+      {error ? <ErrorBanner message={error} /> : null}
+      {!data ? <Loading text="正在读取我的容器…" /> : (
+        <>
+          {accounts.length === 0 ? (
+            <p className="muted">需要先绑定服务器账号，才能认领该主机上的容器。</p>
+          ) : (
+            <div className="filter-fields">
+              <label className="field">
+                <span>主机</span>
+                <select className="text-input" value={host} onChange={event => { setHost(event.target.value); setLinkId(''); }}>
+                  <option value="">请选择主机</option>
+                  {hosts.map(item => <option key={item} value={item}>{item}</option>)}
+                </select>
+              </label>
+              <label className="field">
+                <span>服务器账号</span>
+                <select className="text-input" value={linkId} onChange={event => setLinkId(event.target.value)}>
+                  <option value="">请选择账号</option>
+                  {hostAccounts.map(account => (
+                    <option key={account.link_id} value={account.link_id}>{account.account}（{account.display_name}）</option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span>容器名称或 ID</span>
+                <input className="text-input" value={name} onChange={event => setName(event.target.value)} placeholder="精确的容器名或完整 ID" />
+              </label>
+              <div className="field-actions">
+                <button type="button" className="btn-primary" disabled={busy || !host || !linkId || name.trim() === ''}
+                  onClick={() => void claim()}>提交认领申请</button>
+              </div>
+            </div>
+          )}
+          {notice ? <p className="notice-line">{notice}</p> : null}
+
+          <div className="dialog-subtitle">已认领容器</div>
+          <table className="data-table">
+            <thead><tr><th>主机</th><th>容器</th><th>类型</th><th>操作</th></tr></thead>
+            <tbody>
+              {bound.length === 0 ? <EmptyRow colSpan={4} text="还没有认领的容器" /> : bound.map(item => (
+                <tr key={`${item.host}:${item.container_ref ?? item.name}`}>
+                  <td>{item.host}</td>
+                  <td>{item.name ?? item.container_ref}{item.container_ref ? <span className="cell-note">{item.container_ref}</span> : null}</td>
+                  <td>{item.kind === 'shared' ? '共享' : '独占'}</td>
+                  <td className="cell-actions">
+                    {(item.binding_id ?? item.id) ? <button type="button" className="btn-link" disabled={busy} onClick={() => void release(item)}>申请解绑</button> : <span className="cell-muted">—</span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+
+          <div className="dialog-subtitle">我的申请</div>
+          <table className="data-table">
+            <thead><tr><th>类型</th><th>主机</th><th>容器</th><th>状态</th><th>原因</th><th>提交时间</th><th>操作</th></tr></thead>
+            <tbody>
+              {claims.length === 0 ? <EmptyRow colSpan={7} text="还没有提交过申请" /> : claims.map(claim => (
+                <tr key={claim.id}>
+                  <td>{claim.kind === 'release' ? '解绑' : '认领'}</td>
+                  <td>{claim.host}</td>
+                  <td>{claim.name}</td>
+                  <td><Pill text={CLAIM_LABEL[claim.status] ?? claim.status} tone={CLAIM_TONE[claim.status] ?? 'muted'} /></td>
+                  <td className="cell-muted">{claim.reason ?? '—'}</td>
+                  <td className="cell-muted">{claim.created_at}</td>
+                  <td className="cell-actions">
+                    {claim.status === 'pending'
+                      ? <button type="button" className="btn-link" disabled={busy} onClick={() => void withdraw(claim.id)}>撤回</button>
+                      : <span className="cell-muted">—</span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+    </Card>
+  );
+}
+
 export function ProfileView(props: { username: string }): React.JSX.Element {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -297,6 +452,8 @@ export function ProfileView(props: { username: string }): React.JSX.Element {
       </Card>
 
       <AccountBindingCard />
+
+      <MyContainersCard />
 
       <Card title="修改密码" hint="至少 8 位">
         <div className="filter-fields">

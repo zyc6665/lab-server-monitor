@@ -1,11 +1,12 @@
-import { memo, useEffect, useRef, type ReactNode } from 'react';
+import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowUpRight, CalendarClock, Cpu, Gauge, Layers, MemoryStick, Server, Zap } from 'lucide-react';
 import type { HostSummaryRow, ReservationData } from '../api-types';
 import { formatNumber, formatPercent } from '../bridge';
 import type { LiveSample } from '../telemetry';
 import { gib, LivePlot, SampleStatus, throttleLabel } from './LiveGpuPanel';
+import { GpuProcessPanel } from './GpuProcessPanel';
 import { freeMemory, memoryPercent, timeTrace, type GpuSnapshot } from './live-data';
-import { matrixRow, matrixTotals, type MatrixRow } from './wall-data';
+import { matrixRow, matrixTotals, processSummary, type MatrixRow } from './wall-data';
 import './gpu-matrix.css';
 
 type Tile = MatrixRow['cards'][number];
@@ -19,8 +20,10 @@ interface MatrixProps {
   active?: string;
   device?: string;
   ranges: ReactNode;
+  privacy?: boolean;
   onPick(name: string, uuid?: string): void;
   onOpen(name: string): void;
+  onInspect?(host: string, containerRef: string, containerName?: string): void;
 }
 
 function tileKey({card}: Tile, index: number) {
@@ -46,8 +49,8 @@ const MiniTrend = memo(function MiniTrend({points, uuid}: {points: LiveSample[];
   </svg>;
 });
 
-function MatrixCell({row, tile, selected, onPick}: {
-  row: MatrixRow; tile: Tile; selected: boolean; onPick(): void;
+function MatrixCell({row, tile, selected, onPick, allowOwners}: {
+  row: MatrixRow; tile: Tile; selected: boolean; onPick(): void; allowOwners: boolean;
 }) {
   const {card, allocation, valid, jobs} = tile;
   const {fresh, latest, points} = row;
@@ -57,6 +60,8 @@ function MatrixCell({row, tile, selected, onPick}: {
   const number = card.index == null ? '—' : String(card.index).padStart(2, '0');
   const temp = card.missing ? '—' : measure(card.temperature, '°');
   const watts = card.missing ? '—' : measure(card.power_w, ' W');
+  const summary = tile.summary ? processSummary(tile.processes, tile.jobsTotal, allowOwners) : null;
+  const jobText = summary ?? (jobs != null ? `${formatNumber(jobs)} 进程` : '进程未知');
   const detail = [row.host.name, 'GPU ' + number, card.name, state, allocation, '利用率 ' + formatPercent(card.util),
     '显存 ' + formatPercent(memory), temp, watts, '进程 ' + formatNumber(jobs),
     !card.missing && '限频 ' + throttleLabel(card.throttle_mask)].filter(Boolean).join(' · ');
@@ -71,18 +76,20 @@ function MatrixCell({row, tile, selected, onPick}: {
     {card.uuid && !card.missing ? <MiniTrend points={points} uuid={card.uuid}/> : <i className="matrix-trend"/>}
     <span className="matrix-vram">显存 <b>{measure(memory,'%')}</b></span>
     <span className="matrix-track"><i style={{width: (memory ?? 0) + '%'}} /></span>
-    <span className="matrix-extra">{watts} · {formatNumber(jobs)} 进程</span>
+    <span className="matrix-extra">{watts} · {jobText}</span>
     <span className="matrix-state">{allocation && <CalendarClock/>}{risk || !valid ? state : allocation || state}</span>
     {valid && latest && <i key={latest.stream + latest.seq} className={recovered ? 'matrix-recovery' : 'matrix-flash'}/>}
   </button>;
 }
 
-function MatrixDetail({row, tile, onOpen, ranges, now}: {
+function MatrixDetail({row, tile, onOpen, ranges, now, privacy, onInspect}: {
   row: MatrixRow; tile?: Tile; onOpen(): void; ranges: ReactNode; now: number;
+  privacy?: boolean; onInspect?(host: string, containerRef: string, containerName?: string): void;
 }) {
   const {host, points, reading, latest, fresh} = row;
   const card = tile?.card;
   const title = card ? 'GPU ' + (card.index ?? '—') : '主机负载';
+  const [tab, setTab] = useState<'trend' | 'process'>('trend');
   const read = (p: LiveSample) => p.gpus.find(device => device.uuid === card?.uuid);
   const traces = [
     {label: 'CPU', color: 'var(--ok)', read: (p: LiveSample) => p.cpu},
@@ -94,6 +101,7 @@ function MatrixDetail({row, tile, onOpen, ranges, now}: {
       }},
     ] : []),
   ];
+  const showProcess = tab === 'process' && !!card?.uuid;
   return <section className="wall-panel matrix-detail" data-frozen={!!latest && !fresh || undefined}>
     <div className="matrix-info">
       <button type="button" onClick={onOpen} title={'查看 ' + host.name + ' 详情'}><b>{host.name}</b><ArrowUpRight/></button>
@@ -101,14 +109,21 @@ function MatrixDetail({row, tile, onOpen, ranges, now}: {
       <span title={card?.name}>{card?.name || '型号未知'}</span>
       <SampleStatus points={points} now={now} pulse/>
       {latest && !fresh && <span>已冻结历史读数</span>}
-    </div>
-    <div className="matrix-history">
-      <div className="matrix-traces">
-        {traces.map(trace => <span key={trace.label} style={{color:trace.color}}>
-          {trace.label} <b>{formatPercent(reading && fresh ? trace.read(reading) : null)}</b></span>)}
-        {ranges}
+      <div className="matrix-tabs" role="group" aria-label="详情视图">
+        <button type="button" aria-pressed={tab === 'trend'} onClick={() => setTab('trend')}>趋势</button>
+        <button type="button" aria-pressed={tab === 'process'} onClick={() => setTab('process')}>进程</button>
       </div>
-      {latest ? <LivePlot points={points} traces={traces}/> : <div className="wall-empty">等待实时采样</div>}
+    </div>
+    <div className="matrix-history" data-tab={tab}>
+      {showProcess ? <GpuProcessPanel host={host.name} uuid={card!.uuid} points={points} now={now}
+        privacy={privacy} onInspect={onInspect} compact /> : <>
+        <div className="matrix-traces">
+          {traces.map(trace => <span key={trace.label} style={{color:trace.color}}>
+            {trace.label} <b>{formatPercent(reading && fresh ? trace.read(reading) : null)}</b></span>)}
+          {ranges}
+        </div>
+        {latest ? <LivePlot points={points} traces={traces}/> : <div className="wall-empty">等待实时采样</div>}
+      </>}
     </div>
     <div className="matrix-metrics">
       <span>剩余显存 <b>{gib(card && freeMemory(card))}</b></span>
@@ -120,7 +135,7 @@ function MatrixDetail({row, tile, onOpen, ranges, now}: {
   </section>;
 }
 
-export function GpuMatrix({hosts, series, snapshots, bookings, now, peak, active, device, ranges, onPick, onOpen}: MatrixProps) {
+export function GpuMatrix({hosts, series, snapshots, bookings, now, peak, active, device, ranges, privacy, onPick, onOpen, onInspect}: MatrixProps) {
   const rows = (hosts ?? []).map(host => matrixRow(host, series[host.name] ?? [], snapshots.get(host.name), now, bookings));
   const totals = matrixTotals(rows);
   const selected = rows.find(row => row.host.name === active);
@@ -163,7 +178,8 @@ export function GpuMatrix({hosts, series, snapshots, bookings, now, peak, active
             </button>
             <div className="matrix-tiles">
               {cards.map((tile,index) => <MatrixCell key={tileKey(tile,index)} row={row} tile={tile}
-                selected={target === tile} onPick={() => onPick(host.name,tileKey(tile,index))}/>)}
+                selected={target === tile} allowOwners={!privacy}
+                onPick={() => onPick(host.name,tileKey(tile,index))}/>)}
               {!cards.length && <div className="wall-empty">暂无逐卡数据</div>}
             </div>
           </div>;
@@ -171,6 +187,7 @@ export function GpuMatrix({hosts, series, snapshots, bookings, now, peak, active
         {!rows.length && <div className="wall-empty">{hosts ? '尚未添加主机' : '正在同步集群…'}</div>}
       </div>
     </section>
-    {selected && <MatrixDetail row={selected} tile={target} ranges={ranges} now={now} onOpen={() => onOpen(selected.host.name)}/>}
+    {selected && <MatrixDetail row={selected} tile={target} ranges={ranges} now={now} privacy={privacy}
+      onInspect={onInspect} onOpen={() => onOpen(selected.host.name)}/>}
   </>;
 }

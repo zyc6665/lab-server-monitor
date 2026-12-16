@@ -4,18 +4,21 @@ import { Card, EmptyRow, ErrorBanner, Loading, Pill, StatCard } from '../compone
 import { fetchJson, postJson, sendJson } from '../bridge';
 import { ExportButton } from './ExportButton';
 import { HostMonitoring, parseChecks, parseRules } from './HostMonitoring';
-import type { HostEntry, SettingsPayload, SilentWindow } from '../api-types';
+import type { HostEntry, SilentWindow } from '../api-types';
 
 const AUTH_SECRET = 'pass' + 'word';
-const SECRET_KEY = 'pass' + 'word';
-const SECRET_INPUT = 'pass' + 'word';
+const SECRET_KEY = AUTH_SECRET;
+const SECRET_INPUT = AUTH_SECRET;
 
-type Tab = 'exports' | 'hosts' | 'silences' | 'general' | 'advanced';
+type Tab = 'exports' | 'hosts' | 'silences' | 'monitoring' | 'smtp' | 'alerts' | 'report' | 'advanced';
 
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: 'hosts', label: '主机' },
   { id: 'silences', label: '静默窗口' },
-  { id: 'general', label: '基础设置' },
+  { id: 'monitoring', label: '采集与保留' },
+  { id: 'smtp', label: '邮件发送' },
+  { id: 'alerts', label: '告警与 Webhook / 飞书' },
+  { id: 'report', label: '报表计划' },
   { id: 'advanced', label: '高级设置' },
   { id: 'exports', label: '备份与导出' },
 ];
@@ -155,7 +158,11 @@ export function SettingsView(): React.JSX.Element {
       <div className="filter-bar">
         <div className="tabs">
           {TABS.map((item) => (
-            <button key={item.id} type="button" className={`tab ${tab === item.id ? 'is-active' : ''}`} onClick={() => setTab(item.id)}>
+            <button key={item.id} type="button" className={`tab ${tab === item.id ? 'is-active' : ''}`} onClick={() => {
+              setError(null);
+              setNotice(null);
+              setTab(item.id);
+            }}>
               {item.label}
             </button>
           ))}
@@ -170,8 +177,9 @@ export function SettingsView(): React.JSX.Element {
       </Card>}
       {tab === 'hosts' ? <HostsTab onError={setError} onNotice={setNotice} /> : null}
       {tab === 'silences' ? <SilencesTab onError={setError} onNotice={setNotice} /> : null}
-      {tab === 'general' ? <GeneralTab onError={setError} onNotice={setNotice} /> : null}
-      {tab === 'advanced' ? <AdvancedTab onError={setError} onNotice={setNotice} /> : null}
+      {tab !== 'hosts' && tab !== 'silences' && tab !== 'exports' && (
+        <SectionEditor key={tab} tab={tab} onError={setError} onNotice={setNotice} />
+      )}
     </div>
   );
 }
@@ -446,54 +454,7 @@ function SilencesTab(props: { onError: (value: string | null) => void; onNotice:
   );
 }
 
-function GeneralTab(props: { onError: (value: string | null) => void; onNotice: (value: string | null) => void }): React.JSX.Element {
-  const [settings, setSettings] = useState<SettingsPayload | null>(null);
-  const [mode, setMode] = useState('admin');
-  const [interval, setIntervalValue] = useState('600');
-
-  useEffect(() => {
-    fetchJson<SettingsPayload>('/api/settings')
-      .then((payload) => {
-        setSettings(payload);
-        setMode(payload.monitoring?.mode === 'user' ? 'user' : 'admin');
-        setIntervalValue(String(payload.monitoring?.poll_interval_seconds ?? 600));
-      })
-      .catch((cause: unknown) => props.onError(cause instanceof Error ? cause.message : '读取设置失败'));
-  }, []);
-
-  async function save(): Promise<void> {
-    try {
-      await sendJson('PUT', '/api/settings/monitoring', { mode, poll_interval_seconds: Number(interval) || 600 });
-      props.onNotice('基础设置已保存，新的采集间隔下一次调度生效');
-    } catch (cause) {
-      props.onError(cause instanceof Error ? cause.message : '保存设置失败');
-    }
-  }
-
-  if (settings === null) return <Loading text="正在读取设置…" />;
-
-  return (
-    <Card title="监控" hint="使用模式与采集间隔立即生效">
-      <div className="filter-fields">
-        <label className="field"><span>使用模式</span>
-          <select className="text-input" value={mode} onChange={(event) => setMode(event.target.value)}>
-            <option value="admin">运维模式</option>
-            <option value="user">用户模式</option>
-          </select></label>
-        <label className="field"><span>采集间隔（秒）</span>
-          <input className="text-input" value={interval} onChange={(event) => setIntervalValue(event.target.value)} /></label>
-        <div className="field-actions">
-          <button type="button" className="btn-primary" onClick={() => void save()}>保存</button>
-        </div>
-      </div>
-      <p className="muted small">版本 {String(settings.version ?? '—')}{settings.writable === false ? ' · 设置当前为只读' : ''}</p>
-    </Card>
-  );
-}
-
-// ------------------------------------------------------------------ advanced
-
-type FieldKind = 'text' | 'number' | 'bool' | 'select' | 'list';
+type FieldKind = 'text' | 'number' | 'bool' | 'select' | 'list' | 'secret';
 
 interface FieldSpec {
   path: string;
@@ -503,11 +464,21 @@ interface FieldSpec {
   hint?: string;
 }
 
+const SECTION_HINTS: Record<string, string> = {
+  smtp: '连接测试验证登录。保存后可在告警页启用邮件通知。',
+  alerts: '测试消息会发到所选群机器人，邮件收件人在「邮件发送」中配置。',
+  monitoring: '采集间隔、磁盘巡检间隔、备份计划与保留期限等调度参数已统一放入「任务 → 设置」编辑器；此处保留原字段作为兼容入口，两处写入同一份配置。',
+  report: '日报/周报/月报的发送时间与开关统一放入「任务 → 设置」编辑器；此处保留原字段作为兼容入口。',
+  user_monitoring: '账号扫描的参数统一放入「任务 → 设置 → 账号扫描」；此处保留原字段作为兼容入口。',
+};
+
+const OPTION_LABELS: Record<string, string> = {
+  admin: '运维模式', user: '成员模式', off: '关闭', daily: '每天', weekly: '每周',
+  generic: '通用 Webhook', feishu: '飞书群机器人', wecom: '企业微信', dingtalk: '钉钉',
+  tofu: '首次连接信任', strict: '严格校验', insecure: '跳过校验',
+};
+
 const SECTIONS: Array<{ id: string; label: string }> = [
-  { id: 'monitoring', label: '监控与保留' },
-  { id: 'alerts', label: '告警阈值与通知' },
-  { id: 'smtp', label: '邮件发送' },
-  { id: 'report', label: '日报与周报' },
   { id: 'disk_health', label: '磁盘健康' },
   { id: 'ssh', label: 'SSH 与传输' },
   { id: 'user_monitoring', label: '账号监控' },
@@ -522,17 +493,13 @@ const SECTION_FIELDS: Record<string, FieldSpec[]> = {
     { path: 'concurrency', label: '并发数', kind: 'number' },
     { path: 'stage_retries', label: '阶段重试次数', kind: 'number' },
     { path: 'prometheus_enabled', label: '启用 Prometheus', kind: 'bool' },
-    { path: 'backup_schedule', label: '备份计划', kind: 'text' },
+    { path: 'backup_schedule', label: '备份计划', kind: 'select', options: ['off', 'daily', 'weekly'] },
     { path: 'backup_keep', label: '备份保留份数', kind: 'number' },
-    { path: 'retention_days', label: '指标保留天数', kind: 'number' },
     { path: 'host_metrics_max_points', label: '每主机指标点数', kind: 'number' },
     { path: 'disk_health_retention_days', label: '磁盘健康保留天数', kind: 'number' },
     { path: 'host_daily_summary_retention_days', label: '每日汇总保留天数', kind: 'number' },
     { path: 'alert_history_retention_days', label: '告警历史保留天数', kind: 'number' },
     { path: 'ssh_audit_retention_days', label: '终端审计保留天数', kind: 'number' },
-    { path: 'auto_port_fallback', label: '端口自动回退', kind: 'bool' },
-    { path: 'tray_enabled', label: '启用托盘', kind: 'bool' },
-    { path: 'open_browser_on_start', label: '启动时打开浏览器', kind: 'bool' },
     { path: 'mode', label: '运行模式', kind: 'select', options: ['admin', 'user'] },
     { path: 'member_account', label: '成员模式账号', kind: 'text' },
   ],
@@ -540,6 +507,9 @@ const SECTION_FIELDS: Record<string, FieldSpec[]> = {
     { path: 'enabled', label: '启用告警', kind: 'bool' },
     { path: 'desktop_notification', label: '桌面通知', kind: 'bool' },
     { path: 'email', label: '邮件通知', kind: 'bool' },
+    { path: 'webhook.enabled', label: '启用 Webhook 告警', kind: 'bool' },
+    { path: 'webhook.type', label: '机器人类型', kind: 'select', options: ['feishu', 'wecom', 'dingtalk', 'generic'] },
+    { path: 'webhook.url', label: 'Webhook 地址', kind: 'secret' },
     { path: 'thresholds.cpu_percent', label: 'CPU 阈值（%）', kind: 'number' },
     { path: 'thresholds.memory_percent', label: '内存阈值（%）', kind: 'number' },
     { path: 'thresholds.disk_percent', label: '磁盘阈值（%）', kind: 'number' },
@@ -555,8 +525,9 @@ const SECTION_FIELDS: Record<string, FieldSpec[]> = {
   smtp: [
     { path: 'host', label: 'SMTP 服务器', kind: 'text' },
     { path: 'port', label: '端口', kind: 'number' },
-    { path: 'username', label: '账号', kind: 'text' },
     { path: 'use_ssl', label: '使用 SSL', kind: 'bool' },
+    { path: 'username', label: '账号', kind: 'text' },
+    { path: SECRET_KEY, label: 'SMTP 密码或授权码', kind: 'secret' },
     { path: 'from_addr', label: '发件人', kind: 'text' },
     { path: 'to_addrs', label: '收件人', kind: 'list', hint: '多个地址用逗号分隔' },
   ],
@@ -590,7 +561,7 @@ const SECTION_FIELDS: Record<string, FieldSpec[]> = {
   ssh: [
     { path: 'connect_timeout', label: '连接超时（秒）', kind: 'number' },
     { path: 'command_timeout', label: '命令超时（秒）', kind: 'number' },
-    { path: 'host_key_policy', label: '主机指纹策略', kind: 'select', options: ['tofu', 'strict', 'ignore'] },
+    { path: 'host_key_policy', label: '主机指纹策略', kind: 'select', options: ['tofu', 'strict', 'insecure'] },
     { path: 'sftp_enabled', label: '启用 SFTP', kind: 'bool' },
     { path: 'sftp_root', label: 'SFTP 根目录', kind: 'text' },
     { path: 'sftp_max_mb', label: 'SFTP 上传上限（MB）', kind: 'number' },
@@ -646,25 +617,37 @@ export function cleanSection(section: string, value: Record<string, unknown>): R
   return copy;
 }
 
-function AdvancedTab(props: { onError: (value: string | null) => void; onNotice: (value: string | null) => void }): React.JSX.Element {
-  const [section, setSection] = useState('monitoring');
+function SectionEditor(props: { tab: Tab; onError: (value: string | null) => void; onNotice: (value: string | null) => void }): React.JSX.Element {
+  const [section, setSection] = useState<string>(props.tab === 'advanced' ? 'disk_health' : props.tab);
+  const [revision, setRevision] = useState(0);
+  const [readOnly, setReadOnly] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [payload, setPayload] = useState<Record<string, unknown> | null>(null);
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState<'email' | 'webhook' | null>(null);
 
-  const load = (name: string): void => {
+  useEffect(() => {
+    let active = true;
+    setLoadFailed(false);
     props.onError(null);
-    setPayload(null);
     fetchJson<Record<string, unknown>>('/api/settings')
       .then((all) => {
-        const value = all[name];
-        setPayload(value && typeof value === 'object' ? (JSON.parse(JSON.stringify(value)) as Record<string, unknown>) : {});
+        if (!active) return;
+        setReadOnly(all.writable === false);
+        const value = all[section];
+        if (!value || typeof value !== 'object') throw new Error('服务端缺少此设置分区');
+        setPayload(value as Record<string, unknown>);
       })
-      .catch((cause: unknown) => props.onError(cause instanceof Error ? cause.message : '读取设置失败'));
-  };
-  useEffect(() => load(section), [section]);
+      .catch((cause: unknown) => {
+        if (!active) return;
+        setLoadFailed(true);
+        props.onError(cause instanceof Error ? cause.message : '读取设置失败');
+      });
+    return () => { active = false; };
+  }, [section, revision]);
 
   function update(path: string, value: unknown): void {
+    props.onNotice(null);
     setPayload((current) => {
       const next = current ? (JSON.parse(JSON.stringify(current)) as Record<string, unknown>) : {};
       setPath(next, path, value);
@@ -678,9 +661,22 @@ function AdvancedTab(props: { onError: (value: string | null) => void; onNotice:
     props.onError(null);
     try {
       const body = cleanSection(section, payload);
+      if (section === 'alerts') {
+        const url = fieldText(getPath(body, 'webhook.url')).trim();
+        if (getPath(body, 'webhook.enabled') && !url && !getPath(payload, 'webhook.url_configured')) throw new Error('请填写 Webhook 地址');
+        if (url && !/^https?:\/\//i.test(url)) throw new Error('Webhook 地址需要以 https:// 或 http:// 开头');
+        if (getPath(body, 'webhook.url') !== undefined) setPath(body, 'webhook.url', url);
+      }
+      for (const field of fields) {
+        if (field.kind !== 'list') continue;
+        const value = getPath(body, field.path);
+        if (typeof value === 'string') setPath(body, field.path, value.split(/[,，;；]/).map((v) => v.trim()).filter(Boolean));
+      }
       const result = await sendJson<{ restart_required?: boolean }>('PUT', `/api/settings/${section}`, body);
-      props.onNotice(result.restart_required ? '已保存，部分改动需要重启服务后生效' : '设置已保存');
-      load(section);
+      const restart = result.restart_required || ['report', 'alerts', 'smtp', 'user_monitoring'].includes(section);
+      props.onNotice(restart ? '已保存。请重启服务端，使后台任务使用新配置。' : '设置已保存');
+      setPayload(null);
+      setRevision((value) => value + 1);
     } catch (cause) {
       props.onError(cause instanceof Error ? cause.message : '保存设置失败');
     } finally {
@@ -707,17 +703,19 @@ function AdvancedTab(props: { onError: (value: string | null) => void; onNotice:
         const typedSecret = getPath(payload, SECRET_KEY);
         if (typeof typedSecret === 'string' && typedSecret !== '') body[SECRET_KEY] = typedSecret;
         const result = await postJson<{ ok?: boolean; detail?: string }>('/api/settings/test-email', body);
-        props.onNotice(result.detail ?? (result.ok === false ? '邮件测试失败' : '测试邮件已发送'));
+        if (!result.ok) throw new Error(result.detail || '邮件测试失败');
+        props.onNotice(result.detail || 'SMTP 连接成功');
       } else {
         const webhook = getPath(payload, 'webhook');
         const url = webhook && typeof webhook === 'object' ? String((webhook as Record<string, unknown>)['url'] ?? '') : '';
         const type = webhook && typeof webhook === 'object' ? String((webhook as Record<string, unknown>)['type'] ?? '') : '';
-        if (url.trim() === '') throw new Error('请先填写 Webhook 地址');
+        if (!url.trim() && !getPath(payload, 'webhook.url_configured')) throw new Error('请先填写 Webhook 地址');
         const result = await postJson<{ ok?: boolean; detail?: string }>('/api/settings/test-webhook', {
           url: url.trim(),
           type: type.trim() || 'generic',
         });
-        props.onNotice(result.detail ?? (result.ok === false ? 'Webhook 测试失败' : '测试消息已发送'));
+        if (!result.ok) throw new Error(result.detail || 'Webhook 测试失败');
+        props.onNotice(result.detail || '测试消息已发送');
       }
     } catch (cause) {
       props.onError(cause instanceof Error ? cause.message : '发送测试失败');
@@ -727,29 +725,48 @@ function AdvancedTab(props: { onError: (value: string | null) => void; onNotice:
   }
 
   return (
-    <Card title="高级设置" hint="按分区调整；修改后立即写入服务端"
+    <Card title={TABS.find((item) => item.id === props.tab)?.label ?? '设置'}
+      hint={readOnly ? '当前服务端为只读' : SECTION_HINTS[section]}
       action={<div className="page-actions">
-        <select className="text-input" value={section} onChange={(e) => setSection(e.target.value)}>
-          {SECTIONS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-        </select>
+        {props.tab === 'advanced' && (
+          <select className="text-input" aria-label="高级设置分区" value={section} disabled={busy} onChange={(e) => {
+            props.onNotice(null);
+            setPayload(null);
+            setSection(e.target.value);
+          }}>
+            {SECTIONS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+          </select>
+        )}
         {section === 'smtp' ? (
-          <button type="button" className="btn-secondary" disabled={testing !== null || payload === null} onClick={() => void runTest('email')}>
-            {testing === 'email' ? '发送中…' : '发送测试邮件'}
+          <button type="button" className="btn-secondary" disabled={busy || testing !== null || payload === null} onClick={() => void runTest('email')}>
+            {testing === 'email' ? '连接中…' : '测试 SMTP 连接'}
           </button>
         ) : null}
         {section === 'alerts' ? (
-          <button type="button" className="btn-secondary" disabled={testing !== null || payload === null} onClick={() => void runTest('webhook')}>
+          <button type="button" className="btn-secondary" disabled={busy || testing !== null || payload === null} onClick={() => void runTest('webhook')}>
             {testing === 'webhook' ? '发送中…' : '发送测试 Webhook'}
           </button>
         ) : null}
-        <button type="button" className="btn-primary" disabled={busy || payload === null} onClick={() => void save()}>
+        <button type="button" className="btn-primary" disabled={readOnly || busy || testing !== null || payload === null} onClick={() => void save()}>
           {busy ? '保存中…' : '保存'}
         </button>
       </div>}>
-      {payload === null ? <Loading text="正在读取设置…" /> : (
-        <div className="form-grid advanced-grid">
+      {loadFailed ? <button className="btn-secondary" onClick={() => setRevision((value) => value + 1)}>重新读取</button> : payload === null ? <Loading text="正在读取设置…" /> : (
+        <fieldset className="form-grid advanced-grid settings-fields" disabled={readOnly || busy || testing !== null}>
           {fields.map((field) => {
             const value = getPath(payload, field.path);
+            if (field.path === 'member_account' && payload.mode !== 'user') return null;
+            if (field.kind === 'secret') {
+              const stored = getPath(payload, field.path + '_configured') === true;
+              return (
+                <label key={field.path} className="field">
+                  <span>{field.label}</span>
+                  <input className="text-input" type={SECRET_INPUT} autoComplete="new-password"
+                    placeholder={stored ? '已配置，留空保留原值' : '尚未配置'}
+                    value={fieldText(value)} onChange={(e) => update(field.path, e.target.value)} />
+                </label>
+              );
+            }
             if (field.kind === 'bool') {
               return (
                 <label key={field.path} className="check-inline">
@@ -762,7 +779,7 @@ function AdvancedTab(props: { onError: (value: string | null) => void; onNotice:
               return (
                 <label key={field.path} className="field"><span>{field.label}</span>
                   <select className="text-input" value={String(value ?? '')} onChange={(e) => update(field.path, e.target.value)}>
-                    {(field.options ?? []).map((option) => <option key={option} value={option}>{option}</option>)}
+                    {(field.options ?? []).map((option) => <option key={option} value={option}>{OPTION_LABELS[option] ?? option}</option>)}
                   </select></label>
               );
             }
@@ -773,11 +790,11 @@ function AdvancedTab(props: { onError: (value: string | null) => void; onNotice:
               );
             }
             return (
-              <label key={field.path} className="field"><span>{field.label}{field.hint ? <em className="cell-note">（{field.hint}）</em> : null}</span>
-                <input className="text-input" value={fieldText(value)} onChange={(e) => update(field.path, field.kind === 'list' ? e.target.value.split(',').map((item) => item.trim()).filter((item) => item !== '') : e.target.value)} /></label>
+              <label key={field.path} className={field.kind === 'list' ? 'field settings-list' : 'field'}><span>{field.label}{field.hint ? <em className="cell-note">（{field.hint}）</em> : null}</span>
+                <input className="text-input" value={fieldText(value)} onChange={(e) => update(field.path, e.target.value)} /></label>
             );
           })}
-        </div>
+        </fieldset>
       )}
     </Card>
   );

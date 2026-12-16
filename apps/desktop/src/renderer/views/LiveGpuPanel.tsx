@@ -99,6 +99,9 @@ function GpuCard({ card, points, reading, now, privacy }: { card: DisplayCard; p
   const jobs = !issue && card.uuid && !card.missing ? reading?.jobs?.filter(job => job.uuid === card.uuid) : undefined;
   const label = card.index === null ? '盘点设备' : `GPU ${card.index}`;
   const owners = jobs?.map(job => `${job.user} · PID ${job.pid} · ${gib(job.used_mb)}`).join('，');
+  // Prefer the collector's full-card count so filtered member/observer views
+  // never report zero when the card actually has running processes.
+  const total = jobs ? (card.jobs_total ?? jobs.length) : (card.jobs_total ?? null);
   return <article className="gpu-card" data-missing={card.missing || undefined}>
     <header><b title={privacy ? undefined : card.uuid}><Cpu size={16} />{label}</b>
       <span><Thermometer size={15} />{card.temperature == null ? '—' : `${card.temperature} °C`}</span></header>
@@ -119,9 +122,11 @@ function GpuCard({ card, points, reading, now, privacy }: { card: DisplayCard; p
       <div>不可纠正 ECC {current.ecc_uncorrected ?? '—'}</div>
       <div>限频原因 · {throttleLabel(current.throttle_mask)}</div>
     </details>}
-    <div className="gpu-jobs" title={privacy ? undefined : issue ?? owners}>{issue ?? (jobs ? jobs.length
-      ? <>作业 · {!privacy && `${[...new Set(jobs.map(job => job.user))].join('、')} · `}{jobs.length} 进程</>
-      : '未观测到 GPU 作业' : '作业归属未知')}</div>
+    <div className="gpu-jobs" title={privacy ? undefined : issue ?? owners}>{issue ?? (jobs ? total
+      ? <>作业 · {!privacy && `${[...new Set(jobs.map(job => job.user))].join('、')} · `}{total} 进程</>
+      : '未观测到 GPU 作业'
+      : total != null && total > 0 ? <>作业 · {total} 进程（明细不可见）</>
+        : total === 0 ? '未观测到 GPU 作业' : '作业归属未知')}</div>
   </article>;
 }
 

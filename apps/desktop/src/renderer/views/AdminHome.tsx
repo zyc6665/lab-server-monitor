@@ -99,8 +99,9 @@ export function AdminHome(props: {
   identity: Identity;
   wall: boolean;
   feedState: FeedState;
-  onNavigate(screen: 'alerts' | 'hosts' | 'access' | 'tasks' | 'disk' | 'compute'): void;
+  onNavigate(screen: 'alerts' | 'hosts' | 'access' | 'tasks' | 'disk' | 'compute' | 'users'): void;
   onOpenHost(name: string): void;
+  onInspect?(host: string, containerRef: string, containerName?: string): void;
 }): React.JSX.Element {
   const { data, error, reload } = usePolled<OperationsPayload>('/api/operations');
   const fleet = usePolled<HostsResponse>('/api/overview');
@@ -143,7 +144,7 @@ export function AdminHome(props: {
 
   if (props.wall) return <MonitorWall
     hosts={fleet.data?.hosts ?? null} operations={data} compute={compute.data}
-    feedState={props.feedState} onNavigate={props.onNavigate} onOpenHost={props.onOpenHost}
+    feedState={props.feedState} onNavigate={props.onNavigate} onOpenHost={props.onOpenHost} onInspect={props.onInspect}
     failures={[fleet.error && '主机', error && '告警', compute.error && '算力'].filter((label): label is string => !!label)}
     onRetry={() => { reload(); fleet.reload(); compute.reload(); }}
   />;

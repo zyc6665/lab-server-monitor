@@ -102,7 +102,18 @@
 .matrix-history { min-height: 0; }
 .matrix-history .gpu-plot { min-height: 6.7em; height: 0; grid-template-rows: minmax(0,1fr) auto; }
 .matrix-history .gpu-plot svg { min-height: 0; }
+.matrix-history[data-tab=process] { justify-content: flex-start; }
 .matrix-detail[data-frozen] { filter: grayscale(1); }
+.matrix-tabs { display: flex; gap: .3em; margin-top: .1em; }
+.matrix-tabs button {
+  padding: .14em .62em; border-radius: 999px; font: max(11px,.84em) var(--mono); color: var(--sub);
+  border: 1px solid var(--wire); background: transparent;
+}
+.matrix-tabs button[aria-pressed=true] { color: var(--beam); border-color: var(--beam); background: color-mix(in srgb, var(--beam) 12%, transparent); }
+.wall .gpu-focus-process { grid-column: 1/-1; padding: .6em .8em; }
+@media (max-height: 850px) {
+  .wall .gpu-focus-process { padding-block: .4em; }
+}
 @media (min-width: 1800px) and (min-height: 980px) {
   .app-body > .wall:fullscreen { font-size: min(1vw,1.56vh); --gap: .83em; --pad: 1.05em; }
   .wall[data-matrix] .wall-overview { grid-template-rows: auto minmax(27em,1fr) minmax(11em,23vh); }

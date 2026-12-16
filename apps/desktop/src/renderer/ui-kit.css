@@ -211,6 +211,23 @@ button.stat-card[aria-pressed="true"] .stat-label::after { background: var(--sig
   padding: 4px; border: 1px solid var(--border); border-radius: var(--radius);
   background: var(--bg-subtle); gap: 4px; max-width: 100%; flex-wrap: wrap;
 }
+.account-navigation {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 4px var(--card-pad) 14px;
+}
+.settings-fields {
+  min-width: 0;
+  margin: 0;
+  padding: 12px var(--card-pad) 20px;
+  border: 0;
+}
+.settings-fields .settings-list { grid-column: 1 / -1; }
+.settings-fields .cell-note { display: inline; }
+.settings-fields .check-inline { min-height: 35px; }
 .tab { padding: 6px 13px; min-height: 30px; font-weight: 550; }
 .tab-count { font-family: var(--mono); opacity: 1; }
 .tab.is-active .tab-count { background-color: color-mix(in srgb,currentColor 13%,transparent); color: inherit; }
@@ -345,3 +362,22 @@ button.stat-card[aria-pressed="true"] .stat-label::after { background: var(--sig
   .card > .audit-filters, [data-screen="profile"] .card > .filter-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
   .card > .filter-fields > .field-actions { justify-self: end; grid-column: 2; }
 }
+
+/* ---- Task settings drawer ---- */
+.task-drawer { margin-top: 16px; }
+.task-drawer .gpu-rules { padding-inline: 0; }
+.task-drawer .gpu-filter { display: inline-flex; align-items: center; gap: 7px; color: var(--text-muted); font-size: 13px; }
+.task-drawer .gpu-filter input[type="text"], .task-drawer .gpu-filter input[type="number"], .task-drawer .gpu-filter input[type="time"], .task-drawer .gpu-filter select {
+  height: 32px; font-variant-numeric: tabular-nums; background: var(--input-bg, var(--bg)); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding-inline: 8px;
+}
+.task-drawer .gpu-filter input[type="checkbox"] { accent-color: var(--beam); vertical-align: middle; }
+.task-drawer .gpu-filter.toggle { cursor: pointer; user-select: none; }
+.task-schedule-form { display: flex; flex-wrap: wrap; gap: 12px 20px; padding: 12px 18px; border: 1px solid var(--border); border-radius: 8px; margin: 12px 0; }
+.task-drawer-fields { margin-block: 10px; }
+.task-drawer-fields h4 { margin: 0 0 10px; font-size: 14px; }
+.task-drawer-fields .gpu-filter { margin-right: 18px; margin-bottom: 8px; }
+.task-drawer-fields .gpu-filter span { min-width: 88px; display: inline-block; }
+.task-drawer-footer { border-top: 1px solid var(--border); padding-top: 12px; }
+.task-search { margin-left: auto; }
+.task-search input { width: 220px; height: 32px; border: 1px solid var(--border); border-radius: 6px; padding-inline: 10px; background: var(--bg); color: var(--text); }
+@media (max-width: 720px) { .task-search { margin-left: 0; width: 100%; } .task-search input { width: 100%; } }

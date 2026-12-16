@@ -5,6 +5,7 @@ import * as telemetry from '../src/renderer/telemetry';
 import * as polling from '../src/renderer/usePoll';
 import type { LiveSample, LiveGpu } from '../src/renderer/telemetry';
 import { LiveGpuPanel } from '../src/renderer/views/LiveGpuPanel';
+import { GpuProcessPanel, basisLabel, containerLabel, ownerLabel, processView, runtimeLabel } from '../src/renderer/views/GpuProcessPanel';
 import { MonitorWall } from '../src/renderer/views/MonitorWall';
 import { GpuMatrix } from '../src/renderer/views/GpuMatrix';
 import type { HostSummaryRow } from '../src/renderer/api-types';
@@ -165,5 +166,132 @@ describe('real-time GPU readings', () => {
     expect(html).toContain('我的显存 2 GiB');
     expect(html).toContain('剩余 43 GiB');
     expect(html).not.toContain('unbound');
+  });
+
+  it('renders owned, host and unclaimed processes with container facts and durations', () => {
+    const jobs = [
+      { uuid: first.uuid, pid: 101, user: 'root', used_mb: 20 * 1024, peak_mb: 24 * 1024, runtime_s: 11520,
+        process_name: 'python', container_state: 'docker' as const, container_ref: 'aaaaaaaaaaaa',
+        container_name: 'vision-train', owner: { source: 'container' as const, display_name: '李同学' } },
+      { uuid: first.uuid, pid: 102, user: 'zhang', used_mb: 8 * 1024, runtime_s: 1440,
+        container_state: 'host' as const, owner: { source: 'account' as const, display_name: '张同学' } },
+      { uuid: first.uuid, pid: 103, user: 'root', used_mb: 3 * 1024, runtime_s: 360,
+        container_state: 'docker' as const, container_ref: 'bbbbbbbbbbbb', container_name: 'exp-02',
+        owner: { source: 'unclaimed' as const } },
+    ];
+    const point = sample(1, { jobs });
+    const view = processView([point], 101_000, first.uuid);
+    expect(view.jobs).toHaveLength(3);
+    expect(view.total).toBe(3);
+    expect(containerLabel(jobs[1])).toBe('宿主机');
+    expect(containerLabel(jobs[0])).toBe('vision-train');
+    expect(basisLabel(jobs[2])).toBe('容器未绑定');
+    expect(ownerLabel(jobs[2])).toBe('待认领');
+    expect(runtimeLabel(11520)).toBe('3 小时 12 分');
+
+    const onInspect = vi.fn();
+    const html = renderToStaticMarkup(createElement(GpuProcessPanel, {
+      host: 'gpu-lab', uuid: first.uuid, points: [point], now: 101_000, onInspect,
+    }));
+    expect(html).toContain('李同学');
+    expect(html).toContain('vision-train');
+    expect(html).toContain('容器未绑定');
+    expect(html).toContain('3 小时 12 分');
+  });
+
+  it('anonymizes processes and hides identifiers on public displays', () => {
+    const jobs = [
+      { uuid: first.uuid, pid: 101, user: 'root', used_mb: 20 * 1024, runtime_s: 600,
+        process_name: 'python', container_state: 'docker' as const, container_ref: 'aaaaaaaaaaaa',
+        container_name: 'vision-train', owner: { source: 'container' as const, display_name: '李同学' } },
+    ];
+    const html = renderToStaticMarkup(createElement(GpuProcessPanel, {
+      host: 'gpu-lab', uuid: first.uuid, points: [sample(1, { jobs })], now: 101_000, privacy: true,
+    }));
+    expect(html).toContain('匿名');
+    expect(html).not.toMatch(/李同学|vision-train|python|PID 101|aaaaaaaaaaaa/);
+  });
+
+  it('states why processes are unavailable instead of claiming the card is free', () => {
+    const failed = renderToStaticMarkup(createElement(GpuProcessPanel, {
+      host: 'gpu-lab', uuid: first.uuid, points: [sample(1, { jobs_quality: 'error', jobs: undefined })], now: 101_000,
+    }));
+    expect(failed).toContain('作业查询失败');
+    expect(failed).toContain('无法确认空闲');
+    const empty = renderToStaticMarkup(createElement(GpuProcessPanel, {
+      host: 'gpu-lab', uuid: first.uuid, points: [sample(1, { jobs: [] })], now: 101_000,
+    }));
+    expect(empty).toContain('未观测到 GPU 作业');
+  });
+
+  it('never blames root for an unresolved owner and keeps the raw system account separate', () => {
+    const job = { uuid: first.uuid, pid: 7, user: 'root', used_mb: 1024,
+      container_state: 'docker' as const, container_ref: 'cccccccccccc', container_name: 'mystery',
+      owner: { source: 'unknown' as const } };
+    expect(ownerLabel(job)).toBe('归属未知');
+    const html = renderToStaticMarkup(createElement(GpuProcessPanel, {
+      host: 'gpu-lab', uuid: first.uuid, points: [sample(1, { jobs: [job] })], now: 101_000,
+    }));
+    expect(html).toContain('归属未知');
+    expect(html).toContain('系统账号');
+    expect(html).toContain('root');
+  });
+
+  it('hides active job rows on a stale frame and after failed sampling', () => {
+    const jobs = [{ uuid: first.uuid, pid: 55, user: 'root', used_mb: 1024,
+      container_state: 'host' as const, owner: { source: 'account' as const, display_name: '张同学' } }];
+    const staleView = processView([sample(1, { jobs })], 200_000, first.uuid);
+    expect(staleView.issue).toBe('作业数据过期');
+    expect(staleView.jobs).toBeNull();
+    const html = renderToStaticMarkup(createElement(GpuProcessPanel, {
+      host: 'gpu-lab', uuid: first.uuid, points: [sample(1, { jobs })], now: 200_000,
+    }));
+    expect(html).toContain('作业数据过期');
+    expect(html).not.toContain('张同学');
+    expect(html).not.toContain('PID 55');
+  });
+
+  it('keeps a positive total when the visible process list is hidden from an observer', () => {
+    const point = sample(1, { jobs: [], gpus: [{ ...first, jobs_total: 3 }, second] });
+    const view = processView([point], 101_000, first.uuid);
+    expect(view.total).toBe(3);
+    const html = renderToStaticMarkup(createElement(GpuProcessPanel, {
+      host: 'gpu-lab', uuid: first.uuid, points: [point], now: 101_000,
+    }));
+    expect(html).toContain('共 3 个进程，当前无可见明细');
+    expect(html).not.toContain('未观测到 GPU 作业');
+  });
+
+  it('shows the observer total when the job list is withheld entirely', () => {
+    const point = sample(1, { jobs: undefined, jobs_quality: 'ok', gpus: [{ ...first, jobs_total: 4 }, second] });
+    const view = processView([point], 101_000, first.uuid);
+    expect(view.jobs).toBeNull();
+    expect(view.issue).toBeNull();
+    expect(view.total).toBe(4);
+    const html = renderToStaticMarkup(createElement(GpuProcessPanel, {
+      host: 'gpu-lab', uuid: first.uuid, points: [point], now: 101_000,
+    }));
+    expect(html).toContain('共 4 个进程，当前无可见明细');
+    expect(html).not.toContain('等待作业归属更新');
+  });
+
+  it('offers a keyboard-focusable bind action only when a handler is present and not private', () => {
+    const job = { uuid: first.uuid, pid: 9, user: 'root', used_mb: 1024,
+      container_state: 'docker' as const, container_ref: 'dddddddddddd', container_name: 'exp-09',
+      owner: { source: 'unclaimed' as const } };
+    const withHandler = renderToStaticMarkup(createElement(GpuProcessPanel, {
+      host: 'gpu-lab', uuid: first.uuid, points: [sample(1, { jobs: [job] })], now: 101_000, onInspect: vi.fn(),
+    }));
+    expect(withHandler).toContain('gpu-process-bind');
+    expect(withHandler).toContain('aria-label="绑定容器 exp-09"');
+    const noHandler = renderToStaticMarkup(createElement(GpuProcessPanel, {
+      host: 'gpu-lab', uuid: first.uuid, points: [sample(1, { jobs: [job] })], now: 101_000,
+    }));
+    expect(noHandler).not.toContain('gpu-process-bind');
+    const privateView = renderToStaticMarkup(createElement(GpuProcessPanel, {
+      host: 'gpu-lab', uuid: first.uuid, points: [sample(1, { jobs: [job] })], now: 101_000, onInspect: vi.fn(), privacy: true,
+    }));
+    expect(privateView).not.toContain('gpu-process-bind');
+    expect(privateView).not.toContain('exp-09');
   });
 });

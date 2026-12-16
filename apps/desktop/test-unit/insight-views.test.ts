@@ -1,3 +1,4 @@
+import { collectionBadge } from '../src/renderer/views/TasksView';
 import { describe, expect, it } from 'vitest';
 import { auditIso, auditPath } from '../src/renderer/views/AuditView';
 import { gb, tierLabel } from '../src/renderer/views/ComputeView';
@@ -75,4 +76,12 @@ describe('slurm helper', () => {
     expect(slurmPath('')).toBe('/api/slurm');
     expect(slurmPath('gpu 01')).toBe('/api/slurm?host=gpu%2001');
   });
+});
+
+it('only shows failed collections in red', () => {
+  expect(collectionBadge('done').text).toBe('成功');
+  expect(collectionBadge('ok').text).toBe('成功');
+  expect(collectionBadge('pending').text).toBe('排队中');
+  expect(collectionBadge('unknown').tone).toBe('muted');
+  expect(collectionBadge('error').tone).toBe('danger');
 });

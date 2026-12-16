@@ -1,12 +1,13 @@
 /**
  * Task centre: scheduled jobs, manual triggers, run history and the live
- * per-host collection status.
+ * per-host collection status, plus the task settings drawer.
  */
 import { useState } from 'react';
-import type { CollectionStatusResponse, TaskRow, TaskRunRow } from '../api-types';
+import type { CollectionStatusResponse, TaskCatalogResponse, TaskRow, TaskRunRow } from '../api-types';
 import { formatNumber, formatTime, postJson } from '../bridge';
 import { Card, EmptyRow, ErrorBanner, Loading, Pill, StatCard } from '../components';
 import { usePolled } from '../usePoll';
+import { TaskSettingsDrawer, groupLabel, scheduleLabel } from './TaskSettingsDrawer';
 
 interface TasksResponse {
   tasks: TaskRow[];
@@ -17,11 +18,37 @@ interface RunsResponse {
   runs: TaskRunRow[];
 }
 
+type FilterGroup = 'all' | 'collect' | 'accounts' | 'alerts' | 'reports' | 'maintenance';
+
+export function collectionBadge(state: string) {
+  switch (state) {
+    case 'done':
+    case 'ok': return { text: '成功', tone: 'ok' } as const;
+    case 'pending': return { text: '排队中', tone: 'muted' } as const;
+    case 'running': return { text: '采集中', tone: 'warn' } as const;
+    case 'error': return { text: '失败', tone: 'danger' } as const;
+    default: return { text: '暂无记录', tone: 'muted' } as const;
+  }
+}
+
+const GROUP_FILTERS: Array<{ value: FilterGroup; label: string }> = [
+  { value: 'all', label: '全部' },
+  { value: 'collect', label: '巡检' },
+  { value: 'accounts', label: '账号' },
+  { value: 'alerts', label: '告警' },
+  { value: 'reports', label: '报表' },
+  { value: 'maintenance', label: '维护' },
+];
+
 export function TasksView(): React.JSX.Element {
   const { data, error, loading, reload } = usePolled<TasksResponse>('/api/system/tasks', 15_000);
+  const catalogQuery = usePolled<TaskCatalogResponse>('/api/system/tasks/config', 30_000);
   const [notice, setNotice] = useState<string | null>(null);
   const [openTask, setOpenTask] = useState<string | null>(null);
   const [busyTask, setBusyTask] = useState<string | null>(null);
+  const [filter, setFilter] = useState<FilterGroup>('all');
+  const [search, setSearch] = useState('');
+  const [settingsTask, setSettingsTask] = useState<string | null>(null);
 
   async function runNow(name: string): Promise<void> {
     setBusyTask(name);
@@ -37,8 +64,21 @@ export function TasksView(): React.JSX.Element {
     }
   }
 
-  const tasks = data?.tasks ?? [];
+  const catalog = catalogQuery.data;
+  const labels = new Map<string, { label: string; group: string }>();
+  for (const item of catalog?.items ?? []) labels.set(item.name, { label: item.label, group: item.group });
+
+  const tasks = (data?.tasks ?? []).filter((task) => {
+    const meta = labels.get(task.name);
+    if (filter !== 'all' && meta?.group !== filter) return false;
+    if (search) {
+      const hay = `${task.name} ${meta?.label ?? ''}`.toLowerCase();
+      if (!hay.includes(search.toLowerCase())) return false;
+    }
+    return true;
+  });
   const failed = tasks.filter(task => task.last_ok === false).length;
+  const settingsItem = catalog?.items.find((item) => item.name === settingsTask) ?? null;
 
   return (
     <div className="home">
@@ -58,12 +98,26 @@ export function TasksView(): React.JSX.Element {
       {error ? <ErrorBanner message={error} onRetry={reload} /> : null}
 
       {data && <div className="stat-grid">
-        <StatCard label="定时任务" value={String(tasks.length)} />
-        <StatCard label="运行中" value={String(tasks.filter(task => task.running).length)} />
+        <StatCard label="定时任务" value={String(data.tasks?.length ?? 0)} />
+        <StatCard label="运行中" value={String(tasks.filter(task => task.running).length)} tone={tasks.some(task => task.running) ? 'warn' : 'default'} />
         <StatCard label="上次成功" value={String(tasks.filter(task => task.last_ok === true).length)} tone="ok" />
         <StatCard label="上次失败" value={String(failed)} tone={failed ? 'danger' : 'default'} />
       </div>}
-      <Card title="定时任务" hint={`${tasks.length} 项`}>
+      <Card title="定时任务" hint={`${tasks.length} 项 · 英文 ID 可搜索`}>
+        <div className="tabs access-tabs">
+          <div className="tabs" role="group" aria-label="任务分组">
+            {GROUP_FILTERS.map((entry) => (
+              <button key={entry.value} type="button" className={`tab ${filter === entry.value ? 'is-active' : ''}`}
+                onClick={() => setFilter(entry.value)}>
+                {entry.label}
+              </button>
+            ))}
+          </div>
+          <label className="gpu-filter task-search">
+            <input type="search" placeholder="搜索任务（中文名或英文 ID）" value={search}
+              onChange={(event) => setSearch(event.target.value)} aria-label="搜索任务" />
+          </label>
+        </div>
         {loading && !data ? (
           <Loading />
         ) : (
@@ -83,12 +137,17 @@ export function TasksView(): React.JSX.Element {
               </thead>
               <tbody>
                 {tasks.length === 0 ? (
-                  <EmptyRow colSpan={8} text="没有已注册的定时任务" />
+                  <EmptyRow colSpan={8} text="没有匹配的定时任务" />
                 ) : (
-                  tasks.map((task) => (
+                  tasks.map((task) => {
+                    const meta = labels.get(task.name);
+                    return (
                     <tr key={task.name}>
-                      <td className="cell-strong">{task.name}</td>
-                      <td className="cell-muted">{task.schedule ?? '—'}</td>
+                      <td className="cell-strong">{meta?.label ?? task.name}<span className="cell-muted"> · {task.name}</span></td>
+                      <td className="cell-muted">
+                        {meta?.group && <Pill text={groupLabel(meta.group)} tone="muted" />}{' '}
+                        <span>{catalog?.items.find((item) => item.name === task.name)?.schedule.label ?? task.schedule ?? '—'}</span>
+                      </td>
                       <td>
                         {task.running ? (
                           <Pill text="运行中" tone="warn" />
@@ -120,19 +179,33 @@ export function TasksView(): React.JSX.Element {
                         <button
                           type="button"
                           className="btn-link"
+                          disabled={!catalog?.items.some((item) => item.name === task.name)}
+                          onClick={() => setSettingsTask(settingsTask === task.name ? null : task.name)}
+                        >
+                          {settingsTask === task.name ? '收起设置' : '设置'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-link"
                           onClick={() => setOpenTask(openTask === task.name ? null : task.name)}
                         >
                           {openTask === task.name ? '收起记录' : '运行记录'}
                         </button>
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
           </div>
         )}
       </Card>
+
+      {settingsTask !== null && settingsItem && catalog ? (
+        <TaskSettingsDrawer item={settingsItem} revision={catalog.revision} timezone={catalog.timezone}
+          onSave={reload} onClose={() => setSettingsTask(null)} />
+      ) : null}
 
       {openTask !== null ? <TaskRuns task={openTask} /> : null}
 
@@ -209,10 +282,7 @@ function CollectionStatus(): React.JSX.Element {
                     <tr key={name}>
                       <td className="cell-strong">{name}</td>
                       <td>
-                        <Pill
-                          text={status.state === 'running' ? '采集中' : status.state === 'ok' ? '成功' : '失败'}
-                          tone={status.state === 'running' ? 'warn' : status.state === 'ok' ? 'ok' : 'danger'}
-                        />
+                        <Pill {...collectionBadge(status.state)} />
                       </td>
                       <td className="cell-muted">{formatTime(status.started_at)}</td>
                       <td className="cell-muted">{formatTime(status.finished_at)}</td>

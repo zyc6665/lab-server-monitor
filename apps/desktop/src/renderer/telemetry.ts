@@ -19,6 +19,21 @@ export interface LiveGpu {
   pcie_gen?: number | null;
   pcie_width?: number | null;
   busy?: boolean;
+  /** Full-card process count from the collector, before visibility filtering. */
+  jobs_total?: number | null;
+}
+
+/** How a GPU job was identified: host process, inside a Docker container, or unknown. */
+export type ContainerState = 'host' | 'docker' | 'unresolved' | 'unsupported';
+
+/** Ownership source resolved by the server for a live job. */
+export type OwnerSource = 'account' | 'container' | 'shared' | 'unclaimed' | 'conflict' | 'unknown';
+
+/** Who the server attributes a GPU process to. */
+export interface LiveJobOwner {
+  source: OwnerSource;
+  display_name?: string;
+  account?: string;
 }
 
 export interface LiveJob {
@@ -28,6 +43,13 @@ export interface LiveJob {
   used_mb: number | null;
   runtime_s?: number | null;
   peak_mb?: number | null;
+  /** Short process name only; the full command line is never collected. */
+  process_name?: string | null;
+  container_state?: ContainerState;
+  /** First 12 hex characters of the Docker container id, shown to admins only. */
+  container_ref?: string | null;
+  container_name?: string | null;
+  owner?: LiveJobOwner | null;
 }
 
 export interface LiveSample {

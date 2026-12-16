@@ -107,11 +107,12 @@ export function ReportsView({ admin = false }: { admin?: boolean }): React.JSX.E
 
   async function loadPreview(): Promise<void> {
     setPreviewing(true);
+    setPreview(null);
+    setStatus(null);
     setError(null);
     try {
       const payload = await fetchJson<ReportPreview>(`/api/reports/preview?variant=${encodeURIComponent(variant)}`);
       setPreview(payload);
-      setStatus(null);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '预览失败');
     } finally {
@@ -126,11 +127,11 @@ export function ReportsView({ admin = false }: { admin?: boolean }): React.JSX.E
     try {
       const payload = await postJson<{ ok?: boolean; subject?: string }>('/api/reports/send', { variant });
       setStatus(payload.ok ? `已发送：${payload.subject ?? ''}` : '发送请求已提交');
-      history.reload();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '发送失败');
     } finally {
       setSending(false);
+      history.reload();
     }
   }
 
@@ -141,7 +142,7 @@ export function ReportsView({ admin = false }: { admin?: boolean }): React.JSX.E
       <header className="page-head">
         <div>
           <h1>报表</h1>
-          <p className="page-sub">预览并按需发送日报/周报，查看最近的发送记录。</p>
+          <p className="page-sub">日报使用最近一次采集快照，周报汇总上一自然周。邮件收件人可在系统管理 → 设置 → 邮件发送中配置。</p>
         </div>
       </header>
 
@@ -149,13 +150,18 @@ export function ReportsView({ admin = false }: { admin?: boolean }): React.JSX.E
         title="报表预览"
         action={
           <div className="filter-fields">
-            <select className="text-input" value={variant} onChange={(event) => setVariant(event.target.value)}>
+            <select className="text-input" value={variant} disabled={previewing || sending} onChange={(event) => {
+              setVariant(event.target.value);
+              setPreview(null);
+              setError(null);
+              setStatus(null);
+            }}>
               {VARIANTS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
             </select>
-            <button type="button" className="btn-secondary" disabled={previewing} onClick={() => void loadPreview()}>
+            <button type="button" className="btn-secondary" disabled={previewing || sending} onClick={() => void loadPreview()}>
               {previewing ? '生成中…' : '预览'}
             </button>
-            <button type="button" className="btn-primary" disabled={sending} onClick={() => void send()}>
+            <button type="button" className="btn-primary" disabled={previewing || sending} onClick={() => void send()}>
               {sending ? '发送中…' : '立即发送'}
             </button>
           </div>

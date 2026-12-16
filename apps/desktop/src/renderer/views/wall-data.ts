@@ -1,9 +1,31 @@
 import type { HostSummaryRow, ReservationData } from '../api-types';
-import type { LiveSample } from '../telemetry';
+import type { LiveJob, LiveSample } from '../telemetry';
 import { displayCards, liveFrame, memoryPercent, usableGpu, type GpuSnapshot } from './live-data';
 import { classifyCard, jobsIssue } from './resource-watch';
 
 export const RACK_PAGE = 16;
+
+/** Chinese label for an ownership source resolved by the server. */
+export const OWNER_SOURCE_LABEL: Record<string, string> = {
+  account: '账号已关联', container: '容器已绑定', shared: '共享容器',
+  unclaimed: '容器未绑定', conflict: '归属冲突', unknown: '归属未知',
+};
+
+/**
+ * One-line matrix summary for a card. The count prefers the collector's
+ * `jobs_total` so a member's filtered list never looks idle; names are only
+ * spelled out when `allowNames` is set (admins, not public/fullscreen).
+ */
+export function processSummary(jobs: LiveJob[] | null | undefined, jobsTotal?: number | null, allowNames = false): string | null {
+  const count = jobsTotal != null ? jobsTotal : jobs ? jobs.length : null;
+  if (count == null || count === 0) return null;
+  if (!allowNames) return `${count} 进程`;
+  const names = Array.from(new Set((jobs ?? [])
+    .map(job => job.owner?.source && job.owner.source !== 'unclaimed' ? job.owner.display_name : undefined)
+    .filter((name): name is string => !!name)));
+  const who = names.length > 1 ? `${names[0]} 等 ${names.length} 人` : names[0];
+  return who ? `${who} · ${count} 进程` : `${count} 进程`;
+}
 
 export function nextNode(hosts: HostSummaryRow[], current?: string) {
   const index = hosts.findIndex(host => host.name === current);
@@ -28,13 +50,17 @@ export function matrixRow(host: HostSummaryRow, points: LiveSample[], snapshot: 
     const valid = current && usableGpu(current) ? current : null;
     const slot = active?.find(item => item.uuid === card.uuid);
     const allocation = host.silenced ? '维护中' : slot?.status === 'maintenance' ? '维护冲突' : slot ? '已预约' : null;
-    const jobs = jobsKnown && current ? latest.jobs!.filter(job => job.uuid === current.uuid).length : null;
+    const processes = jobsKnown && current ? latest.jobs!.filter(job => job.uuid === current.uuid) : null;
+    // Idle detection must use the full-card process total so a member's
+    // visibility-filtered list never makes an occupied card look free.
+    const jobs = !jobsKnown || !current ? null : (current.jobs_total ?? processes!.length);
     const state = card.missing ? '缺测' : !latest ? '巡检快照' : !fresh ? frame.status
       : current ? classifyCard(points, current, now) : '状态未知';
     const bookingKnown = !!bookings && !!card.uuid;
     const canCheck = !!valid && jobs !== null && bookingKnown;
     const idle = canCheck && host.online && !allocation && !jobs && state === '空闲候选';
-    return { card, valid, jobs, allocation, bookingKnown, state, canCheck, idle };
+    const summary = jobsKnown && current ? processSummary(processes, current.jobs_total) : null;
+    return { card, valid, jobs, processes, jobsTotal: current?.jobs_total ?? null, summary, allocation, bookingKnown, state, canCheck, idle };
   });
   return { host, points, cards, jobStatus, ...frame };
 }

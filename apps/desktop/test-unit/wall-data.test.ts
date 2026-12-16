@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { HostSummaryRow } from '../src/renderer/api-types';
-import { averageLoad, matrixRow, matrixTotals, nextNode, nodeState, rackPosition, rackSelection } from '../src/renderer/views/wall-data';
-import type { LiveSample } from '../src/renderer/telemetry';
+import { averageLoad, matrixRow, matrixTotals, nextNode, nodeState, processSummary, rackPosition, rackSelection } from '../src/renderer/views/wall-data';
+import type { LiveJob, LiveSample } from '../src/renderer/telemetry';
 
 function host(name: string, values: Partial<HostSummaryRow> = {}): HostSummaryRow {
   return {
@@ -93,5 +93,41 @@ describe('GPU matrix', () => {
     expect(nextNode(nodes, 'c')).toBe('a');
     expect(nextNode(nodes, 'removed')).toBe('a');
     expect(nextNode([], 'removed')).toBeNull();
+  });
+
+  it('keeps idle honest with jobs_total even when the visible process list is filtered', () => {
+    const last = points.at(-1)!;
+    const filtered = [...points.slice(0, -1), {
+      ...last, jobs: [], gpus: last.gpus.map((gpu, index) => index === 0 ? { ...gpu, jobs_total: 2 } : gpu),
+    }];
+    const row = matrixRow(host('a'), filtered, snapshot, now, []);
+    expect(row.cards[0].jobs).toBe(2);
+    expect(row.cards[0].jobsTotal).toBe(2);
+  });
+});
+
+describe('process summary', () => {
+  const jobs: LiveJob[] = [
+    { uuid: 'card-0', pid: 1, user: 'root', used_mb: 1024, owner: { source: 'container', display_name: '李同学' } },
+    { uuid: 'card-0', pid: 2, user: 'root', used_mb: 2048, owner: { source: 'container', display_name: '张同学' } },
+    { uuid: 'card-0', pid: 3, user: 'root', used_mb: 64, owner: { source: 'unclaimed' } },
+  ];
+
+  it('prefers the collector total and hides names by default', () => {
+    expect(processSummary(null, 3)).toBe('3 进程');
+    expect(processSummary(jobs, 3)).toBe('3 进程');
+    expect(processSummary(jobs, null)).toBe('3 进程');
+  });
+
+  it('names distinct owners only when allowed and ignores unclaimed rows for the count', () => {
+    expect(processSummary(jobs, 3, true)).toBe('李同学 等 2 人 · 3 进程');
+    expect(processSummary([jobs[0]], 1, true)).toBe('李同学 · 1 进程');
+    expect(processSummary([jobs[2]], 1, true)).toBe('1 进程');
+  });
+
+  it('treats zero and unknown counts as no summary', () => {
+    expect(processSummary([], 0)).toBeNull();
+    expect(processSummary(null, null)).toBeNull();
+    expect(processSummary(undefined, undefined)).toBeNull();
   });
 });

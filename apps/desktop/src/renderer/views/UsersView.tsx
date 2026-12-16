@@ -6,12 +6,13 @@
  * server-built plan and confirms by typing the account name.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { UsageScanState, UserAccountRow, UsersResponse } from '../api-types';
-import { formatBytes, formatNumber, formatTime, postJson } from '../bridge';
+import type { ContainersResponse, UsageScanState, UserAccountRow, UsersResponse } from '../api-types';
+import { fetchJson, formatBytes, formatNumber, formatTime, postJson } from '../bridge';
 import { Card, EmptyRow, ErrorBanner, Loading, Pill, StatCard } from '../components';
 import { usePolled } from '../usePoll';
 import { AccountAdminDialog } from './AccountAdminDialog';
 import { hostWritable, type UserOperation } from '../users-admin';
+import { ContainerBindings, ContainerClaimsReview } from './ContainerBindings';
 
 import { ScanProgress } from './MonitoringProgress';
 
@@ -30,29 +31,96 @@ export function accountStateLabel(state: string | null | undefined): {
   return { text: state ?? '—', tone: 'muted' };
 }
 
-export function UsersView(props: { canRefresh: boolean; canWrite?: boolean }): React.JSX.Element {
+const PAGE_SIZE = 12;
+
+function hasDirectoryIssue(row: UserAccountRow): boolean {
+  return row.issues?.some((issue) => ['home', 'data', 'owner'].includes(issue)) ?? false;
+}
+
+function matchesAccount(row: UserAccountRow, state: string, query: string): boolean {
+  if (state === 'directory') {
+    if (!hasDirectoryIssue(row)) return false;
+  } else if (state === 'docker') {
+    if (!row.issues?.includes('docker')) return false;
+  } else if (state !== 'all' && row.state !== state) return false;
+  const needle = query.trim().toLowerCase();
+  return !needle || [row.host_name, row.username, row.gecos, row.home, row.primary_group, row.uid]
+    .some((value) => String(value ?? '').toLowerCase().includes(needle));
+}
+
+type UsersTab = 'accounts' | 'containers' | 'claims';
+
+export function UsersView(props: {
+  canRefresh: boolean; canWrite?: boolean;
+  containerFocus?: { host: string; ref: string } | null;
+  onConsumedContainerFocus?(): void;
+}): React.JSX.Element {
   const { data, error, loading, reload } = usePolled<UsersResponse>('/api/users', 30_000);
   const scan = usePolled<UsageScanState>('/api/users/refresh-status', 4_000, props.canRefresh);
-  const [host, setHost] = useState('');
+  const [tab, setTab] = useState<UsersTab>('accounts');
+  const [selectedHost, setSelectedHost] = useState<string | null>(null);
+  const [page, setPage] = useState(0);
   const [state, setState] = useState('all');
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<UserAccountRow | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [admin, setAdmin] = useState<{ host: string; account: string; operation: UserOperation } | null>(null);
+  const [containerIndex, setContainerIndex] = useState<Record<string, ContainersResponse>>({});
+  const [countsVersion, setCountsVersion] = useState(0);
+
+  // A deep link from the GPU matrix opens the container tab on that host, but
+  // only for administrators — operators must never request /api/containers.
+  useEffect(() => {
+    if (props.containerFocus && props.canWrite) setTab('containers');
+  }, [props.containerFocus, props.canWrite]);
+
+  // Container counts per account are fetched once per host while the accounts
+  // tab is open, so the row can show "容器 N" without blocking the list.
+  // Operators have no container read permission, so skip the request entirely.
+  useEffect(() => {
+    if (tab !== 'accounts' || !props.canWrite) return;
+    const names = (data?.hosts ?? []).map(host => host.name);
+    if (!names.length) return;
+    let current = true;
+    Promise.all(names.map(name => fetchJson<ContainersResponse>(`/api/containers?host=${encodeURIComponent(name)}`)
+      .then(payload => [name, payload] as const)
+      .catch(() => null)))
+      .then(entries => {
+        if (!current) return;
+        const next: Record<string, ContainersResponse> = {};
+        for (const entry of entries) if (entry) next[entry[0]] = entry[1];
+        setContainerIndex(next);
+      });
+    return () => { current = false; };
+  }, [tab, data, props.canWrite, countsVersion]);
 
   const accounts = useMemo(() => data?.accounts ?? [], [data]);
   const hosts = useMemo(() => data?.hosts ?? [], [data]);
-  const rows = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return accounts.filter((row) => {
-      if (host !== '' && row.host_name !== host) return false;
-      if (state !== 'all' && (row.state ?? '') !== state) return false;
-      if (needle === '') return true;
-      return [row.username, row.gecos ?? '', row.home ?? '', row.primary_group ?? '']
-        .some((value) => value.toLowerCase().includes(needle));
-    });
-  }, [accounts, host, query, state]);
+  const filtered = useMemo(() => accounts.filter((row) => matchesAccount(row, state, query)), [accounts, query, state]);
+  const counts = new Map(hosts.map((row) => [row.name, 0]));
+  for (const row of filtered) counts.set(row.host_name, (counts.get(row.host_name) ?? 0) + 1);
+  const hostChoices: [string, number][] = [['', filtered.length], ...counts];
+  const firstHost = accounts[0]?.host_name ?? '';
+  const host = selectedHost === '' || (selectedHost && counts.has(selectedHost)) ? selectedHost : firstHost;
+  const rows = host ? filtered.filter((row) => row.host_name === host) : filtered;
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const current = Math.min(page, pages - 1);
+  const start = current * PAGE_SIZE;
+
+  /** Number of containers bound to a given host account, or null when unknown. */
+  function containerCount(hostName: string, username: string): number | null {
+    const index = containerIndex[hostName];
+    if (!index) return null;
+    const link = index.accounts.find(account => account.account === username);
+    if (!link) return 0;
+    return index.containers.filter(item => item.binding?.link_id === link.link_id).length;
+  }
+
+  function changeHost(name: string): void {
+    setSelectedHost(name);
+    setPage(0);
+  }
 
   const summary = data?.summary ?? {};
   const progress = scan.data ?? data?.usage_scan;
@@ -132,30 +200,55 @@ export function UsersView(props: { canRefresh: boolean; canWrite?: boolean }): R
         </div>
       </header>
 
+      <div className="filter-bar">
+        <div className="tabs access-tabs">
+          {([
+            ['accounts', '账号'],
+            ...(props.canWrite ? [['containers', '容器'] as [UsersTab, string], ['claims', '待审核'] as [UsersTab, string]] : []),
+          ] as Array<[UsersTab, string]>).map(([id, label]) => (
+            <button key={id} type="button" className={`tab ${tab === id ? 'is-active' : ''}`}
+              onClick={() => setTab(id)}>{label}</button>
+          ))}
+        </div>
+      </div>
+
+      {tab === 'containers' && props.canWrite ? (
+        <ContainerBindings
+          hosts={data?.hosts ?? []}
+          canWrite={props.canWrite === true}
+          focus={props.containerFocus ?? null}
+          onConsumedFocus={() => props.onConsumedContainerFocus?.()}
+          onNotice={(message) => setNotice(message)}
+          onChanged={() => setCountsVersion(value => value + 1)}
+        />
+      ) : null}
+
+      {tab === 'claims' && props.canWrite ? <ContainerClaimsReview onNotice={setNotice} /> : null}
+
+      {tab !== 'accounts' ? null : <>
       {notice ? <p className="home-sub">{notice}</p> : null}
       {scan.error && <ErrorBanner message={`扫描进度更新失败 · ${scan.error}`} onRetry={scan.reload} />}
       {progress && <ScanProgress status={progress} />}
       {data?.usage_hint ? <p className="home-sub">{data.usage_hint}</p> : null}
 
       <div className="stat-grid">
-        <StatCard label="账号总数" value={formatNumber(summary.total)} foot={`${formatNumber(summary.present)} 正常 · ${formatNumber(summary.missing)} 已消失`} tone={(summary.missing ?? 0) > 0 ? 'warn' : 'default'} />
-        <StatCard label="目录异常" value={formatNumber(summary.directory_issues)} foot="家目录缺失或不可读" tone={(summary.directory_issues ?? 0) > 0 ? 'warn' : 'default'} />
+        <StatCard label="账号总数" value={formatNumber(summary.total)} foot={`${formatNumber(summary.present)} 在册 · ${formatNumber(summary.missing)} 已消失`} tone={(summary.missing ?? 0) > 0 ? 'warn' : 'default'} />
+        <StatCard label="目录异常" value={formatNumber(summary.directory_issues)} foot="家目录、数据目录或属主异常" tone={(summary.directory_issues ?? 0) > 0 ? 'warn' : 'default'} />
         <StatCard label="docker 组缺失" value={formatNumber(summary.docker_issues)} foot="无法使用容器" tone={(summary.docker_issues ?? 0) > 0 ? 'warn' : 'default'} />
         <StatCard label="家目录占用" value={sizeLabel(summary.home_bytes)} foot={`/data ${sizeLabel(summary.data_bytes)}`} />
       </div>
 
       <Card
         title="账号清单"
-        hint={`${rows.length} / ${accounts.length} 条`}
+        hint={`${host || '全部主机'} · ${rows.length} 条`}
         action={
           <div className="filter-fields">
-            <select value={host} onChange={(event) => setHost(event.target.value)} aria-label="按主机筛选">
-              <option value="">全部主机</option>
-              {hosts.map((row) => (
-                <option key={row.name} value={row.name}>{row.name}</option>
-              ))}
-            </select>
-            <select value={state} onChange={(event) => setState(event.target.value)} aria-label="按状态筛选">
+            <select value={state} onChange={(event) => {
+              setState(event.target.value);
+              changeHost('');
+            }} aria-label="按状态筛选">
+              <option value="directory">目录异常</option>
+              <option value="docker">缺少 docker 组</option>
               <option value="all">全部状态</option>
               <option value="present">正常</option>
               <option value="missing">已消失</option>
@@ -163,13 +256,31 @@ export function UsersView(props: { canRefresh: boolean; canWrite?: boolean }): R
             <input
               type="search"
               value={query}
-              placeholder="搜索账号 / 姓名 / 目录"
+              placeholder="全局搜索账号或 UID" title="支持主机、账号、UID、姓名、目录和主组"
               aria-label="搜索账号"
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                changeHost('');
+              }}
             />
           </div>
         }
       >
+        <div className="account-navigation">
+          <div className="tabs" role="group" aria-label="按主机筛选">
+            {hostChoices.map(([name, count]) => (
+              <button type="button" key={name} aria-pressed={host === name}
+                className={host === name ? 'tab is-active' : 'tab'} onClick={() => changeHost(name)}>
+                {name || '全部'} <span className="tab-count">{count}</span>
+              </button>
+            ))}
+          </div>
+          {pages > 1 && <div className="pager">
+            <button className="btn-secondary" disabled={current === 0} onClick={() => setPage(current - 1)}>上一页</button>
+            <span className="pager-note">{current + 1} / {pages}</span>
+            <button className="btn-secondary" disabled={current + 1 === pages} onClick={() => setPage(current + 1)}>下一页</button>
+          </div>}
+        </div>
         <div className="table-scroll">
           <table className="data-table">
             <thead>
@@ -178,6 +289,7 @@ export function UsersView(props: { canRefresh: boolean; canWrite?: boolean }): R
                 <th>账号</th>
                 <th>UID</th>
                 <th>权限</th>
+                <th>容器</th>
                 <th>家目录</th>
                 <th>/data</th>
                 <th>GPU 显存</th>
@@ -186,9 +298,11 @@ export function UsersView(props: { canRefresh: boolean; canWrite?: boolean }): R
               </tr>
             </thead>
             <tbody>
-              {rows.length === 0 ? <EmptyRow colSpan={9} text="没有符合条件的账号" /> : null}
-              {rows.map((row) => {
+              {rows.length === 0 ? <EmptyRow colSpan={10} text="没有符合条件的账号" /> : null}
+              {rows.slice(start, start + PAGE_SIZE).map((row) => {
                 const tone = accountStateLabel(row.state);
+                const issues = row.issues ?? [];
+                const directory = hasDirectoryIssue(row);
                 return (
                   <tr
                     key={`${row.host_name}:${row.username}`}
@@ -200,12 +314,13 @@ export function UsersView(props: { canRefresh: boolean; canWrite?: boolean }): R
                       {row.username}
                       {row.gecos ? <span className="cell-note">{row.gecos}</span> : null}
                     </td>
-                    <td className="cell-muted">{formatNumber(row.uid)}</td>
+                    <td className="cell-muted">{row.uid ?? '—'}</td>
                     <td>
                       {row.in_sudo ? <Pill text="sudo" tone="warn" /> : null}
                       {row.in_docker ? <Pill text="docker" tone="muted" /> : null}
                       {!row.in_sudo && !row.in_docker ? <span className="cell-muted">—</span> : null}
                     </td>
+                    <td className="cell-muted">{containerCount(row.host_name, row.username) ?? '—'}</td>
                     <td>
                       {row.home_exists ? sizeLabel(row.home_size_bytes) : <Pill text="缺失" tone="danger" />}
                       {row.usage_stale ? <span className="cell-note">统计已过期</span> : null}
@@ -214,7 +329,14 @@ export function UsersView(props: { canRefresh: boolean; canWrite?: boolean }): R
                     <td className="cell-muted">
                       {row.gpu_memory_mb ? `${formatNumber(row.gpu_memory_mb)} MB` : '—'}
                     </td>
-                    <td><Pill text={tone.text} tone={tone.tone} /></td>
+                    <td>
+                      {row.state === 'present' && (directory || issues.includes('docker')) ? (
+                        <>
+                          {directory && <Pill text="目录异常" tone="warn" />}
+                          {issues.includes('docker') && <Pill text="缺 docker" tone="warn" />}
+                        </>
+                      ) : <Pill text={tone.text} tone={tone.tone} />}
+                    </td>
                     <td className="cell-muted">{row.collected_at ?? '未采集'}</td>
                   </tr>
                 );
@@ -223,11 +345,13 @@ export function UsersView(props: { canRefresh: boolean; canWrite?: boolean }): R
           </table>
         </div>
       </Card>
+      </>}
 
       {selected ? (
         <AccountDialog
           row={selected}
           canWrite={props.canWrite === true}
+          containerData={containerIndex[selected.host_name]}
           onClose={() => setSelected(null)}
           onOperate={(operation) => {
             setAdmin({ host: selected.host_name, account: selected.username, operation });
@@ -256,11 +380,16 @@ export function UsersView(props: { canRefresh: boolean; canWrite?: boolean }): R
 function AccountDialog(props: {
   row: UserAccountRow;
   canWrite: boolean;
+  containerData?: ContainersResponse;
   onClose(): void;
   onOperate(operation: UserOperation): void;
 }): React.JSX.Element {
   const row = props.row;
   const issues = row.issues ?? [];
+  const link = props.containerData?.accounts.find(account => account.account === row.username);
+  const bound = props.containerData && link
+    ? props.containerData.containers.filter(item => item.binding?.link_id === link.link_id)
+    : null;
   return (
     <div className="modal-backdrop" role="dialog" aria-label={`${row.username} 的账号详情`}>
       <div className="modal">
@@ -292,6 +421,23 @@ function AccountDialog(props: {
             ))}
           </ul>
         )}
+        {props.canWrite ? <>
+          <div className="dialog-subtitle">容器绑定</div>
+          {bound == null ? (
+            <p className="settings-note">容器归属未读取。</p>
+          ) : bound.length === 0 ? (
+            <p className="settings-note">该账号暂无绑定的容器。</p>
+          ) : (
+            <ul className="issue-list">
+              {bound.map(item => (
+                <li key={item.container_ref}>
+                  {item.name} · {item.container_ref} · {item.binding?.kind === 'shared' ? '共享' : '独占'}
+                  {item.running ? '' : '（离线）'}
+                </li>
+              ))}
+            </ul>
+          )}
+        </> : null}
         {props.canWrite ? (
           <div className="modal-actions">
             <button type="button" className="btn-secondary" onClick={() => props.onOperate('reset')}>

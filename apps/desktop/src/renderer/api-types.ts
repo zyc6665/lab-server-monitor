@@ -243,11 +243,67 @@ export interface TaskRunRow {
   duration_ms?: number | null;
 }
 
+/** A configurable task field in the task catalog. */
+export interface TaskField {
+  key: string;
+  label: string;
+  type: 'number' | 'text' | 'boolean' | 'select' | 'multiselect';
+  unit?: string;
+  min?: number;
+  max?: number;
+  step?: number;
+  options?: string[];
+  value: number | string | boolean | string[];
+  default: number | string | boolean | string[];
+  section?: string;
+  path?: string[];
+  hint?: string;
+}
+
+/** One item of `GET /api/system/tasks/config`. */
+export interface TaskCatalogItem {
+  name: string;
+  label: string;
+  group: 'collect' | 'accounts' | 'alerts' | 'reports' | 'maintenance';
+  enabled: boolean;
+  availability: 'ready' | 'paused' | 'blocked';
+  reason: string;
+  schedule: {
+    kind: 'interval' | 'daily' | 'weekly' | 'monthly' | 'off';
+    interval_seconds?: number;
+    hhmm?: string;
+    weekday?: number;
+    day_of_month?: number;
+    label: string;
+  };
+  parameters: TaskField[];
+  toggleable: boolean;
+  runnable: boolean;
+}
+
+/** `GET /api/system/tasks/config` payload. */
+export interface TaskCatalogResponse {
+  revision: string;
+  timezone: string;
+  items: TaskCatalogItem[];
+}
+
+/** `PUT /api/system/tasks/:name/config` response. */
+export interface TaskConfigResult {
+  ok: boolean;
+  revision: string;
+  name: string;
+  normalized: { kind: string; interval_seconds?: number; hhmm?: string; weekday?: number; day_of_month?: number };
+  next_runs_utc: number[];
+  dependency: { availability: string; reason: string };
+  restarted: boolean;
+}
+
 /** `GET /api/settings/hosts/collection-status` payload. */
 export interface CollectionStatusResponse {
   statuses: Record<
     string,
-    { state: 'running' | 'ok' | 'error'; started_at?: string | null; finished_at?: string | null; error?: string | null }
+    { state: 'pending' | 'running' | 'done' | 'ok' | 'error' | 'unknown'; started_at?: string | null; finished_at?: string | null; error?: string | null }
   >;
 }
 
@@ -642,4 +698,91 @@ export interface LifecycleRow {
   expires_at: string | null;
   last_seen_at: string | null;
   disabled_at: string | null;
+}
+
+// ---------------------------------------------------------- container ownership
+
+/** One host account that may own a container binding. */
+export interface ContainerAccount {
+  link_id: number;
+  member_id: number;
+  display_name: string;
+  account: string;
+  host: string;
+}
+
+/** The active binding of a container, if any. */
+export interface ContainerBinding {
+  id: number;
+  kind: 'exclusive' | 'shared';
+  display_name?: string | null;
+  account?: string | null;
+  link_id?: number | null;
+}
+
+/** One observed container on a host. */
+export interface ContainerItem {
+  host: string;
+  /** First 12 characters of the full Docker id. */
+  container_ref: string;
+  name: string;
+  running: boolean;
+  /** Present when the collector reports GPU use for this container. */
+  on_gpu?: boolean;
+  binding?: ContainerBinding | null;
+}
+
+/** `GET /api/containers?host=…` payload. */
+export interface ContainersResponse {
+  containers: ContainerItem[];
+  quality: 'ok' | 'error' | 'unsupported';
+  sampled_at: number;
+  accounts: ContainerAccount[];
+}
+
+export type ClaimKind = 'claim' | 'release';
+export type ClaimStatus = 'pending' | 'approved' | 'rejected' | 'withdrawn';
+
+/** One member-raised container claim or release request. */
+export interface ContainerClaim {
+  id: number;
+  host: string;
+  name: string;
+  account?: string | null;
+  display_name: string;
+  kind: ClaimKind;
+  status: ClaimStatus;
+  reason?: string | null;
+  created_at: string;
+  member_id?: number;
+  container_ref?: string | null;
+  binding_id?: number;
+  link_id?: number | null;
+}
+
+/** `GET /api/containers/claims` / `GET /api/my/containers` claims list. */
+export interface ClaimsResponse {
+  claims: ContainerClaim[];
+}
+
+/** A container the member currently owns (or a pending link can release). */
+export interface MyContainerBinding {
+  /** The active binding id (the server returns it as `id`). */
+  id?: number;
+  host: string;
+  name: string | null;
+  container_ref?: string | null;
+  /** Older shape; prefer `id`. */
+  binding_id?: number;
+  kind?: 'exclusive' | 'shared';
+  account?: string | null;
+  display_name?: string | null;
+  started_at?: string;
+}
+
+/** `GET /api/my/containers` payload. */
+export interface MyContainersResponse {
+  containers: MyContainerBinding[];
+  accounts: ContainerAccount[];
+  claims: ContainerClaim[];
 }

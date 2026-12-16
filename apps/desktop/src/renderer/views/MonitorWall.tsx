@@ -8,6 +8,7 @@ import { loadPreference, savePreference } from '../preferences';
 import { useTelemetry, type LiveSample } from '../telemetry';
 import type { OperationsPayload } from './AdminHome';
 import { LiveGpuPanel, LivePlot, PlotContext, SampleStatus } from './LiveGpuPanel';
+import { GpuProcessPanel } from './GpuProcessPanel';
 import { liveFrame, memoryPercent, snapshotQuality, usableGpu, type GpuSnapshot } from './live-data';
 import { RackMap, stateNames } from './RackMap';
 import { averageLoad, nextNode, nodeState, RACK_PAGE, rackSelection } from './wall-data';
@@ -26,8 +27,9 @@ interface WallProps {
   compute: WallCompute | null;
   feedState: FeedState;
   failures: string[];
-  onNavigate(screen: 'alerts' | 'hosts' | 'compute' | 'tasks' | 'disk'): void;
+  onNavigate(screen: 'alerts' | 'hosts' | 'compute' | 'tasks' | 'disk' | 'users'): void;
   onOpenHost(name: string): void;
+  onInspect?(host: string, containerRef: string, containerName?: string): void;
   onRetry(): void;
 }
 
@@ -150,10 +152,13 @@ export function MonitorWall(props: WallProps): React.JSX.Element {
   const [privacy, hide] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [fullError, setFullError] = useState(false);
+  // Public/fullscreen displays are always anonymous, even if the manual toggle
+  // was never flipped.
+  const masked = privacy || fullscreen;
   const [hidden, setHidden] = useState(false);
   const [matrix, setMatrix] = useState(() => loadPreference('wall-view') === 'matrix');
   const [rotating, setRotating] = useState(false);
-  const [device, setDevice] = useState<string>();
+  const [device, setDevice] = useState<string | undefined>(() => loadPreference('wall-device') || undefined);
   const [historyHost, setHistoryHost] = useState<string>();
   useEffect(() => {
     const sync = () => setFullscreen(document.fullscreenElement === wall.current);
@@ -183,7 +188,7 @@ export function MonitorWall(props: WallProps): React.JSX.Element {
     if (!fullscreen) props.onOpenHost(name);
     else void document.exitFullscreen().then(() => props.onOpenHost(name));
   }
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(() => loadPreference('wall-active') || null);
   const [automatic, setAutomatic] = useState<string>();
   const hosts = props.hosts ?? [];
   const initial = rackSelection(hosts, selected ?? automatic ?? null).host;
@@ -199,6 +204,8 @@ export function MonitorWall(props: WallProps): React.JSX.Element {
     setRotating(false);
     setSelected(name);
     setDevice(uuid);
+    savePreference('wall-active', name);
+    savePreference('wall-device', uuid ?? '');
     move(null);
   }
   const next = nextNode(hosts, host?.name);
@@ -211,9 +218,9 @@ export function MonitorWall(props: WallProps): React.JSX.Element {
     return () => clearTimeout(timer);
   }, [rotating, hidden, next, host?.name, cursor]);
   useEffect(() => {
-    if (selected && host?.name !== selected) setSelected(null);
+    if (hosts.length && selected && host?.name !== selected) setSelected(null);
     if (!selected) setAutomatic(host?.name);
-  }, [selected, host?.name]);
+  }, [selected, host?.name, hosts.length]);
   const snapshot = host ? snapshots.get(host.name) : undefined;
   const points = host ? series[host.name] ?? [] : [];
   const hasCards = Boolean(snapshot?.cards || points.some(point => point.gpus.length));
@@ -268,7 +275,9 @@ export function MonitorWall(props: WallProps): React.JSX.Element {
     <div className="wall-overview">
       {matrix ? <GpuMatrix hosts={props.hosts} series={series} now={now} snapshots={snapshots} peak={totals?.tflops}
         bookings={failures.length ? undefined : operations?.reservations?.items}
-        active={host?.name} device={device} onPick={pick} onOpen={openHost} ranges={ranges} /> : <>
+        active={host?.name} device={device} privacy={masked} onPick={pick} onOpen={openHost}
+        onInspect={masked ? undefined : props.onInspect}
+        ranges={ranges} /> : <>
       <section className="wall-panel wall-health">
         <h2><Activity />{streaming ? `实时负载 · ${live.length} 台` : '巡检负载'}</h2>
         <button type="button" className="wall-uptime" onClick={() => onNavigate('hosts')}>
@@ -290,8 +299,13 @@ export function MonitorWall(props: WallProps): React.JSX.Element {
         </button>
       </section>
       <section className="wall-center" aria-label="集群主机">
-        {focus && host ? <LiveGpuPanel name={host.name} snapshot={snapshot} points={points} now={now} pulse privacy={privacy}
-          onOpen={() => openHost(host.name)} /> : <>
+        {focus && host ? <>
+          <LiveGpuPanel name={host.name} snapshot={snapshot} points={points} now={now} pulse privacy={masked}
+            onOpen={() => openHost(host.name)} />
+          <div className="wall-panel gpu-focus-process">
+            <GpuProcessPanel host={host.name} points={points} now={now} privacy={masked} onInspect={masked ? undefined : props.onInspect} compact />
+          </div>
+        </> : <>
         <div className="wall-summary">
           <button type="button" onClick={() => onNavigate('hosts')}><Server />在线主机 <b>{props.hosts ? online : '—'}<small> / {props.hosts ? hosts.length : '—'}</small></b></button>
           <button type="button" onClick={() => onNavigate('hosts')}><Layers />离线主机 <b className={hosts.length > online ? 'offline' : ''}>{props.hosts ? hosts.length - online : '—'}</b></button>
@@ -317,10 +331,10 @@ export function MonitorWall(props: WallProps): React.JSX.Element {
           {alerts.slice(0, 3).map(alert => {
             const target = hosts.find(item => item.name === alert.host);
             return <button type="button" key={alert.id} data-level={alert.severity}
-              title={`${privacy ? '告警' : alert.title} · ${target && !focus ? '定位到 ' + target.name : '查看告警'}`}
+              title={`${masked ? '告警' : alert.title} · ${target && !focus ? '定位到 ' + target.name : '查看告警'}`}
               aria-pressed={target ? target.name === host?.name : undefined}
               onClick={() => target && !focus ? pick(target.name) : onNavigate('alerts')}>
-              <strong>{privacy ? `告警 #${alert.id}` : alert.title}</strong>
+              <strong>{masked ? `告警 #${alert.id}` : alert.title}</strong>
               <span><b>{alert.host || '集群'}</b>{severityLabel(alert.severity)}</span>
             </button>;
           })}
@@ -336,7 +350,7 @@ export function MonitorWall(props: WallProps): React.JSX.Element {
     {!matrix && host && <NodeDetail host={host} number={page * RACK_PAGE + visible.indexOf(host) + 1} onOpen={() => openHost(host.name)}
       points={points} now={now} snapshot={snapshot} focus={focus} />}
     {!matrix && !focus && hasCards && host && <div className="wall-panel">
-      <LiveGpuPanel name={host.name} snapshot={snapshot} points={points} now={now} privacy={privacy} onOpen={() => openHost(host.name)} />
+      <LiveGpuPanel name={host.name} snapshot={snapshot} points={points} now={now} privacy={masked} onOpen={() => openHost(host.name)} />
     </div>}
   </main></PlotContext.Provider>;
 }

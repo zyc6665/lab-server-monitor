@@ -6,13 +6,15 @@ import type { AccountLinkRow, ApiTokenRow, LifecycleRow, LinkRequestRow, MemberR
 import { memberLabel, MembersTab } from './AccessMembers';
 import { AccountAdminDialog } from './AccountAdminDialog';
 import { BulkAccounts } from './BulkAccounts';
+import { ContainerClaimsReview } from './ContainerBindings';
 
-type Tab = 'bulk' | 'accounts' | 'members' | 'links' | 'lifecycle' | 'tokens';
+type Tab = 'bulk' | 'accounts' | 'members' | 'links' | 'claims' | 'lifecycle' | 'tokens';
 
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: 'accounts', label: '平台账号' },
   { id: 'members', label: '实验室成员' },
   { id: 'links', label: '账号匹配' },
+  { id: 'claims', label: '容器认领' },
   { id: 'bulk', label: '批量账号' },
   { id: 'lifecycle', label: '账号生命周期' },
   { id: 'tokens', label: 'API 令牌' },
@@ -58,6 +60,7 @@ export function AccessView(): React.JSX.Element {
       {tab === 'accounts' ? <AccountsTab onError={setError} onNotice={setNotice} /> : null}
       {tab === 'members' ? <MembersTab onNotice={setNotice} /> : null}
       {tab === 'links' ? <LinksTab onError={setError} onNotice={setNotice} /> : null}
+      {tab === 'claims' ? <ContainerClaimsReview onError={setError} onNotice={setNotice} /> : null}
       {tab === 'bulk' ? <BulkAccounts /> : null}
       {tab === 'lifecycle' ? <LifecycleTab onError={setError} onNotice={setNotice} /> : null}
       {tab === 'tokens' ? <TokensTab onError={setError} onNotice={setNotice} /> : null}

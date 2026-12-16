@@ -1,0 +1,43 @@
+/* Per-card GPU process table (matrix detail + host focus panel). */
+.gpu-process { display: flex; flex-direction: column; gap: .42em; min-width: 0; min-height: 0; }
+.gpu-process-head { display: flex; align-items: baseline; gap: .6em; color: var(--sub); }
+.gpu-process-head b { color: var(--core); font: 600 1.02em var(--display); }
+.gpu-process-time { color: var(--sub); font: max(11px,.82em) var(--mono); }
+.gpu-process-issue { color: var(--warn-lamp); font: max(11px,.82em) var(--mono); }
+.gpu-process-scroll { max-height: 9.6em; overflow: auto; scrollbar-width: thin; }
+.gpu-process.is-compact .gpu-process-scroll { max-height: 7.4em; }
+.gpu-process-table { width: 100%; border-collapse: collapse; font-size: max(11px,.86em); }
+.gpu-process-table th {
+  position: sticky; top: 0; z-index: 1; text-align: left; font-weight: 500; color: var(--sub);
+  padding: .2em .5em; background: var(--bg-elevated); border-bottom: 1px solid var(--wire); white-space: nowrap;
+}
+.gpu-process-table td { padding: .28em .5em; border-bottom: 1px solid var(--wire); white-space: nowrap; vertical-align: top; }
+.gpu-process-table tr:last-child td { border-bottom: none; }
+.gpu-process-table .row-clickable { cursor: pointer; }
+.gpu-process-table .row-clickable:hover { background: color-mix(in srgb, var(--beam) 8%, transparent); }
+.gpu-process-owner { display: block; color: var(--core); font-weight: 550; }
+.gpu-process-name { display: block; color: var(--sub); font: max(10px,.78em) var(--mono); }
+.gpu-process-basis { display: inline-flex; align-items: center; gap: .3em; padding: 0 .42em; border-radius: 999px; font-size: .92em;
+  background: color-mix(in srgb, var(--sub) 14%, transparent); color: var(--sub); }
+.gpu-process-basis.is-container { color: var(--ok); background: color-mix(in srgb, var(--ok) 16%, transparent); }
+.gpu-process-basis.is-account { color: var(--beam); background: color-mix(in srgb, var(--beam) 16%, transparent); }
+.gpu-process-basis.is-unclaimed, .gpu-process-basis.is-unknown { color: var(--warn-lamp); background: color-mix(in srgb, var(--warn-lamp) 16%, transparent); }
+.gpu-process-basis.is-conflict { color: var(--off-lamp); background: color-mix(in srgb, var(--off-lamp) 16%, transparent); }
+.gpu-process-empty { margin: 0; padding: .5em 0; color: var(--sub); font-size: max(11px,.86em); }
+.gpu-process-basis svg, .gpu-process-table td svg { width: 1em; height: 1em; color: var(--beam); margin-left: .25em; }
+.gpu-process-bind {
+  display: inline-flex; align-items: center; gap: .18em; margin-left: .35em; padding: 0 .42em;
+  border-radius: 999px; border: 1px solid color-mix(in srgb, var(--beam) 45%, var(--wire));
+  color: var(--beam); background: color-mix(in srgb, var(--beam) 10%, transparent);
+  font: max(10px,.8em) var(--mono); cursor: pointer;
+}
+.gpu-process-bind:focus-visible { outline: 2px solid var(--beam); outline-offset: 1px; }
+.gpu-process-bind:hover { background: color-mix(in srgb, var(--beam) 20%, transparent); }
+@media (max-width: 1120px) {
+  .gpu-process-scroll { max-height: 8.2em; }
+  .gpu-process-table th, .gpu-process-table td { padding-inline: .34em; }
+}
+@media (max-height: 700px) {
+  .gpu-process-scroll { max-height: 6.2em; }
+}
+

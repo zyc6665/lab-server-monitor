@@ -55,6 +55,7 @@ export function App(): React.JSX.Element {
   const [searchOpen, setSearchOpen] = useState(false);
   const [screen, setScreen] = useState<Screen>('home');
   const [hostName, setHostName] = useState<string | null>(null);
+  const [containerFocus, setContainerFocus] = useState<{ host: string; ref: string } | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [canRemember, setCanRemember] = useState(false);
   const [compact, setCompact] = useState(() => loadPreference('rail') === 'compact');
@@ -149,6 +150,7 @@ export function App(): React.JSX.Element {
     setSettingsOpen(false);
     setSearchOpen(false);
     setHostName(null);
+    setContainerFocus(null);
     setToasts([]);
     setPhase('loading');
     try {
@@ -248,7 +250,9 @@ export function App(): React.JSX.Element {
               ) : screen === 'hosts' && fleetWide ? (
                 <HostsView canManage onOpenHost={openHost} />
               ) : screen === 'users' && fleetWide ? (
-                <UsersView canRefresh={identity.role === 'admin'} canWrite={identity.role === 'admin'} />
+                <UsersView canRefresh={identity.role === 'admin'} canWrite={identity.role === 'admin'}
+                  containerFocus={containerFocus}
+                  onConsumedContainerFocus={() => setContainerFocus(null)} />
               ) : screen === 'compute' && fleetWide ? (
                 <ComputeView />
               ) : screen === 'disk' && fleetWide ? (
@@ -287,7 +291,8 @@ export function App(): React.JSX.Element {
                   onOpenHost={openHost}
                 />
               ) : (
-                <AdminHome wall={wall} feedState={feedState} onOpenHost={openHost} identity={identity} onNavigate={setScreen} />
+                <AdminHome wall={wall} feedState={feedState} onOpenHost={openHost} identity={identity} onNavigate={setScreen}
+                  onInspect={(host, ref) => { setContainerFocus({ host, ref }); setScreen('users'); }} />
               )}
             </div>
           </div>
