@@ -778,6 +778,8 @@ export interface MyContainerBinding {
   account?: string | null;
   display_name?: string | null;
   started_at?: string;
+  /** Whether the container is currently in the host's running catalog. */
+  running?: boolean;
 }
 
 /** `GET /api/my/containers` payload. */

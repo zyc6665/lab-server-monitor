@@ -5,6 +5,7 @@ import { UsersView } from '../src/renderer/views/UsersView';
 import { ContainerBindings, ContainerClaimsReview } from '../src/renderer/views/ContainerBindings';
 import { GpuProcessPanel } from '../src/renderer/views/GpuProcessPanel';
 import { MemberWall } from '../src/renderer/views/MemberWall';
+import { MyContainersView } from '../src/renderer/views/MyContainersView';
 
 // A thin smoke test: the container-ownership wiring pulls the whole view tree
 // (App → AdminHome → MonitorWall → GpuMatrix → GpuProcessPanel and the server
@@ -16,6 +17,7 @@ describe('container ownership wiring', () => {
     expect(typeof ContainerClaimsReview).toBe('function');
     expect(typeof GpuProcessPanel).toBe('function');
     expect(typeof MemberWall).toBe('function');
+    expect(typeof MyContainersView).toBe('function');
   });
 
   it('allows xterm injected theme styles in the renderer CSP', () => {

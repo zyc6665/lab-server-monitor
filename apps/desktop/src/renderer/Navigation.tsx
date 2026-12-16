@@ -1,5 +1,5 @@
 import {
-  Activity, Bell, CalendarClock, ChartNoAxesCombined, ClipboardList, Cpu, Database, FileChartColumn,
+  Activity, Bell, Boxes, CalendarClock, ChartNoAxesCombined, ClipboardList, Cpu, Database, FileChartColumn,
   HardDrive, Layers3, LayoutDashboard, ListChecks, LogOut, PanelLeftClose, PanelLeftOpen, Radar,
   ScrollText, Server, Settings2, ShieldCheck, SlidersHorizontal, SquareTerminal, UserRoundCog, UsersRound,
 } from 'lucide-react';
@@ -8,7 +8,7 @@ import { roleLabel } from './home';
 import type { NavGroup, Screen } from './nav';
 
 export const screenIcons = {
-  home: Radar, wall: Layers3, queue: LayoutDashboard, alerts: Bell, hosts: Server, compute: Layers3,
+  home: Radar, wall: Layers3, containers: Boxes, queue: LayoutDashboard, alerts: Bell, hosts: Server, compute: Layers3,
   tasks: CalendarClock, settings: SlidersHorizontal, profile: UserRoundCog,
   users: UsersRound, terminal: SquareTerminal, disk: HardDrive, inventory: Database,
   reports: FileChartColumn, slurm: Activity, operations: ListChecks, access: ShieldCheck, audit: ScrollText,

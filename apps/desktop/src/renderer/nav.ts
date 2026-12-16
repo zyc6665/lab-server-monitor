@@ -27,6 +27,7 @@ export type Screen =
   | 'settings'
   | 'terminal'
   | 'wall'
+  | 'containers'
   | 'profile';
 
 /** One item in the navigation rail. */
@@ -41,6 +42,7 @@ export function navItems(identity: Identity): NavItem[] {
   if (kind === 'member') {
     return [
       { id: 'home', label: '我的服务器' },
+      { id: 'containers', label: '我的容器' },
       { id: 'wall', label: '监控大屏' },
       { id: 'alerts', label: '我的告警' },
       { id: 'profile', label: '账号设置' },

@@ -23,6 +23,7 @@ import { HostsView } from './views/HostsView';
 import { LaunchProgress, LoginView } from './views/LoginView';
 import { MemberHome } from './views/MemberHome';
 import { MemberWall } from './views/MemberWall';
+import { MyContainersView } from './views/MyContainersView';
 import { OperationsView } from './views/OperationsView';
 import { OperatorHome } from './views/OperatorHome';
 import { ProfileView } from './views/ProfileView';
@@ -248,6 +249,8 @@ export function App(): React.JSX.Element {
                 }} />}
               {screen === 'wall' && member ? (
                 <MemberWall onOpenHost={openHost} />
+              ) : screen === 'containers' && member ? (
+                <MyContainersView />
               ) : screen === 'alerts' ? (
                 <AlertsView identity={identity} canManage={fleetWide} onOpenHost={openHost} />
               ) : screen === 'hosts' && fleetWide ? (

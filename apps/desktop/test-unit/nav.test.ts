@@ -72,7 +72,7 @@ describe('navigation model', () => {
     expect(operator).not.toContain('audit');
     expect(operator).not.toContain('access');
     expect(operator).not.toContain('settings');
-    expect(navItems(identity({ role: 'viewer' })).map((item) => item.id)).toEqual(['home', 'wall', 'alerts', 'profile']);
+    expect(navItems(identity({ role: 'viewer' })).map((item) => item.id)).toEqual(['home', 'containers', 'wall', 'alerts', 'profile']);
   });
 
   it('offers the operation centre to administrators only', () => {
@@ -97,9 +97,10 @@ describe('navigation model', () => {
 
   it('gives self-scoped members their server, wall, alerts and account settings', () => {
     const member = identity({ role: 'viewer', scope: 'self', view_mode: 'user' });
-    expect(navItems(member).map((item) => item.id)).toEqual(['home', 'wall', 'alerts', 'profile']);
+    expect(navItems(member).map((item) => item.id)).toEqual(['home', 'containers', 'wall', 'alerts', 'profile']);
     expect(navItems(member)[0].label).toBe('我的服务器');
-    expect(navItems(member)[1].label).toBe('监控大屏');
+    expect(navItems(member)[1].label).toBe('我的容器');
+    expect(navItems(member)[2].label).toBe('监控大屏');
     expect(isFleetWide(member)).toBe(false);
   });
 });

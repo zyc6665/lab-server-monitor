@@ -1,0 +1,212 @@
+/**
+ * Member "我的容器" page: Docker container ownership grouped by the member's
+ * linked hosts. Members claim a container against one of their server accounts
+ * or ask to release a container they no longer own; an admin confirms the
+ * request. Claiming only affects platform attribution, never server login or
+ * container access.
+ */
+import { useEffect, useMemo, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
+import type { ContainerClaim, MyContainerBinding, MyContainersResponse } from '../api-types';
+import { formatTime, fetchJson, sendJson } from '../bridge';
+import { Card, EmptyRow, ErrorBanner, Loading, Pill } from '../components';
+import { claimKindLabel, claimStatusLabel, claimStatusTone } from './ContainerBindings';
+
+/** Hosts the member can manage on this page (account, container or claim). */
+export function myContainerHosts(data: MyContainersResponse | null): string[] {
+  const hosts = new Set<string>();
+  for (const account of data?.accounts ?? []) hosts.add(account.host);
+  for (const item of data?.containers ?? []) hosts.add(item.host);
+  for (const claim of data?.claims ?? []) hosts.add(claim.host);
+  return [...hosts].sort((left, right) => left.localeCompare(right));
+}
+
+/** Number of currently bound containers on one host. */
+export function hostContainerCount(data: MyContainersResponse | null, host: string): number {
+  return (data?.containers ?? []).filter((item) => item.host === host).length;
+}
+
+export function MyContainersView(): React.JSX.Element {
+  const [data, setData] = useState<MyContainersResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [host, setHost] = useState('');
+  const [linkId, setLinkId] = useState('');
+  const [name, setName] = useState('');
+
+  const load = (): void => {
+    setError(null);
+    fetchJson<MyContainersResponse>('/api/my/containers')
+      .then((payload) => setData(payload))
+      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : '读取我的容器失败'));
+  };
+  useEffect(load, []);
+
+  const hosts = useMemo(() => myContainerHosts(data), [data]);
+  const currentHost = host && hosts.includes(host) ? host : hosts[0] ?? '';
+  const accounts = (data?.accounts ?? []).filter((account) => account.host === currentHost);
+  const bound = (data?.containers ?? []).filter((item) => item.host === currentHost);
+  const claims = (data?.claims ?? []).filter((claim) => claim.host === currentHost);
+
+  async function claim(): Promise<void> {
+    if (!currentHost || !linkId || name.trim() === '') return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await sendJson('POST', '/api/my/container-claims', {
+        host: currentHost, link_id: Number(linkId), name: name.trim(), kind: 'claim',
+      });
+      setNotice('已提交容器认领申请，管理员审核通过后生效。');
+      setName('');
+      load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '提交认领申请失败');
+    } finally { setBusy(false); }
+  }
+
+  async function release(item: MyContainerBinding): Promise<void> {
+    const bindingId = item.binding_id ?? item.id;
+    if (!bindingId) return;
+    if (!window.confirm(`申请解绑容器「${item.name ?? item.container_ref ?? ''}」？审批通过后停止个人归属。`)) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await sendJson('POST', '/api/my/container-claims', { kind: 'release', binding_id: bindingId });
+      setNotice('已提交解绑申请，等待管理员确认。');
+      load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '提交解绑申请失败');
+    } finally { setBusy(false); }
+  }
+
+  async function withdraw(claimId: number): Promise<void> {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await sendJson('POST', `/api/my/container-claims/${claimId}/withdraw`, {});
+      setNotice('已撤回申请。');
+      load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '撤回申请失败');
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <div className="page">
+      <header className="page-head">
+        <div>
+          <h1>我的容器</h1>
+          <p className="page-sub">按主机查看已认领的 Docker 容器，或提交新的认领 / 解绑申请。别名与容器归属只影响平台显示。</p>
+        </div>
+        <div className="page-actions">
+          <button type="button" className="btn-secondary" disabled={busy} onClick={load}>
+            <RefreshCw size={15} strokeWidth={2} /> 刷新
+          </button>
+        </div>
+      </header>
+
+      {error ? <ErrorBanner message={error} /> : null}
+      {notice ? <p className="notice-line">{notice}</p> : null}
+
+      {data === null ? <Loading text="正在读取我的容器…" /> : hosts.length === 0 ? (
+        <Card title="我的容器"><EmptyRow colSpan={1} text="还没有可关联的服务器账号，请先在账号设置中申请账号绑定。" /></Card>
+      ) : (
+        <>
+          <nav className="tabs access-tabs" role="tablist" aria-label="按主机查看我的容器">
+            {hosts.map((item) => (
+              <button key={item} type="button" role="tab" aria-selected={currentHost === item}
+                className={`tab ${currentHost === item ? 'is-active' : ''}`}
+                onClick={() => { setHost(item); setLinkId(''); setName(''); }}>
+                {item} <span className="tab-count">{hostContainerCount(data, item)}</span>
+              </button>
+            ))}
+          </nav>
+
+          <Card title={`${currentHost} · 已认领容器`}
+            hint={accounts.length > 0 ? `服务器账号：${accounts.map((account) => `${account.account}（${account.display_name}）`).join('、')}` : '暂无有效服务器账号'}>
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead><tr><th>容器</th><th>类型</th><th>绑定账号</th><th>状态</th><th>操作</th></tr></thead>
+                <tbody>
+                  {bound.length === 0 ? <EmptyRow colSpan={5} text="这台主机上还没有认领的容器" /> : bound.map((item) => (
+                    <tr key={`${item.host}:${item.binding_id ?? item.id ?? item.container_ref ?? item.name}`}>
+                      <td>
+                        {item.name ?? item.container_ref ?? '—'}
+                        {item.container_ref ? <span className="cell-note">{item.container_ref}</span> : null}
+                      </td>
+                      <td>{item.kind === 'shared' ? '共享' : '独占'}</td>
+                      <td className="cell-muted">{item.account ?? '—'}</td>
+                      <td><Pill text={item.running === false ? '离线' : item.running ? '运行中' : '未知'} tone={item.running ? 'ok' : 'muted'} /></td>
+                      <td className="cell-actions">
+                        {(item.binding_id ?? item.id) ? (
+                          <button type="button" className="btn-link" disabled={busy} onClick={() => void release(item)}>申请解绑</button>
+                        ) : <span className="cell-muted">—</span>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+
+          <Card title="认领新容器" hint="选择本主机的服务器账号，填写精确的容器名或完整 / 至少 12 位容器 ID">
+            {accounts.length === 0 ? <p className="muted">该主机暂无有效服务器账号，无法认领容器。</p> : (
+              <div className="filter-fields">
+                <label className="field">
+                  <span>服务器账号</span>
+                  <select className="text-input" value={linkId} onChange={(event) => setLinkId(event.target.value)}>
+                    <option value="">请选择账号</option>
+                    {accounts.map((account) => (
+                      <option key={account.link_id} value={account.link_id}>{account.account}（{account.display_name}）</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  <span>容器名称或 ID</span>
+                  <input className="text-input" value={name} onChange={(event) => setName(event.target.value)}
+                    placeholder="例如 vision-train 或完整容器 ID" />
+                </label>
+                <div className="field-actions">
+                  <button type="button" className="btn-primary" disabled={busy || !linkId || name.trim() === ''}
+                    onClick={() => void claim()}>提交认领申请</button>
+                </div>
+              </div>
+            )}
+            <p className="muted small">认领审批只影响平台上的作业归属，不改变服务器登录、终端或容器权限。</p>
+          </Card>
+
+          <Card title={`${currentHost} · 我的申请`} hint="认领与解绑申请均由管理员确认">
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead><tr><th>类型</th><th>容器</th><th>状态</th><th>原因</th><th>提交时间</th><th>操作</th></tr></thead>
+                <tbody>
+                  {claims.length === 0 ? <EmptyRow colSpan={6} text="这台主机上还没有提交过申请" /> : claims.map((claim: ContainerClaim) => (
+                    <tr key={claim.id}>
+                      <td>{claimKindLabel(claim.kind)}</td>
+                      <td>
+                        {claim.name || claim.container_ref || '—'}
+                        {claim.container_ref ? <span className="cell-note">{claim.container_ref}</span> : null}
+                      </td>
+                      <td><Pill text={claimStatusLabel(claim.status)} tone={claimStatusTone(claim.status)} /></td>
+                      <td className="cell-muted">{claim.reason ?? '—'}</td>
+                      <td className="cell-muted">{formatTime(claim.created_at)}</td>
+                      <td className="cell-actions">
+                        {claim.status === 'pending'
+                          ? <button type="button" className="btn-link" disabled={busy} onClick={() => void withdraw(claim.id)}>撤回</button>
+                          : <span className="cell-muted">—</span>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </>
+      )}
+    </div>
+  );
+}
