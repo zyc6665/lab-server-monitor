@@ -45,8 +45,31 @@ export function TerminalView(): React.JSX.Element {
     const term = new Terminal({
       cursorBlink: true,
       fontFamily: 'Consolas, "Cascadia Mono", monospace',
-      fontSize: 13,
-      theme: { background: '#0f1720', foreground: '#d8e1ea', cursor: '#7dd3fc' },
+      fontSize: 14,
+      lineHeight: 1.2,
+      theme: {
+        background: '#0f1720',
+        foreground: '#d8e1ea',
+        cursor: '#7dd3fc',
+        cursorAccent: '#0f1720',
+        selectionBackground: '#2d4f6b',
+        black: '#3b4048',
+        red: '#e06c75',
+        green: '#98c379',
+        yellow: '#e5c07b',
+        blue: '#61afef',
+        magenta: '#c678dd',
+        cyan: '#56b6c2',
+        white: '#dcdfe4',
+        brightBlack: '#5c6370',
+        brightRed: '#ff7b86',
+        brightGreen: '#b5e890',
+        brightYellow: '#f0cf8a',
+        brightBlue: '#82c4ff',
+        brightMagenta: '#d996f0',
+        brightCyan: '#7fd4de',
+        brightWhite: '#ffffff',
+      },
     });
     const fit = new FitAddon();
     term.loadAddon(fit);

@@ -22,6 +22,14 @@ export function sizeLabel(value: number | null | undefined): string {
   return formatBytes(value);
 }
 
+/** Compact home + /data line for the account table (one column instead of two). */
+export function storageLabel(row: Pick<UserAccountRow,
+  'home_exists' | 'home_size_bytes' | 'data_exists' | 'data_size_bytes'>): string {
+  const home = row.home_exists ? sizeLabel(row.home_size_bytes) : '缺失';
+  const data = row.data_exists ? sizeLabel(row.data_size_bytes) : '—';
+  return `家 ${home} · /data ${data}`;
+}
+
 export function accountStateLabel(state: string | null | undefined): {
   text: string;
   tone: 'ok' | 'warn' | 'danger' | 'muted';
@@ -285,20 +293,16 @@ export function UsersView(props: {
           <table className="data-table">
             <thead>
               <tr>
-                <th>主机</th>
+                {host === '' && <th>主机</th>}
                 <th>账号</th>
-                <th>UID</th>
                 <th>权限</th>
                 <th>容器</th>
-                <th>家目录</th>
-                <th>/data</th>
-                <th>GPU 显存</th>
+                <th>存储</th>
                 <th>状态</th>
-                <th>采集时间</th>
               </tr>
             </thead>
             <tbody>
-              {rows.length === 0 ? <EmptyRow colSpan={10} text="没有符合条件的账号" /> : null}
+              {rows.length === 0 ? <EmptyRow colSpan={host === '' ? 6 : 5} text="没有符合条件的账号" /> : null}
               {rows.slice(start, start + PAGE_SIZE).map((row) => {
                 const tone = accountStateLabel(row.state);
                 const issues = row.issues ?? [];
@@ -309,25 +313,21 @@ export function UsersView(props: {
                     className="row-clickable"
                     onClick={() => setSelected(row)}
                   >
-                    <td>{row.host_name}</td>
+                    {host === '' && <td>{row.host_name}</td>}
                     <td>
-                      {row.username}
+                      <span className="cell-strong">{row.username}</span>
                       {row.gecos ? <span className="cell-note">{row.gecos}</span> : null}
+                      {row.uid != null ? <span className="cell-note">UID {row.uid}</span> : null}
                     </td>
-                    <td className="cell-muted">{row.uid ?? '—'}</td>
                     <td>
                       {row.in_sudo ? <Pill text="sudo" tone="warn" /> : null}
                       {row.in_docker ? <Pill text="docker" tone="muted" /> : null}
                       {!row.in_sudo && !row.in_docker ? <span className="cell-muted">—</span> : null}
                     </td>
                     <td className="cell-muted">{containerCount(row.host_name, row.username) ?? '—'}</td>
-                    <td>
-                      {row.home_exists ? sizeLabel(row.home_size_bytes) : <Pill text="缺失" tone="danger" />}
-                      {row.usage_stale ? <span className="cell-note">统计已过期</span> : null}
-                    </td>
-                    <td className="cell-muted">{row.data_exists ? sizeLabel(row.data_size_bytes) : '—'}</td>
                     <td className="cell-muted">
-                      {row.gpu_memory_mb ? `${formatNumber(row.gpu_memory_mb)} MB` : '—'}
+                      {row.home_exists ? storageLabel(row) : <Pill text="家目录缺失" tone="danger" />}
+                      {row.usage_stale ? <span className="cell-note">统计已过期</span> : null}
                     </td>
                     <td>
                       {row.state === 'present' && (directory || issues.includes('docker')) ? (
@@ -337,7 +337,6 @@ export function UsersView(props: {
                         </>
                       ) : <Pill text={tone.text} tone={tone.tone} />}
                     </td>
-                    <td className="cell-muted">{row.collected_at ?? '未采集'}</td>
                   </tr>
                 );
               })}

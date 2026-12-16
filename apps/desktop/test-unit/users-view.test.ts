@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accountStateLabel, sizeLabel } from '../src/renderer/views/UsersView';
+import { accountStateLabel, sizeLabel, storageLabel } from '../src/renderer/views/UsersView';
 import { bindingPayload, claimKindLabel, claimStatusLabel, claimStatusTone, containerMatchesFilter } from '../src/renderer/views/ContainerBindings';
 import type { ContainerItem } from '../src/renderer/api-types';
 
@@ -15,6 +15,18 @@ describe('users view helpers', () => {
     expect(accountStateLabel('present')).toEqual({ text: '正常', tone: 'ok' });
     expect(accountStateLabel('missing')).toEqual({ text: '已消失', tone: 'danger' });
     expect(accountStateLabel(null)).toEqual({ text: '—', tone: 'muted' });
+  });
+
+  it('folds home and /data usage into one compact storage label', () => {
+    expect(storageLabel({
+      home_exists: true, home_size_bytes: 5 * 1024 ** 3, data_exists: true, data_size_bytes: 0,
+    })).toBe('家 5.0 GB · /data 0 B');
+    expect(storageLabel({
+      home_exists: false, home_size_bytes: null, data_exists: true, data_size_bytes: 4096,
+    })).toBe('家 缺失 · /data 4.0 KB');
+    expect(storageLabel({
+      home_exists: true, home_size_bytes: 10, data_exists: false, data_size_bytes: null,
+    })).toBe('家 10 B · /data —');
   });
 
   it('filters containers by running, GPU, unbound, shared and offline', () => {
