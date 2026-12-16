@@ -38,9 +38,12 @@ pnpm --dir apps/desktop typecheck
 
 ## 版本与发布
 
-- 版本号以根目录、`apps/server`、`apps/desktop` 三个 `package.json` 为准；
-- 使用 `node scripts/bump-version.mjs <version>` 同步；
-- 发布通过 `v*` 标签触发 `release-windows` 工作流。
+服务端与桌面客户端使用**独立版本号**（详见 `docs/VERSIONING.md`）：
+
+- 客户端版本在 `apps/desktop/package.json`，根 `package.json` 跟随它；发版用 `node scripts/bump-version.mjs desktop <version>`；
+- 服务端版本在 `apps/server/package.json`，`deploy/` 镜像标签自动跟随；服务端有改动时用 `node scripts/bump-version.mjs server <version>`；
+- 客户端发布通过 `v*` 标签触发 `release-windows` 工作流；服务端直接部署到服务器，不走 GitHub 标签；
+- 提交前用 `node scripts/bump-version.mjs --check` 校验。
 
 ## 目录约定
 

@@ -88,7 +88,9 @@ jobs:
             $version = "${{ github.ref_name }}".TrimStart("v")
           }
           if ([string]::IsNullOrWhiteSpace($version)) { throw "version is required" }
-          node scripts/bump-version.mjs $version
+          # Client release only: bump the desktop (and umbrella root) version.
+          # The server version is independent and is not touched by a v* tag.
+          node scripts/bump-version.mjs desktop $version
           if ($LASTEXITCODE -ne 0) { throw "bump-version failed" }
           $prerelease = if ($version -match '-') { 'true' } else { 'false' }
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8

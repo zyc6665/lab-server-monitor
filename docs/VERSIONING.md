@@ -1,41 +1,68 @@
 # 版本号与发布规则
 
-本文件说明项目版本号的**单一事实来源**、当前状态与自此往后的发布约定。
+本文件说明项目版本号的来源与发布约定。
 
-## 1. 机器可读版本（唯一事实来源）
+## 1. 服务端与客户端独立版本
 
-| 文件 | 字段 | 当前值 | 作用 |
-| --- | --- | --- | --- |
-| `pyproject.toml` | `[project] version` | `0.1.239` | Python 包版本、pip 元数据 |
-| `desktop/package.json` | `version` | `0.1.239` | Electron 应用版本，`app.getVersion()` 读取 |
-| `servermanage/__init__.py` | `__version__` | `0.1.239` | 界面右上角版本、`/api/system/health`、侧栏版本显示 |
+服务端和桌面客户端是**两个独立发布的东西**，各自的版本号互不影响：
 
-三处由 `tools/bump_version.py <version>` 一次性同步，**不要在别处硬编码版本号**。
+| 文件 | 作用 | 由谁决定 |
+| --- | --- | --- |
+| `apps/desktop/package.json` `version` | **客户端版本**：`v*` 发布标签、NSIS 安装包名、`latest.yml`、自动更新 | 客户端发版 |
+| `apps/server/package.json` `version` | **服务端版本**：构建时注入 `__APP_VERSION__`，`/api/version`、`/api/system/health` 返回；Docker 镜像标签 | 服务端有代码改动时 |
+| `package.json`（根）`version` | 产品伞版本，跟随客户端版本 | 随客户端一起 |
 
-## 2. 对外发布版本（GitHub Releases）
+`deploy/Dockerfile` 与 `deploy/docker-compose.yml` 里的镜像标签 `lab-server-monitor:<ver>`
+**自动跟随服务端版本**，由版本脚本维护，不需要手改。
 
-`.github/workflows/release-windows.yml` 支持两种触发方式：
+> **要点**：客户端发版**不会**改动服务端版本号，因此纯客户端更新**不需要重新部署 k80**。
+> 只有当 `apps/server` 代码确实变化、需要发布服务端时，才 bump 服务端版本并重新部署。
 
-1. 推送 `v*` 标签 —— 版本号取标签去掉前缀 `v`（`github.ref_name.TrimStart("v")`）；
-2. 手动 `workflow_dispatch` —— 版本号取输入的 `version`（工作流说明示例为 `1.5.1`）。
+## 2. 版本脚本
 
-工作流在构建前执行 `python tools/bump_version.py <version>`，因此**发布产物的版本与三处文件一致**，产物命名
-`lab-server-monitor-Windows-x64-v<version>.zip`，并生成 `.zip.sha256`、创建同名 `v<version>` Release。
+`scripts/bump-version.mjs` 支持按目标升级：
 
-## 3. 版本线归一状态（已解决，2026-11-23 决策 A：留在 0.1.x 线）
+```bash
+# 客户端发版（root + desktop），不动服务端
+node scripts/bump-version.mjs desktop 0.22.0
 
-- **仓库三处版本当前为 `0.1.239`**，最新对外发布标签 `v0.1.239`，界面/自动更新/元数据处在同一条版本线。
-- **历史桌面端 `v1.x`（v1.5.2 / v1.6.0 / v1.6.1）已在 GitHub 标记为 prerelease**（`prerelease: true`），不再作为自动更新候选。
-- **自动更新防循环**：`desktop/electron/updater-core.js` 只取**非 prerelease/draft**、且**与当前 major 一致**（`isSameMajorLine`）的 Release，
-  比较前先归一 `v` 前缀。因此 0.1.x 安装不会被遗留的 `v1.x` 误判为可升级，历史上「反复提示更新、更新后版本回落」的循环已消除。
-- **本地绿色包**：`release/服务器轮询监测工具-Windows-x64-v0.1.239.zip` 由 `packaging/build-portable.ps1` 产出，仅供内部验证；
-  对外分发一律走 `release-windows.yml`，由工作流注入版本，产物名 `lab-server-monitor-Windows-x64-v<version>.zip`。
+# 服务端发版（server + deploy 镜像标签），不动客户端
+node scripts/bump-version.mjs server 0.13.0
 
-## 4. 约定（自此往后）
+# 校验（CI 使用）：三处版本均为合法语义化版本；root 跟随 desktop；deploy 镜像标签跟随 server
+node scripts/bump-version.mjs --check
+```
 
-1. **发布前必须 bump**：对外分发前执行 `python tools/bump_version.py <x.y.z>`，并让 `<x.y.z>` 与即将创建的 Release 标签一致。
-2. **本地构建不得直接对外分发**：`build-portable.ps1` 产物仅供内部验证；对外发布走 `release-windows.yml`，由工作流注入版本。
-3. **版本线归一（2026-11-23 已决策：A，留在 0.1.x 线，已落地）**：后续发布标签沿 `0.1.x` 递增（当前 `v0.1.239`，下一版 `v0.1.240`……）；历史 `v1.x` Release 已在 GitHub 标记为 **prerelease**；`desktop/electron/updater-core.js` 已加防御（忽略 prerelease/draft，忽略 major 不一致的标签）；`python tools/bump_version.py --check` 在 CI 中校验三处版本一致。原 A/B 备选记录如下：
-   - **A. 回落到 0.1.x 线**：后续发布标签改为 `v0.1.237`、`v0.1.238`……与仓库现状一致，历史 `v1.x` 标签保留但不再递增；
-   - **B. 抬升到 1.x 线**：仓库三处版本 bump 到 `1.6.2`（或下一个语义化版本），此后一律 `1.x.y`，`0.1.236` 视为历史遗留。
-4. **README / CHANGELOG 不写死版本**：文档中以「参见 Release 页面」表述，避免再次出现 `v1.4` 与 `1.6.1` 并存。
+（兼容旧用法：`node scripts/bump-version.mjs <version>` 仍会一次性升级全部目标。）
+
+## 3. 客户端发布（GitHub Release）
+
+`.github/workflows/release-windows.yml` 由 `v*` 标签或手动 `workflow_dispatch` 触发：
+
+1. `test` Job 作为门禁：`--check`、服务端 lint/类型检查/测试、桌面测试/类型检查；
+2. `build-and-release`：`bump-version.mjs desktop <version>` 只升级客户端版本、构建 Electron 主进程、
+   electron-builder 打 NSIS 包、发布 GitHub Release（`Setup.exe` / `latest.yml` / `.blockmap`）。
+
+已安装的客户端通过 electron-updater 自动检查并更新。**服务端不参与此流程。**
+
+## 4. 服务端发布（部署到 k80）
+
+服务端**不通过 GitHub 标签发布**，而是直接部署到服务器：
+
+```bash
+# 1) 仅在确实改了 apps/server 时，先升级服务端版本（同时自动更新 deploy 镜像标签）
+node scripts/bump-version.mjs server 0.13.0
+
+# 2) 同步到服务器后构建并重启
+docker compose build && docker compose up -d
+docker compose logs -f servermonitor
+```
+
+升级前先备份数据库（容器内 `backup.mjs`），并用 `/readyz`、`/api/version` 验证。
+
+## 5. 约定
+
+1. **发布前必须 bump 对应目标**，并让版本号与即将创建的 Release 标签（客户端）或镜像标签（服务端）一致；
+2. **不要手改 deploy 镜像标签**——用 `bump-version.mjs server` 自动同步；
+3. **客户端发版不要 bump 服务端版本**——两者独立，避免无谓的 k80 重部署；
+4. 提交前跑 `node scripts/bump-version.mjs --check`（CI 也会跑）。

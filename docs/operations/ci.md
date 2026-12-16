@@ -28,10 +28,10 @@
 
 ### `release-windows.yml`
 
-触发：推送 `v*` 标签或手动输入版本。
+触发：推送 `v*` 标签或手动输入版本。**只发布桌面客户端，不涉及服务端**（服务端独立版本、单独部署，见 [部署文档](deployment.md) 与 [版本规则](../VERSIONING.md)）。
 
-1. `test` Job 作为发布门禁：版本校验、服务端 lint/类型检查/测试、桌面测试/类型检查；
-2. `build-and-release`：同步版本、安装桌面端依赖、构建 Electron 主进程、electron-builder 打 NSIS 包（不再构建或打包服务端）；
+1. `test` Job 作为发布门禁：版本校验（`bump-version.mjs --check`）、服务端 lint/类型检查/测试、桌面测试/类型检查；
+2. `build-and-release`：`bump-version.mjs desktop <version>` 只升级客户端版本、安装桌面端依赖、构建 Electron 主进程、electron-builder 打 NSIS 包（不构建或打包服务端）；
 3. 校验 `Setup.exe`、`latest.yml`、`.blockmap` 与 sha512；
 4. 发布 GitHub Release，自动更新依赖 `latest.yml`。
 

@@ -172,8 +172,9 @@ deploy/                   # Dockerfile、Compose、systemd unit 与部署说明
 | `pnpm lint` | 后端代码规则检查 |
 | `pnpm test:desktop` | 桌面端测试 |
 | `pnpm build` | 后端生产构建 |
-| `node scripts/bump-version.mjs 0.6.6` | 同步三个 package.json 版本 |
-| `node scripts/bump-version.mjs --check` | 校验版本一致性 |
+| `node scripts/bump-version.mjs desktop <ver>` | 客户端发版：升级 root + desktop 版本（不动服务端） |
+| `node scripts/bump-version.mjs server <ver>` | 服务端发版：升级 server 版本并同步 `deploy/` 镜像标签（不动客户端） |
+| `node scripts/bump-version.mjs --check` | 校验版本（root 跟随 desktop、deploy 跟随 server） |
 | `pnpm --filter servermonitor-backend api:doc` | 重新生成 `docs/API.md` |
 
 ## 多用户与权限

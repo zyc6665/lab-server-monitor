@@ -44,6 +44,9 @@ docker compose logs -f servermonitor
   `http://127.0.0.1:8080/setup`；
 - 容器健康检查使用 `/readyz`，失败时 Docker 会显示 unhealthy；
 - 升级：先备份，再 `docker compose build && docker compose up -d`；旧镜像保留用于回滚。
+  服务端版本号在 `apps/server/package.json`，独立于客户端；服务端有代码改动时先运行
+  `node scripts/bump-version.mjs server <version>`（会自动同步 `deploy/` 的镜像标签），再构建部署。
+  纯客户端发版不涉及这里。
 
 镜像内已包含 `backup.mjs` / `restore.mjs`：
 
