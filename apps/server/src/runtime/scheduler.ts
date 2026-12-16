@@ -195,11 +195,11 @@ function storedToLocalWall(value: string, tz: string): Date | null {
  * per task.
  */
 export class Scheduler {
-  private readonly tasks: ScheduledTask[];
+  private tasks: ScheduledTask[];
   private readonly db: SqliteDatabase;
   private readonly tz: string;
   private readonly now: () => Date;
-  private readonly _tickMs: number;
+  private _tickMs: number;
   private readonly events?: EventBusLike;
   private timer: ReturnType<typeof setInterval> | null = null;
   private ticking = false;
@@ -342,6 +342,38 @@ export class Scheduler {
     const { runId, done } = this.startTask(task, 'manual', this.now());
     this.track(done);
     return { runId };
+  }
+
+  /**
+   * Replace the live task table for subsequent ticks after a config change.
+   *
+   * - Runs of tasks that are still in flight keep their single-flight slot; the
+   *   replacement only takes effect for the *next* evaluation (a same-named run
+   *   already executing is not restarted, and the removed task won't re-fire).
+   * - `last_run_at` / `last_result` live in `task_state`, so replacing a task
+   *   keeps its persisted cadence history — a task that just ran will not fire
+   *   again immediately even when re-added with the same name.
+   * - Malformed calendar/background combinations in the new set throw before
+   *   anything is replaced, matching the constructor's validation.
+   */
+  replaceTasks(tasks: ScheduledTask[], tz?: string): void {
+    const next = [...tasks];
+    for (const task of next) {
+      if (task.background === true && task.calendar !== undefined) {
+        throw new Error(
+          `background task "${task.name}" cannot use a calendar schedule`,
+        );
+      }
+    }
+    if (tz !== undefined && tz !== this.tz) {
+      throw new Error('changing the scheduler timezone requires a restart');
+    }
+    this.tasks = next;
+    this._tickMs = clampTick(
+      this._tickMs > MIN_TICK_MS
+        ? Math.min(this._tickMs, Scheduler.defaultTick(next))
+        : Scheduler.defaultTick(next),
+    );
   }
 
   /**

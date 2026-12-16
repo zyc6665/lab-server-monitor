@@ -162,7 +162,23 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Starte
         db: opts.db,
         config: opts.config,
         apiOnly: opts.apiOnly,
-        deps: schedulerForTasks ? { tasks: { scheduler: schedulerForTasks } } : undefined,
+        deps: schedulerForTasks ? { tasks: {
+          scheduler: schedulerForTasks,
+          onConfigApplied: async (_name: string) => {
+            // A task config save changed the cadence / parameters. Rebuild the
+            // full task set from the current settings and swap it in for the
+            // next tick. The runtime keeps the single-flight slot of any task
+            // that is already executing, so an in-flight run is never restarted
+            // and a same-named task keeps its `task_state` history.
+            try {
+              const { buildScheduledTasks } = await import('./runtime/wiring');
+              const next = buildScheduledTasks({ db: opts.db!, config: opts.config!, deps: { events: eventBus } });
+              schedulerForTasks?.replaceTasks(next);
+            } catch (err) {
+              console.error('[server] failed to reload scheduled tasks after config change:', err);
+            }
+          },
+        } } : undefined,
         eventBus,
       });
     } catch (err) {

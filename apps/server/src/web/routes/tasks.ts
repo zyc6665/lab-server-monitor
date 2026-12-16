@@ -21,6 +21,14 @@ import {
   TaskRunningError,
   type ScheduledTaskInfo,
 } from '../../runtime/scheduler';
+import { buildTaskCatalog, type TaskCatalogItem } from '../../runtime/task-catalog';
+import {
+  applyTaskConfig,
+  nextRunsUtc,
+  normalizeSchedule,
+  TaskConfigError,
+  type TaskConfigInput,
+} from '../../config/task-settings';
 import {
   latestRunByTask,
   listTaskRunsForTask,
@@ -62,6 +70,12 @@ export interface TasksRouteDeps {
   templating?: Templating;
   /** `APP_VERSION` used by the templating bundle when `templating` is absent. */
   appVersion?: string;
+  /**
+   * Invoked after a task config save succeeds, so the runtime scheduler can
+   * rebuild and {@link Scheduler.replaceTasks} with the new cadence. Absent in
+   * tests and when no runtime scheduler is live.
+   */
+  onConfigApplied?: (name: string) => void;
 }
 
 /** One row of `GET /api/system/tasks`. */
@@ -179,6 +193,41 @@ export function registerTasksRoutes(app: Express, deps: TasksRouteDeps): void {
     res.json({ tasks: buildTaskSummaries(deps.db, resolveScheduler(deps)) });
   });
 
+  app.get(ENDPOINTS.api_system_tasks_config, (_req, res) => {
+    res.json(buildTaskCatalog(deps.db, deps.config ?? ({} as AppConfig)));
+  });
+
+  // Preview: validate + compute next runs, write nothing.
+  app.post(
+    routePath(ENDPOINTS.api_system_task_preview),
+    wrap((req, res) => {
+      const name = String(req.params.name ?? '');
+      const payload = (req.body ?? {}) as { schedule?: Record<string, unknown> };
+      try {
+        res.json(previewTaskConfig(deps, name, payload.schedule, new Date()));
+      } catch (err) {
+        handleTaskConfigError(res, err);
+      }
+    }),
+  );
+
+  // Save: versioned, atomic, audited.
+  app.put(
+    routePath(ENDPOINTS.api_system_task_config),
+    wrap((req, res) => {
+      const name = String(req.params.name ?? '');
+      const input = (req.body ?? {}) as TaskConfigInput;
+      try {
+        const changedBy = requestUsername(req) ?? 'admin';
+        const result = applyTaskConfig(deps.db, deps.config ?? ({} as AppConfig), name, input, changedBy);
+        deps.onConfigApplied?.(name);
+        res.json(result);
+      } catch (err) {
+        handleTaskConfigError(res, err);
+      }
+    }),
+  );
+
   app.get(
     routePath(ENDPOINTS.api_system_task_runs),
     (req, res) => {
@@ -225,4 +274,69 @@ export function registerTasksRoutes(app: Express, deps: TasksRouteDeps): void {
       }
     }),
   );
+}
+
+/** Extract the signed-in username from the session cookie (or `null`). */
+function requestUsername(req: Request): string | null {
+  const locals = (req.app?.locals ?? {}) as Record<string, unknown>;
+  const session = locals['session'] as { getSession?: (r: Request) => { username?: string | null } | null } | undefined;
+  try {
+    return session?.getSession?.(req)?.username ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Format a {@link TaskConfigError} / unknown error into an HTTP response. */
+function handleTaskConfigError(res: Response, err: unknown): void {
+  if (err instanceof TaskConfigError) {
+    res.status(err.status).json({ error: err.message, code: err.code });
+    return;
+  }
+  throw err;
+}
+
+/** Validate a submitted schedule and return the next-three runs without writing. */
+function previewTaskConfig(
+  deps: TasksRouteDeps,
+  name: string,
+  rawSchedule: Record<string, unknown> | undefined,
+  now: Date,
+): unknown {
+  const db = deps.db;
+  const config = deps.config ?? ({} as AppConfig);
+  const catalog = buildTaskCatalog(db, config);
+  const item: TaskCatalogItem | undefined = catalog.items.find((entry) => entry.name === name);
+  if (!item) {
+    throw new TaskConfigError(404, `未知任务：${name}`, 'unknown_task');
+  }
+  const schedule = rawSchedule === undefined
+    ? scheduleFromCatalogItem(item)
+    : normalizeSchedule(rawSchedule);
+  return {
+    ok: true,
+    name,
+    normalized: schedule,
+    next_runs_utc: nextRunsUtc(schedule, catalog.timezone, now, 3),
+    dependency: { availability: item.availability, reason: item.reason },
+    enabled: item.enabled,
+    timezone: catalog.timezone,
+  };
+}
+
+/** Convert a catalog item's schedule display into a normalized schedule. */
+function scheduleFromCatalogItem(item: TaskCatalogItem): ReturnType<typeof normalizeSchedule> {
+  const s = item.schedule;
+  switch (s.kind) {
+    case 'interval':
+      return { kind: 'interval', interval_seconds: s.interval_seconds ?? 600 };
+    case 'daily':
+      return { kind: 'daily', hhmm: s.hhmm ?? '09:00' };
+    case 'weekly':
+      return { kind: 'weekly', weekday: s.weekday ?? 4, hhmm: s.hhmm ?? '16:00' };
+    case 'monthly':
+      return { kind: 'monthly', day_of_month: s.day_of_month ?? 1, hhmm: s.hhmm ?? '09:00' };
+    default:
+      return { kind: 'off' };
+  }
 }

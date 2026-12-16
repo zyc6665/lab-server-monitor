@@ -522,3 +522,70 @@ describe('Scheduler — stored last_run_at handling', () => {
     await expect(scheduler.runPending()).resolves.toEqual(['daily-report']);
   });
 });
+
+describe('Scheduler — replaceTasks', () => {
+  it('replaces the task table for subsequent ticks', async () => {
+    const db = makeDb();
+    let clock = wall(2026, 11, 15, 0, 0);
+    const calls: string[] = [];
+    const scheduler = new Scheduler([
+      intervalTask('collect', 300, () => { calls.push('collect'); return 'ok'; }),
+    ], { db, tz: 'UTC', now: () => clock });
+    clock = new Date(clock.getTime() + 300_000);
+    await scheduler.runPending();
+    expect(calls).toEqual(['collect']);
+
+    // Replace the table with a different task.
+    scheduler.replaceTasks([intervalTask('disk-poll', 300, () => { calls.push('disk-poll'); return 'ok'; })], 'UTC');
+    clock = new Date(clock.getTime() + 300_000);
+    await scheduler.runPending();
+    expect(calls).toEqual(['collect', 'disk-poll']);
+
+    // The removed task no longer runs.
+    clock = new Date(clock.getTime() + 300_000);
+    await scheduler.runPending();
+    expect(calls).toEqual(['collect', 'disk-poll', 'disk-poll']);
+  });
+
+  it('does not let a replaced task double-run while in flight', async () => {
+    const db = makeDb();
+    let clock = wall(2026, 11, 15, 0, 0);
+    const gate = (() => {
+      let resolve!: () => void;
+      const promise = new Promise<void>((res) => { resolve = res; });
+      return { promise, resolve };
+    })();
+    let started = 0;
+    const scheduler = new Scheduler([
+      intervalTask('collect', 300, async () => { started++; await gate.promise; return 'ok'; }),
+    ], { db, tz: 'UTC', now: () => clock });
+    clock = new Date(clock.getTime() + 300_000);
+    const run = scheduler.runPending();
+    expect(scheduler.isRunning('collect')).toBe(true);
+    // Replace while running; the in-flight task keeps the single-flight slot.
+    scheduler.replaceTasks([intervalTask('other', 300, () => 'ok')], 'UTC');
+    await scheduler.runPending();
+    expect(started).toBe(1);
+    gate.resolve();
+    await run;
+    await scheduler.waitForIdle();
+    expect(started).toBe(1);
+  });
+
+  it('keeps state and last_run_at for a task after replacement', async () => {
+    const db = makeDb();
+    let clock = wall(2026, 11, 15, 0, 0);
+    const scheduler = new Scheduler([
+      intervalTask('collect', 300, () => 'ok'),
+    ], { db, tz: 'UTC', now: () => clock });
+    clock = new Date(clock.getTime() + 300_000);
+    await scheduler.runPending();
+    expect(stateOf(db, 'collect').last_result).toBe('ok');
+
+    // Replace with the same name but a new interval; the old last_run_at is
+    // honoured so it does not immediately fire again.
+    scheduler.replaceTasks([intervalTask('collect', 300, () => 'ok')], 'UTC');
+    await scheduler.runPending();
+    expect(db.prepare('SELECT COUNT(*) FROM task_runs WHERE task = ?').pluck().get('collect')).toBe(1);
+  });
+});

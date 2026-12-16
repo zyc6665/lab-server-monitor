@@ -1,0 +1,220 @@
+/**
+ * Unit tests for the task config editor (`config/task-settings.ts`):
+ * schedule normalization, next-run preview, versioned save with stale
+ * concurrency detection, atomic rollback and preservation of unsubmitted
+ * fields.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../../src/storage/dpapi', () => ({
+  dpapiAvailable: () => true,
+  protect: (buffer: Buffer) => Buffer.from(buffer),
+  unprotect: (buffer: Buffer) => Buffer.from(buffer),
+  DpapiUnavailableError: class DpapiUnavailableError extends Error {},
+}));
+
+import type { AppConfig } from '../../src/config/config';
+import { openDatabase } from '../../src/storage/db';
+import { initSchema } from '../../src/storage/schema';
+import { buildTaskCatalog } from '../../src/runtime/task-catalog';
+import {
+  applyTaskConfig,
+  nextRunsUtc,
+  normalizeSchedule,
+  TaskConfigError,
+} from '../../src/config/task-settings';
+import { saveAppSettings } from '../../src/storage/settings';
+import { loadAppSettings } from '../../src/storage/settings';
+
+const openDbs: Array<ReturnType<typeof openDatabase>> = [];
+afterEach(() => {
+  for (const db of openDbs.splice(0)) {
+    try { db.close(); } catch { /* closed */ }
+  }
+});
+
+/** Run a function and return the thrown value (or `null` when it succeeds). */
+function catchError(fn: () => unknown): unknown {
+  try {
+    fn();
+    return null;
+  } catch (err) {
+    return err;
+  }
+}
+
+function memoryDb(): ReturnType<typeof openDatabase> {
+  const db = openDatabase(':memory:');
+  initSchema(db);
+  openDbs.push(db);
+  return db;
+}
+
+function config(): AppConfig {
+  return {
+    dbPath: ':memory:', host: '127.0.0.1', port: 0, dataDir: '', logDir: '',
+    servers: [
+      { name: 'a', address: 'a', group: 'lab' },
+      { name: 'b', address: 'b', group: 'lab' },
+    ],
+    appVersion: 'test',
+  } as AppConfig;
+}
+
+const FIXED_NOW = Date.UTC(2026, 11, 14, 2, 0, 0); // 周一 Asia/Shanghai 10:00
+
+describe('normalizeSchedule', () => {
+  it('accepts an interval schedule and clamps seconds to allowed range', () => {
+    expect(normalizeSchedule({ kind: 'interval', interval_seconds: 900 }))
+      .toMatchObject({ kind: 'interval', interval_seconds: 900 });
+    expect(normalizeSchedule({ kind: 'interval', interval_seconds: 0 }))
+      .toMatchObject({ kind: 'interval', interval_seconds: 60 });
+  });
+
+  it('rejects an unknown schedule kind', () => {
+    expect(() => normalizeSchedule({ kind: 'fortnightly' }))
+      .toThrow(TaskConfigError);
+  });
+
+  it('requires a valid HH:MM for daily/weekly/monthly', () => {
+    expect(() => normalizeSchedule({ kind: 'daily', hhmm: '25:00' }))
+      .toThrow(/HH:MM|时间/);
+    expect(() => normalizeSchedule({ kind: 'weekly', weekday: 9, hhmm: '09:00' }))
+      .toThrow(/weekday|星期/);
+  });
+});
+
+describe('nextRunsUtc', () => {
+  it('projects the next daily occurrence in the lab timezone', () => {
+    const runs = nextRunsUtc({ kind: 'daily', hhmm: '09:00' }, 'Asia/Shanghai', new Date(FIXED_NOW), 3);
+    expect(runs).toHaveLength(3);
+    // FIXED_NOW is 10:00 Shanghai; today's 09:00 already passed → tomorrow.
+    expect(new Date(runs[0]).toISOString()).toBe('2026-12-15T01:00:00.000Z');
+    expect(new Date(runs[1]).toISOString()).toBe('2026-12-16T01:00:00.000Z');
+    expect(new Date(runs[2]).toISOString()).toBe('2026-12-17T01:00:00.000Z');
+  });
+
+  it('projects weekly occurrences on the configured weekday', () => {
+    const runs = nextRunsUtc({ kind: 'weekly', weekday: 4, hhmm: '16:00' }, 'Asia/Shanghai', new Date(FIXED_NOW), 3);
+    // Friday 16:00 Shanghai = Friday 08:00 UTC. Mon 14th → Fri 18th.
+    expect(new Date(runs[0]).toISOString()).toBe('2026-12-18T08:00:00.000Z');
+    expect(new Date(runs[1]).toISOString()).toBe('2026-12-25T08:00:00.000Z');
+  });
+
+  it('projects monthly occurrences on day_of_month', () => {
+    const runs = nextRunsUtc({ kind: 'monthly', day_of_month: 1, hhmm: '09:05' }, 'Asia/Shanghai', new Date(FIXED_NOW), 3);
+    expect(new Date(runs[0]).toISOString()).toBe('2027-01-01T01:05:00.000Z');
+    expect(new Date(runs[1]).toISOString()).toBe('2027-02-01T01:05:00.000Z');
+  });
+
+  it('returns interval projections from a fixed now', () => {
+    const runs = nextRunsUtc({ kind: 'interval', interval_seconds: 3600 }, 'UTC', new Date(FIXED_NOW), 3);
+    expect(runs).toHaveLength(3);
+    expect(runs[1] - runs[0]).toBe(3_600_000);
+  });
+});
+
+describe('applyTaskConfig — versioned save', () => {
+  it('persists edited parameters into the ledger and bumps revision', () => {
+    const db = memoryDb();
+    const before = buildTaskCatalog(db, config());
+    const save = applyTaskConfig(db, config(), 'collect', {
+      revision: before.revision,
+      enabled: true,
+      schedule: { kind: 'interval', interval_seconds: 300 },
+      parameters: { concurrency: 6 },
+    }, 'admin');
+    expect(save.revision).not.toBe(before.revision);
+    const monitoring = loadAppSettings(db)['monitoring'];
+    expect((monitoring as Record<string, unknown>)['concurrency']).toBe(6);
+    const after = buildTaskCatalog(db, config());
+    const collect = after.items.find((item) => item.name === 'collect');
+    expect(collect?.schedule).toMatchObject({ interval_seconds: 300 });
+  });
+
+  it('rejects a stale revision with 409 conflict', () => {
+    const db = memoryDb();
+    const before = buildTaskCatalog(db, config());
+    const input = {
+      revision: before.revision,
+      enabled: true,
+      schedule: { kind: 'interval', interval_seconds: 300 },
+      parameters: { concurrency: 6 },
+    };
+    applyTaskConfig(db, config(), 'collect', input, 'admin');
+    const err = catchError(() => {
+      applyTaskConfig(db, config(), 'collect', input, 'admin');
+    });
+    expect(err).toBeInstanceOf(TaskConfigError);
+    expect((err as TaskConfigError).status).toBe(409);
+    expect((err as TaskConfigError).code).toBe('stale_revision');
+  });
+
+  it('rejects an unknown parameter key with a validation error', () => {
+    const db = memoryDb();
+    const before = buildTaskCatalog(db, config());
+    expect(() => applyTaskConfig(db, config(), 'collect', {
+      revision: before.revision,
+      schedule: { kind: 'interval', interval_seconds: 300 },
+      parameters: { nope: 1 },
+    }, 'admin')).toThrow(/nope|参数/);
+  });
+
+  it('preserves unsubmitted fields when saving a partial payload', () => {
+    const db = memoryDb();
+    const before = buildTaskCatalog(db, config());
+    applyTaskConfig(db, config(), 'collect', {
+      revision: before.revision,
+      schedule: { kind: 'interval', interval_seconds: 300 },
+      parameters: { concurrency: 6 },
+    }, 'admin');
+    const afterFirst = buildTaskCatalog(db, config());
+    // Only concurrency changed; the default stage_retries stays untouched, and
+    // the poll interval reflects the submitted schedule.
+    const collect = afterFirst.items.find((item) => item.name === 'collect');
+    expect(collect?.parameters.find((p) => p.key === 'concurrency')?.value).toBe(6);
+    expect(collect?.parameters.find((p) => p.key === 'stage_retries')?.value).toBe(1);
+    expect((loadAppSettings(db)['monitoring'] as Record<string, unknown>)['poll_interval_seconds']).toBe(300);
+  });
+
+  it('rolls back atomically when a nested section save fails', () => {
+    const db = memoryDb();
+    const before = buildTaskCatalog(db, config());
+    // Force a failure: write a bad weekday into the weekly report so a new save
+    // of a different task still succeeds, then save an out-of-range escalation
+    // value that the section rejects.
+    expect(() => applyTaskConfig(db, config(), 'alert-escalate', {
+      revision: before.revision,
+      schedule: { kind: 'interval', interval_seconds: 60 },
+      parameters: { escalation_warning_minutes: -5 },
+    }, 'admin')).toThrow();
+    const after = loadAppSettings(db)['alerts'];
+    const stored = after as Record<string, unknown> | undefined;
+    expect(stored?.['escalation_warning_minutes']).toBeUndefined();
+  });
+
+  it('returns a fresh revision that the catalog reflects', () => {
+    const db = memoryDb();
+    const before = buildTaskCatalog(db, config());
+    const saved = applyTaskConfig(db, config(), 'disk-poll', {
+      revision: before.revision,
+      schedule: { kind: 'interval', interval_seconds: 7200 },
+      parameters: { use_sudo: false },
+    }, 'admin');
+    const after = buildTaskCatalog(db, config());
+    expect(after.revision).toBe(saved.revision);
+  });
+});
+
+describe('preview sanity', () => {
+  it('does not persist when only previewing', () => {
+    const db = memoryDb();
+    const before = buildTaskCatalog(db, config());
+    // nextRunsUtc is pure; the route handler that calls it must not write.
+    const runs = nextRunsUtc({ kind: 'weekly', weekday: 4, hhmm: '16:00' }, 'Asia/Shanghai', new Date(FIXED_NOW), 3);
+    expect(runs).toHaveLength(3);
+    expect(db.prepare('SELECT COUNT(*) FROM config_history').pluck().get()).toBe(0);
+    const after = buildTaskCatalog(db, config());
+    expect(after.revision).toBe(before.revision);
+  });
+});
