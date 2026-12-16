@@ -72,6 +72,8 @@ interface Harness {
   app: Express;
   cookie: string;
   alphaAlertId: number;
+  otherAlertId: number;
+  cpuAlertId: number;
   betaAlertId: number;
 }
 
@@ -107,7 +109,26 @@ function setup(bus?: EventBus): Harness {
     { username: 'zhangsan', uid: 1001, gid: 1001, in_docker: false, home_exists: true, home_owner: 'zhangsan', data_supported: false },
     { username: 'otheruser', uid: 1002, gid: 1002, in_docker: false, home_exists: true, home_owner: 'otheruser', data_supported: false },
   ]);
+  // Own-account account alert: visible to the member.
   const alphaAlertId = insertAlert(fresh.db, {
+    host_name: 'alpha-host',
+    category: 'user',
+    severity: 'warning',
+    title: '未加入 docker 组',
+    message: '主机 alpha-host 的账号 zhangsan 未加入 docker 组',
+    fingerprint: 'user-docker:alpha-host:zhangsan',
+  });
+  // Another account's alert on the same host: admin/maintenance only.
+  const otherAlertId = insertAlert(fresh.db, {
+    host_name: 'alpha-host',
+    category: 'user',
+    severity: 'warning',
+    title: '未加入 docker 组',
+    message: '主机 alpha-host 的账号 otheruser 未加入 docker 组',
+    fingerprint: 'user-docker:alpha-host:otheruser',
+  });
+  // Host-level maintenance alert: admin only.
+  const cpuAlertId = insertAlert(fresh.db, {
     host_name: 'alpha-host',
     category: 'cpu',
     severity: 'warning',
@@ -150,7 +171,7 @@ function setup(bus?: EventBus): Harness {
     scope: 'self',
     csrf_token: 'csrf-token',
   });
-  return { fresh, app, cookie, alphaAlertId, betaAlertId };
+  return { fresh, app, cookie, alphaAlertId, otherAlertId, cpuAlertId, betaAlertId };
 }
 
 describe('scope=self host visibility', () => {
@@ -291,6 +312,13 @@ describe('scope=self host visibility', () => {
     expect((await request(h.app).get('/api/host/beta-host').set('Cookie', h.cookie)).status).toBe(404);
   });
 
+  it('trims the member host detail alerts to their own account alerts', async () => {
+    const h = setup();
+    const res = await request(h.app).get('/api/host/alpha-host').set('Cookie', h.cookie);
+    expect(res.status).toBe(200);
+    expect(res.body.alerts.map((alert: { id: number }) => alert.id)).toEqual([h.alphaAlertId]);
+  });
+
   it('filters collection status by the host allow-list', async () => {
     const h = setup();
     const res = await request(h.app)
@@ -300,18 +328,23 @@ describe('scope=self host visibility', () => {
     expect(Object.keys(res.body.statuses)).toEqual(['alpha-host']);
   });
 
-  it('filters alert lists and hides other hosts’ alert details', async () => {
+  it('shows a member only their own account alerts, never maintenance or other accounts’ alerts', async () => {
     const h = setup();
     const list = await request(h.app).get('/api/alerts?status=all').set('Cookie', h.cookie);
     expect(list.status).toBe(200);
-    expect(list.body.alerts.map((row: { host_name: string }) => row.host_name)).toEqual(['alpha-host']);
+    expect(list.body.alerts.map((row: { id: number }) => row.id)).toEqual([h.alphaAlertId]);
     expect(list.body.counts.total).toBe(1);
     expect(
       (await request(h.app).get(`/api/alerts/${h.alphaAlertId}`).set('Cookie', h.cookie)).status,
     ).toBe(200);
-    expect(
-      (await request(h.app).get(`/api/alerts/${h.betaAlertId}`).set('Cookie', h.cookie)).status,
-    ).toBe(404);
+    for (const hidden of [h.otherAlertId, h.cpuAlertId, h.betaAlertId]) {
+      expect(
+        (await request(h.app).get(`/api/alerts/${hidden}`).set('Cookie', h.cookie)).status,
+      ).toBe(404);
+      expect(
+        (await request(h.app).get(`/api/alerts/${hidden}/context`).set('Cookie', h.cookie)).status,
+      ).toBe(404);
+    }
   });
 
   it('does not expose the server-user APIs to a self viewer', async () => {
@@ -372,9 +405,15 @@ describe('scope=self host visibility', () => {
     expect(note.status).toBe(200);
 
     const foreign = await request(h.app)
-      .post(`/api/alerts/${h.betaAlertId}/ack`)
+      .post(`/api/alerts/${h.otherAlertId}/ack`)
       .set('Cookie', h.cookie)
       .set('X-CSRF-Token', 'csrf-token')
       .send({});
     expect(foreign.status).toBe(404);
+    const hostAlert = await request(h.app)
+      .post(`/api/alerts/${h.cpuAlertId}/ack`)
+      .set('Cookie', h.cookie)
+      .set('X-CSRF-Token', 'csrf-token')
+      .send({});
+    expect(hostAlert.status).toBe(404);
   });

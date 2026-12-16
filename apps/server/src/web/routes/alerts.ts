@@ -74,7 +74,7 @@ import {
 import { dpapiAvailable } from '../../storage/dpapi';
 import { nowIsoUtc } from '../../storage/time';
 import { createTemplating, type Templating } from '../templating';
-import { filterVisibleHosts, isHostVisible, requestHostScope } from '../host-scope';
+import { filterVisibleHosts, isAlertVisible, isHostVisible, memberAlertFingerprints, requestHostScope } from '../host-scope';
 import { ENDPOINTS } from './registry';
 import { toLocalIso as sharedToLocalIso } from '../local-iso';
 
@@ -316,12 +316,14 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
       const since = alertRangeSince(rangeKey);
       const timeZone = readTimezone(db);
       const scope = requestHostScope(db, req);
+      const fingerprints = scope.all ? null : memberAlertFingerprints(scope);
       const rows = filterVisibleHosts(
         scope,
         listAlerts(db, {
           status: alertStatus === 'all' ? null : alertStatus,
           since,
           hosts: scope.all ? null : [...scope.hosts],
+          fingerprints,
         }),
         (row) => row.host_name ?? '',
       );
@@ -338,6 +340,7 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
         alert_counts: countAlertsByStatus(db, {
           since,
           hosts: scope.all ? null : [...scope.hosts],
+          fingerprints,
         }),
       });
     }),
@@ -368,6 +371,7 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
         return;
       }
       const scopedHosts = scope.all ? null : host === null ? [...scope.hosts] : [host];
+      const fingerprints = scope.all ? null : memberAlertFingerprints(scope);
       const limit = Math.max(1, Math.min(500, intParam(firstQuery(req.query.limit)) ?? 200));
       const offset = Math.min(Number.MAX_SAFE_INTEGER, intParam(firstQuery(req.query.offset)) ?? 0);
       const filters = {
@@ -377,6 +381,7 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
         category,
         host,
         hosts: scopedHosts,
+        fingerprints,
       };
       const rows = listAlerts(db, { ...filters, status, limit, offset });
       const counts = countAlertsByStatus(db, filters);
@@ -425,7 +430,7 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
       let skipped = 0;
       for (const alertId of ids) {
         const alert = getAlert(db, alertId);
-        if (!alert || !isHostVisible(scope, alert.host_name ?? '')) {
+        if (!alert || !isAlertVisible(scope, alert)) {
           skipped += 1;
           continue;
         }
@@ -690,7 +695,7 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
         return;
       }
       const scope = requestHostScope(db, req);
-      if (!isHostVisible(scope, row.host_name ?? '')) {
+      if (!isAlertVisible(scope, row)) {
         res.status(404).json({ error: 'not_found' });
         return;
       }
@@ -718,7 +723,7 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
         res.status(404).json({ error: 'not_found' });
         return;
       }
-      if (!isHostVisible(requestHostScope(db, req), row.host_name ?? '')) {
+      if (!isAlertVisible(requestHostScope(db, req), row)) {
         res.status(404).json({ error: 'not_found' });
         return;
       }
@@ -798,7 +803,7 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
         res.status(404).json({ error: 'not_found' });
         return;
       }
-      if (!isHostVisible(requestHostScope(db, req), alert.host_name ?? "")) {
+      if (!isAlertVisible(requestHostScope(db, req), alert)) {
         res.status(404).json({ error: 'not_found' });
         return;
       }
@@ -819,7 +824,7 @@ export function registerAlertsRoutes(app: Express, deps: AlertsRouteDeps): void 
       const visibleAlert = alertId === null ? null : getAlert(db, alertId);
       // Preserve the historical idempotent "ack unknown alert" response, but
       // never reveal an alert that exists on a host outside the caller's scope.
-      if (visibleAlert && !isHostVisible(requestHostScope(db, req), visibleAlert.host_name ?? "")) {
+      if (visibleAlert && !isAlertVisible(requestHostScope(db, req), visibleAlert)) {
         res.status(404).json({ error: 'not_found' });
         return;
       }

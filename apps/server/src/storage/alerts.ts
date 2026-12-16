@@ -145,6 +145,8 @@ export interface ListAlertsOptions {
   host?: string | null;
   /** Restrict to any of these hosts (used by `scope=self` members). */
   hosts?: readonly string[] | null;
+  /** Restrict to any of these fingerprints (member-visible account alerts). */
+  fingerprints?: readonly string[] | null;
   limit?: number;
   offset?: number;
   criticalFirst?: boolean;
@@ -847,6 +849,12 @@ function alertFilter(opts: ListAlertsOptions): { clause: string; params: Array<s
     if (hosts.length === 0) return { clause: ' WHERE 0', params: [] };
     clauses.push(`host_name IN (${hosts.map(() => '?').join(',')})`);
     params.push(...hosts);
+  }
+  if (opts.fingerprints !== null && opts.fingerprints !== undefined) {
+    const fingerprints = [...new Set(opts.fingerprints.filter((value) => value !== ''))];
+    if (fingerprints.length === 0) return { clause: ' WHERE 0', params: [] };
+    clauses.push(`fingerprint IN (${fingerprints.map(() => '?').join(',')})`);
+    params.push(...fingerprints);
   }
   return { clause: clauses.length ? ` WHERE ${clauses.join(' AND ')}` : '', params };
 }

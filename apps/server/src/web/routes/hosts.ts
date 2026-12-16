@@ -94,6 +94,7 @@ import { buildUserRows } from './users';
 import {
   filterMetricsForAccounts,
   filterVisibleHosts,
+  isAlertVisible,
   isHostVisible,
   requestHostScope,
 } from '../host-scope';
@@ -576,7 +577,10 @@ export function registerHostsRoutes(app: Express, deps: HostsRouteDeps): void {
     if (detail === null || scope.all) return detail;
     const allowed = scope.accountsByHost.get(name) ?? new Set<string>();
     const users = Array.isArray(detail['users']) ? detail['users'] : [];
-    return {
+    const alerts = Array.isArray(detail['alerts'])
+      ? (detail['alerts'] as Obj[]).filter((alert) => isAlertVisible(scope, alert))
+      : detail['alerts'];
+    const trimmed: Obj = {
       ...detail,
       metrics: filterMetricsForAccounts(detail['metrics'], allowed),
       users: users.filter((row) => {
@@ -585,7 +589,12 @@ export function registerHostsRoutes(app: Express, deps: HostsRouteDeps): void {
           : '';
         return allowed.has(username);
       }),
+      alerts,
     };
+    if (Array.isArray(alerts)) {
+      trimmed['alert_days'] = hostAlertDays(alerts, readHostsSettings(db).timezone);
+    }
+    return trimmed;
   };
 
   /** Trims the fleet overview payload to the member's visible hosts. */

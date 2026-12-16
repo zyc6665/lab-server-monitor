@@ -56,6 +56,65 @@ export function isHostVisible(scope: RequestHostScope, hostName: string): boolea
   return scope.all || scope.hosts.has(hostName);
 }
 
+/**
+ * Alert fingerprint kinds that describe one lab member's own server account.
+ * Other alert kinds (system thresholds, disk health, availability, capacity,
+ * telemetry, offline/stale, escalation) are maintenance alerts meant for
+ * admins/operators and are not shown to `scope=self` members.
+ */
+const MEMBER_ACCOUNT_ALERT_PREFIXES = [
+  'user-added', 'user-docker', 'user-home', 'user-data', 'user-config', 'user-present',
+] as const;
+
+/**
+ * Fingerprints of the account alerts a `scope=self` member may see: only the
+ * alerts about their own linked server accounts on linked hosts.
+ */
+export function memberAlertFingerprints(scope: RequestHostScope): string[] {
+  if (scope.all) return [];
+  const out = new Set<string>();
+  for (const [host, users] of scope.accountsByHost) {
+    if (!scope.hosts.has(host)) continue;
+    const hostKey = host.toLowerCase();
+    for (const user of users) {
+      const userKey = user.toLowerCase();
+      if (userKey === '') continue;
+      for (const prefix of MEMBER_ACCOUNT_ALERT_PREFIXES) {
+        out.add(`${prefix}:${hostKey}:${userKey}`);
+      }
+    }
+  }
+  return [...out];
+}
+
+/**
+ * True when `alert` is visible to the request's scope: any alert on a visible
+ * host for admins/operators, or only the caller's own account alerts for a
+ * `scope=self` member.
+ */
+export function isAlertVisible(
+  scope: RequestHostScope,
+  alert: { host_name?: unknown; fingerprint?: unknown },
+): boolean {
+  if (scope.all) return true;
+  const host = String(alert.host_name ?? '');
+  if (!isHostVisible(scope, host)) return false;
+  const users = scope.accountsByHost.get(host);
+  if (!users || users.size === 0) return false;
+  const fingerprint = String(alert.fingerprint ?? '').toLowerCase();
+  if (fingerprint === '') return false;
+  for (const prefix of MEMBER_ACCOUNT_ALERT_PREFIXES) {
+    const head = `${prefix}:${host.toLowerCase()}:`;
+    if (!fingerprint.startsWith(head)) continue;
+    const username = fingerprint.slice(head.length);
+    if (username === '') continue;
+    for (const user of users) {
+      if (user.toLowerCase() === username) return true;
+    }
+  }
+  return false;
+}
+
 /** Restricts an alert/row list to visible hosts. */
 export function filterVisibleHosts<T>(
   scope: RequestHostScope,
