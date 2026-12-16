@@ -126,6 +126,7 @@ export function registerRegistrationRoutes(app: Express, deps: RegistrationRoute
           memberId: member.id,
           scope: 'self',
           mustChangePassword: false,
+          selfRegistered: true,
         });
         reconcileMemberLinks(db);
         return created;

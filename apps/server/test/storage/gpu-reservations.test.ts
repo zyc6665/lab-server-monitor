@@ -120,7 +120,7 @@ it('migrates v18 in place and retains old bookings and count limits on repeat mi
   for (const column of ['available_from','cancelled_at','observed_ms','used_ms']) db.exec('ALTER TABLE gpu_reservations DROP COLUMN '+column);
   for (const column of ['daily_minutes','weekly_minutes']) db.exec('ALTER TABLE gpu_quotas DROP COLUMN '+column);
   db.pragma('user_version = 18');
-  expect(migrateLegacy(db).userVersion).toBe(20);
+  expect(migrateLegacy(db).userVersion).toBe(21);
   expect(migrateLegacy(db).addedColumns).toEqual([]);
   expect(get(a)).toMatchObject({quota:5,daily_minutes:null,weekly_minutes:null,items:[{status:'confirmed'}]});
 });
@@ -131,7 +131,7 @@ it('backs up the previous v18 database and does not expose a cancelled reservati
   for (const column of ['daily_minutes','weekly_minutes']) db.exec('ALTER TABLE gpu_quotas DROP COLUMN '+column);
   db.pragma('user_version = 18');
   const result=await migrateWithBackup(db.name,db);
-  expect(result.userVersion).toBe(20);
+  expect(result.userVersion).toBe(21);
   change(a,{action:'cancel',id:item.id});
   expect(get(a).items).toEqual([]);
   const old=openDatabase(result.backupPath!);

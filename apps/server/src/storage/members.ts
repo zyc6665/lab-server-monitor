@@ -577,13 +577,22 @@ function buildCandidateIndex(db: SqliteDatabase): CandidateIndex {
     if (!members.has(memberId)) members.set(memberId, source);
   };
 
-  // Security: a platform *login* username must NOT be used as a server-account
-  // match key. Invite-code self-registration lets a user choose their login name,
-  // so treating it as a key would let anyone auto-link to an existing Linux
-  // account of the same name (horizontal privilege escalation / data exposure).
-  // Matching is driven only by explicit member aliases (username / email /
-  // student_id) and profile email/student_id below. Admin-created accounts add a
-  // username alias explicitly, so the normal matching flow is unaffected.
+  // Platform login usernames are a server-account match key, EXCEPT for
+  // self-registered accounts: an invite-code registrant chooses their own login
+  // name, so treating it as a key would let anyone auto-link to an existing
+  // Linux account of the same name (horizontal privilege escalation). Admin /
+  // legacy accounts have self_registered = 0 and keep the historical behaviour.
+  const logins = db.prepare(
+    `SELECT w.username, w.member_id
+       FROM web_users w JOIN members m ON m.id = w.member_id
+      WHERE m.status = 'active' AND w.disabled = 0 AND w.member_id IS NOT NULL
+        AND COALESCE(w.self_registered, 0) = 0`,
+  ).all() as Array<{ username: string; member_id: number }>;
+  for (const row of logins) {
+    loginKeys.add(normalizeMemberKey(row.username));
+    add(row.username, Number(row.member_id), 'login');
+  }
+
   const aliases = db.prepare(
     `SELECT a.value, a.kind, a.member_id
        FROM member_aliases a JOIN members m ON m.id = a.member_id

@@ -196,6 +196,7 @@ export function migrateLegacy(
       ['scope', "TEXT NOT NULL DEFAULT 'all'"],
       ['must_change_password', 'INTEGER NOT NULL DEFAULT 0'],
       ['last_login_at', 'TEXT'],
+      ['self_registered', 'INTEGER NOT NULL DEFAULT 0'],
     ] as const) {
       if (!webUserColumns.has(column)) {
         db.exec(`ALTER TABLE web_users ADD COLUMN ${column} ${ddl}`);

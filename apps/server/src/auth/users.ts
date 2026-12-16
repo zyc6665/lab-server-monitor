@@ -157,6 +157,8 @@ export function createWebUser(
     scope?: unknown;
     mustChangePassword?: unknown;
     expiresAt?: unknown;
+    /** Marks invite-code self-registered accounts (excluded from auto-matching). */
+    selfRegistered?: unknown;
   },
 ): WebUserRow {
   const username = typeof input.username === 'string' ? input.username.trim() : '';
@@ -192,6 +194,7 @@ export function createWebUser(
     : input.scope as Scope;
   assertScopeForRole(input.role, scope);
   const mustChange = input.mustChangePassword === true ? 1 : 0;
+  const selfRegistered = input.selfRegistered === true ? 1 : 0;
   let expiresAt: string | null = null;
   try {
     expiresAt = parseLifecycleDate(input.expiresAt, 'expires_at');
@@ -200,9 +203,9 @@ export function createWebUser(
   }
   const info = db
     .prepare(
-      'INSERT INTO web_users (username, password_hash, salt, iterations, role, disabled, member_id, scope, must_change_password, expires_at, created_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)',
+      'INSERT INTO web_users (username, password_hash, salt, iterations, role, disabled, member_id, scope, must_change_password, self_registered, expires_at, created_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)',
     )
-    .run(username, hashed.hash, hashed.salt, hashed.iterations, input.role, memberId, scope, mustChange, expiresAt, at);
+    .run(username, hashed.hash, hashed.salt, hashed.iterations, input.role, memberId, scope, mustChange, selfRegistered, expiresAt, at);
   return getWebUser(db, Number(info.lastInsertRowid)) as WebUserRow;
 }
 

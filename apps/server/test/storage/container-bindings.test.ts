@@ -41,8 +41,8 @@ describe('container-bindings storage', () => {
     `);
     fresh.db.pragma('user_version = 19');
     const first = migrateLegacy(fresh.db);
-    expect(first.userVersion).toBe(20);
-    expect(fresh.db.pragma('user_version', { simple: true })).toBe(20);
+    expect(first.userVersion).toBe(21);
+    expect(fresh.db.pragma('user_version', { simple: true })).toBe(21);
     const tables = fresh.db
       .prepare("SELECT name FROM sqlite_master WHERE type='table'")
       .all() as Array<{ name: string }>;
@@ -51,7 +51,7 @@ describe('container-bindings storage', () => {
     expect(names).toContain('container_claims');
     expect(names).toContain('job_owner_segments');
     expect(() => migrateLegacy(fresh.db)).not.toThrow();
-    expect(fresh.db.pragma('user_version', { simple: true })).toBe(20);
+    expect(fresh.db.pragma('user_version', { simple: true })).toBe(21);
   });
 
   it('resolves unclaimed → container → shared → conflict', () => {
