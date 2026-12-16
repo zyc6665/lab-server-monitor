@@ -141,6 +141,9 @@ function validateNewPassword(value: unknown): string {
   if (typeof value !== 'string' || value.length < 8) {
     throw new WebUsersError('invalid_password', '密码长度至少 8 位');
   }
+  if (value.length > 256) {
+    throw new WebUsersError('invalid_password', '密码过长（最多 256 字符）');
+  }
   return value;
 }
 

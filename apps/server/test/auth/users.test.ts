@@ -72,6 +72,15 @@ describe('web_users', () => {
     expect(verifyWebUser(db, 'viewer1', 'password123')).toBeNull();
   });
 
+  it('rejects passwords longer than 256 characters but accepts the boundary', () => {
+    const { db } = freshDb();
+    expect(() =>
+      createWebUser(db, { username: 'toolong', password: 'a'.repeat(257), role: 'viewer' }),
+    ).toThrowError('密码过长（最多 256 字符）');
+    const user = createWebUser(db, { username: 'boundary', password: 'a'.repeat(256), role: 'viewer' });
+    expect(user.username).toBe('boundary');
+  });
+
   it('protects the last enabled admin', () => {
     const { db } = freshDb();
     ensureAdminUser(db, { hash: 'aa', salt: 'bb', iterations: 10 });
