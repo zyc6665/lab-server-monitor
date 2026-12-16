@@ -15,7 +15,7 @@
  *   GET  /api/settings/registration
  *   PUT  /api/settings/registration
  */
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import type { Express, Request, Response } from 'express';
 
 import { WebUsersError, createWebUser } from '../../auth/users';
@@ -25,6 +25,8 @@ import { loadAppSettings, saveAppSettings } from '../../storage/settings';
 type SqliteDatabase = import('better-sqlite3').Database;
 
 const SECTION = 'registration';
+/** Minimum invite-code length enforced when enabling registration. */
+const MIN_CODE_LENGTH = 12;
 
 /** Effective registration configuration (code trimmed; disabled when blank). */
 export interface RegistrationConfig {
@@ -35,13 +37,18 @@ export interface RegistrationConfig {
 function readConfig(db: SqliteDatabase): RegistrationConfig {
   const raw = loadAppSettings(db)[SECTION] ?? {};
   const code = typeof raw['code'] === 'string' ? raw['code'].trim() : '';
-  return { enabled: raw['enabled'] === true && code !== '', code };
+  return { enabled: raw['enabled'] === true && code.length >= MIN_CODE_LENGTH, code };
 }
 
+/**
+ * Constant-time comparison over fixed-length digests. Hashing first avoids the
+ * length-based early return of a raw `timingSafeEqual`, so the invite-code check
+ * no longer leaks the expected code length through timing.
+ */
 function safeEqual(a: string, b: string): boolean {
-  const left = Buffer.from(a, 'utf8');
-  const right = Buffer.from(b, 'utf8');
-  return left.length === right.length && timingSafeEqual(left, right);
+  const left = createHash('sha256').update(a, 'utf8').digest();
+  const right = createHash('sha256').update(b, 'utf8').digest();
+  return timingSafeEqual(left, right);
 }
 
 /** Per-IP sliding-window limiter for the public registration endpoint. */
@@ -93,12 +100,24 @@ export function registerRegistrationRoutes(app: Express, deps: RegistrationRoute
     }
     const username = typeof body['username'] === 'string' ? body['username'].trim() : '';
     const displayName = (typeof body['display_name'] === 'string' && body['display_name'].trim()) || username;
+    const email = typeof body['email'] === 'string' ? body['email'].trim() : '';
+    const studentId = typeof body['student_id'] === 'string' ? body['student_id'].trim() : '';
+    // Reject claiming an identity that already belongs to another member, so a
+    // self-registered account cannot hijack someone else's email / student id.
+    if (email !== '' && db.prepare('SELECT 1 FROM members WHERE lower(email) = lower(?) LIMIT 1').get(email)) {
+      res.status(409).json({ error: 'identity_in_use', message: '该邮箱已被其他成员使用，请联系管理员' });
+      return;
+    }
+    if (studentId !== '' && db.prepare('SELECT 1 FROM members WHERE student_id = ? LIMIT 1').get(studentId)) {
+      res.status(409).json({ error: 'identity_in_use', message: '该学号已被其他成员使用，请联系管理员' });
+      return;
+    }
     try {
       const user = db.transaction(() => {
         const member = createMember(db, {
           displayName,
-          email: body['email'],
-          studentId: body['student_id'],
+          email: email || undefined,
+          studentId: studentId || undefined,
         });
         const created = createWebUser(db, {
           username: body['username'],
@@ -114,8 +133,13 @@ export function registerRegistrationRoutes(app: Express, deps: RegistrationRoute
       res.status(201).json({ ok: true, username: user.username });
     } catch (error) {
       if (error instanceof WebUsersError) {
-        const status = error.code === 'duplicate_username' ? 409 : 400;
-        res.status(status).json({ error: error.code, message: error.message });
+        // Avoid confirming whether a username exists (anti-enumeration): a
+        // duplicate and an invalid username share one generic response.
+        if (error.code === 'duplicate_username' || error.code === 'invalid_username') {
+          res.status(400).json({ error: 'invalid_registration', message: '注册失败，请更换用户名后重试' });
+          return;
+        }
+        res.status(400).json({ error: error.code, message: error.message });
         return;
       }
       throw error;
@@ -131,8 +155,8 @@ export function registerRegistrationRoutes(app: Express, deps: RegistrationRoute
     const body = (req.body ?? {}) as Record<string, unknown>;
     const enabled = body['enabled'] === true;
     const code = typeof body['code'] === 'string' ? body['code'].trim() : '';
-    if (enabled && code === '') {
-      res.status(400).json({ error: 'missing_code', message: '开启注册需要设置邀请码' });
+    if (enabled && code.length < MIN_CODE_LENGTH) {
+      res.status(400).json({ error: 'weak_code', message: `邀请码至少 ${MIN_CODE_LENGTH} 位，请使用更长的随机串` });
       return;
     }
     saveAppSettings(db, SECTION, { enabled, code });
