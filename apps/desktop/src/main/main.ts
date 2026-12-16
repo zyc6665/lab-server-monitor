@@ -375,6 +375,9 @@ function initUpdater(): void {
       ipcMain,
       isTrustedSender: (event) => isTrustedSender(event as SenderEvent),
       logDir: logsDir(),
+      // Background auto-update is on by default; set SERVERMONITOR_AUTO_UPDATE=0
+      // to keep manual check/download only.
+      autoUpdate: process.env.SERVERMONITOR_AUTO_UPDATE !== '0',
       log: (message) => {
         // eslint-disable-next-line no-console
         console.log(`[update] ${message}`);
@@ -383,12 +386,28 @@ function initUpdater(): void {
         if (event.status === 'error') {
           // eslint-disable-next-line no-console
           console.warn(`[update] error: ${event.error ?? 'unknown'}`);
+        } else if (event.status === 'downloaded' && Notification.isSupported()) {
+          // Make the background update visible: it installs when the app quits.
+          try {
+            new Notification({
+              title: 'LiaoLab 客户端更新',
+              body: `${event.version ? `v${event.version} ` : '新版本'}已下载，退出应用后将自动安装。`,
+            }).show();
+          } catch {
+            /* notifications are advisory */
+          }
         }
       },
     });
     setTimeout(() => {
       void updater?.check();
     }, 10000);
+    // Periodic re-check so a client left running for days still updates; a
+    // failed background download is retried on the next cycle.
+    const timer = setInterval(() => {
+      void updater?.check();
+    }, 6 * 60 * 60 * 1000);
+    timer.unref?.();
   } catch (error) {
     // eslint-disable-next-line no-console
     console.warn(`[update] 初始化失败（忽略）：${String(error)}`);

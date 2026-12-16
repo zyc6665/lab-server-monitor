@@ -10,6 +10,7 @@ import {
 class FakeAutoUpdater implements AutoUpdaterLike {
   autoDownload = true;
   allowPrerelease = true;
+  autoInstallOnAppQuit = false;
   checkResult: unknown = null;
   checkError: Error | null = null;
   downloadError: Error | null = null;
@@ -78,7 +79,7 @@ class FakeIpcMain implements IpcMainLike {
   }
 }
 
-function setup(currentVersion = '0.1.239', logDir?: string) {
+function setup(currentVersion = '0.1.239', logDir?: string, extra: { autoUpdate?: boolean } = {}) {
   const autoUpdater = new FakeAutoUpdater();
   const ipcMain = new FakeIpcMain();
   const events: UpdaterEvent[] = [];
@@ -87,6 +88,7 @@ function setup(currentVersion = '0.1.239', logDir?: string) {
     currentVersion,
     ipcMain,
     logDir,
+    ...extra,
     notify: (event) => events.push(event),
   });
   return { autoUpdater, ipcMain, events, control };
@@ -97,6 +99,13 @@ describe('createUpdater wiring', () => {
     const { autoUpdater } = setup();
     expect(autoUpdater.autoDownload).toBe(false);
     expect(autoUpdater.allowPrerelease).toBe(false);
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(false);
+  });
+
+  it('enables auto-install-on-quit when background auto-update is requested', () => {
+    const { autoUpdater } = setup('0.1.239', undefined, { autoUpdate: true });
+    expect(autoUpdater.autoDownload).toBe(false);
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(true);
   });
 
   it('registers update:check / update:download / update:install IPC handlers', () => {
@@ -129,6 +138,24 @@ describe('createUpdater wiring', () => {
 });
 
 describe('update:check', () => {
+  it('downloads a newer same-major update automatically when auto-update is on', async () => {
+    const { autoUpdater, control, events } = setup('0.1.239', undefined, { autoUpdate: true });
+    autoUpdater.checkResult = { updateInfo: { version: '0.1.240' } };
+    const result = await control.check();
+    expect(result.status).toBe('update-available');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(autoUpdater.downloadCalls).toBe(1);
+    expect(events.map((event) => event.status)).toContain('downloaded');
+  });
+
+  it('never downloads automatically unless auto-update is enabled', async () => {
+    const { autoUpdater, control } = setup('0.1.239');
+    autoUpdater.checkResult = { updateInfo: { version: '0.1.240' } };
+    await control.check();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(autoUpdater.downloadCalls).toBe(0);
+  });
+
   it('reports update-available for a newer same-major version', async () => {
     const { autoUpdater, ipcMain } = setup();
     autoUpdater.checkResult = { updateInfo: { version: '0.1.240' } };

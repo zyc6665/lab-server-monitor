@@ -44,10 +44,12 @@ interface UpdateStatus {
 
 const UPDATE_TEXT: Record<string, string> = {
   checking: '正在检查更新…',
-  available: '发现新版本',
+  'update-available': '发现新版本，正在自动准备',
+  available: '发现新版本，正在自动准备',
   'up-to-date': '已是最新版本',
   downloading: '正在下载…',
-  downloaded: '下载完成，可以安装',
+  downloaded: '新版本已下载',
+  installing: '正在安装…',
   error: '检查更新失败',
 };
 
@@ -90,7 +92,9 @@ export function SettingsView(props: {
     setUpdate({ status: 'checking' });
     try {
       const result = (await bridge().checkForUpdate?.(true)) ?? {};
-      setUpdate((current) => ({ ...(result as UpdateStatus), ...current }));
+      // The handler returns the final status; do not let the local `checking`
+      // state override it (which previously left the panel stuck on checking).
+      setUpdate(result as UpdateStatus);
     } catch (cause) {
       setUpdate({ status: 'error', error: cause instanceof Error ? cause.message : '检查更新失败' });
     }
@@ -162,7 +166,7 @@ export function SettingsView(props: {
 
         <Card title="客户端更新">
           <p className="settings-note">
-            可从 GitHub Releases 获取最新的正式版本。
+            自动更新已开启：启动后及每 6 小时自动检查并下载新版本；下载完成后退出应用会自动安装，也可立即重启安装。
             {update.status ? ` 当前状态：${UPDATE_TEXT[update.status] ?? update.status}` : ''}
             {update.version ? `（${update.version}）` : ''}
             {update.status === 'downloading' && typeof update.percent === 'number'
@@ -174,13 +178,13 @@ export function SettingsView(props: {
             <button type="button" className="btn-secondary" onClick={() => void checkUpdate()}>
               检查更新
             </button>
-            {update.status === 'available' ? (
+            {update.status === 'update-available' || update.status === 'available' ? (
               <button
                 type="button"
                 className="btn-primary"
                 onClick={() => void bridge().downloadUpdate?.()}
               >
-                下载更新
+                立即下载
               </button>
             ) : null}
             {update.status === 'downloaded' ? (
@@ -189,7 +193,7 @@ export function SettingsView(props: {
                 className="btn-primary"
                 onClick={() => void bridge().installUpdate?.()}
               >
-                重启并安装
+                立即重启安装
               </button>
             ) : null}
           </div>

@@ -43,6 +43,8 @@ export interface UpdaterEvent {
 export interface AutoUpdaterLike {
   autoDownload: boolean;
   allowPrerelease: boolean;
+  /** electron-updater installs a downloaded update when the app quits. */
+  autoInstallOnAppQuit?: boolean;
   on(event: string, listener: (...args: any[]) => void): unknown;
   removeListener?(event: string, listener: (...args: any[]) => void): unknown;
   checkForUpdates(): Promise<unknown>;
@@ -71,6 +73,12 @@ export interface CreateUpdaterOptions {
    */
   logDir?: string;
   now?: () => number;
+  /**
+   * Background auto-update: after a manual/periodic check finds a newer
+   * same-major version, download it automatically and let electron-updater
+   * install it when the app quits. Defaults to off so tests stay explicit.
+   */
+  autoUpdate?: boolean;
 }
 
 export interface UpdaterControl {
@@ -120,12 +128,20 @@ export function createUpdater(options: CreateUpdaterOptions): UpdaterControl {
   const trusted = (event: unknown): boolean =>
     options.isTrustedSender ? options.isTrustedSender(event) : true;
 
-  // Renderer drives download/install explicitly; never auto-download or offer a
-  // prerelease channel.
+  // Keep electron-updater's own auto-download off so this module controls the
+  // check→download sequence; the autoUpdate option below drives it instead.
   autoUpdater.autoDownload = false;
   autoUpdater.allowPrerelease = false;
+  const autoUpdate = options.autoUpdate === true;
+  if (autoUpdate && 'autoInstallOnAppQuit' in autoUpdater) {
+    // A downloaded update is installed when the user quits normally, then the
+    // new version starts next launch. The settings UI can still force a restart.
+    try { autoUpdater.autoInstallOnAppQuit = true; } catch { /* readonly stub */ }
+  }
 
   let disposed = false;
+  let downloading = false;
+  let downloaded = false;
 
   function emit(event: UpdaterEvent): void {
     if (disposed) return;
@@ -150,6 +166,9 @@ export function createUpdater(options: CreateUpdaterOptions): UpdaterControl {
       }
       const event: UpdaterEvent = { status: 'update-available', version };
       emit(event);
+      // With auto-update enabled the download starts immediately; failures are
+      // reported through the normal error event and retried on the next check.
+      if (autoUpdate) void download();
       return event;
     } catch (error) {
       const event = makeErrorEvent(error, logDir);
@@ -159,9 +178,13 @@ export function createUpdater(options: CreateUpdaterOptions): UpdaterControl {
   }
 
   async function download(): Promise<UpdaterEvent> {
+    if (downloading) return { status: 'downloading' };
+    if (downloaded) return { status: 'downloaded' };
+    downloading = true;
     emit({ status: 'downloading' });
     try {
       await autoUpdater.downloadUpdate();
+      downloaded = true;
       const event: UpdaterEvent = { status: 'downloaded' };
       emit(event);
       return event;
@@ -169,6 +192,8 @@ export function createUpdater(options: CreateUpdaterOptions): UpdaterControl {
       const event = makeErrorEvent(error, logDir);
       emit(event);
       return event;
+    } finally {
+      downloading = false;
     }
   }
 
@@ -194,7 +219,11 @@ export function createUpdater(options: CreateUpdaterOptions): UpdaterControl {
   }
 
   bind('update-available', (info: unknown) => {
-    emit({ status: 'update-available', version: versionOf(info) });
+    const version = versionOf(info);
+    emit({ status: 'update-available', version });
+    if (autoUpdate && version && isNewer(version, currentVersion) && isSameMajor(currentVersion, version)) {
+      void download();
+    }
   });
   bind('update-not-available', (info: unknown) => {
     emit({ status: 'up-to-date', version: versionOf(info) || currentVersion });
@@ -213,6 +242,7 @@ export function createUpdater(options: CreateUpdaterOptions): UpdaterControl {
     });
   });
   bind('update-downloaded', (info: unknown) => {
+    downloaded = true;
     emit({ status: 'downloaded', version: versionOf(info) });
   });
 
