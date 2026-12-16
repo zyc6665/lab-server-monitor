@@ -36,6 +36,7 @@ export const CSRF_EXEMPT_PATHS: readonly string[] = [
   '/api/auth/login',
   '/api/auth/logout',
   '/api/setup',
+  '/api/registration',
 ];
 
 /** Message shown to the user when a form/post is replayed with a stale token. */

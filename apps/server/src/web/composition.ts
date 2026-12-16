@@ -64,6 +64,7 @@ import { registerTasksRoutes, type TasksRouteDeps } from './routes/tasks';
 import { registerOperationsRoutes } from './routes/operations';
 import { registerReportsRoutes, type ReportsRouteDeps } from './routes/reports';
 import { registerAccessRoutes } from './routes/access';
+import { registerRegistrationRoutes } from './routes/registration';
 import { registerInventoryRoutes } from './routes/inventory';
 import { registerSlurmRoutes } from './routes/slurm';
 import { registerSftpRoutes } from './routes/sftp';
@@ -517,6 +518,7 @@ export function createServerApp(opts: CreateServerAppOptions): Express {
     apiOnly: opts.apiOnly,
     registerRoutes: (app: Express): void => {
       registerAuthRoutes(app, { ...overrides.auth, db, appVersion });
+      registerRegistrationRoutes(app, { db, appVersion });
       registerOverviewRoutes(app, { ...overrides.overview, db, config, appVersion });
       registerHostsRoutes(app, {
         ...defaults.hosts,

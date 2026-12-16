@@ -33,6 +33,8 @@ export const AUTH_EXEMPT_PATHS: readonly string[] = [
   '/api/setup',
   '/api/setup/status',
   '/api/version',
+  '/api/registration',
+  '/api/registration/status',
 ];
 
 /** Builds the auth middleware bound to one session manager. */

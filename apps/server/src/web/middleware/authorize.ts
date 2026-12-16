@@ -27,6 +27,8 @@ const EXEMPT_PATHS = new Set([
   '/api/version',
   '/api/auth/login',
   '/api/auth/logout',
+  '/api/registration',
+  '/api/registration/status',
   '/api/settings/password',
   '/api/my/password',
   '/api/my/profile',
