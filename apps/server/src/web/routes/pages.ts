@@ -29,7 +29,7 @@ import { getAllHostSnapshots } from '../../storage/hosts';
 import { changeReservation, ReservationError, reservations } from '../../storage/gpu-reservations';
 import { listSilences } from '../../storage/alerts';
 import { getLatestGpuInventoryByHost } from '../../storage/inventory';
-import { getMember, updateMember, MembersError } from '../../storage/members';
+import { getMember, reconcileMemberLinks, updateMember, MembersError } from '../../storage/members';
 import { getWebUser, updateWebUser, verifyWebUser } from '../../auth/users';
 import { memberJobHistory } from '../../runtime/live-stats';
 import {
@@ -283,6 +283,7 @@ export function registerPagesRoutes(app: Express, deps: PagesRouteDeps): void {
         studentId: typeof body['student_id'] === 'string' ? body['student_id'] : undefined,
         actor: user.username,
       });
+      reconcileMemberLinks(db);
     } catch (error) {
       if (error instanceof MembersError) {
         res.status(400).json({ error: error.code, message: error.message });

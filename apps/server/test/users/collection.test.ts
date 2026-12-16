@@ -33,6 +33,11 @@ import {
   upsertUserBaseline,
   type UserAccountInput,
 } from '../../src/storage/users';
+import {
+  addMemberAlias,
+  createMember,
+  listServerAccountLinks,
+} from '../../src/storage/members';
 import { saveAppSettings } from '../../src/storage/settings';
 import { nowIsoUtc } from '../../src/storage/time';
 import { cleanupStorageTests, freshDb, type TestDb } from '../storage-helpers';
@@ -313,6 +318,30 @@ describe('runUserScan first scan', () => {
     expect(state?.last_scan_at).toBe(NOW_ISO);
     expect(state?.last_usage_at).toBe(NOW_ISO);
     expect(state?.last_error).toBe('');
+  });
+
+  it('reconciles member account links automatically after scanning new accounts', async () => {
+    const { db } = freshDb();
+    const member = createMember(db, { displayName: '张三' });
+    addMemberAlias(db, member.id, 'username', 'alice');
+    const { runScan } = recordingScan(() =>
+      scanResult([account({ username: 'alice' })], { usageRefreshed: true }),
+    );
+    const { runnerFactory } = stubRunners();
+
+    await runUserScan({
+      db,
+      config: { servers: [host('host-a')] },
+      runScan,
+      runnerFactory,
+      now: NOW,
+    });
+
+    const links = listServerAccountLinks(db, { host: 'host-a' });
+    expect(links.find((link) => link.username === 'alice')).toMatchObject({
+      status: 'auto',
+      member_id: member.id,
+    });
   });
 });
 

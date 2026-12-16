@@ -517,6 +517,38 @@ export function listServerAccountLinks(db: SqliteDatabase, opts: ListLinksOption
   return rows.map(decodeLink);
 }
 
+export interface LinkStatusCounts {
+  total: number;
+  auto: number;
+  conflict: number;
+  unmatched: number;
+  confirmed: number;
+  ignored: number;
+}
+
+/** Status counts for the account-match page, optionally limited to one host. */
+export function countServerAccountLinks(db: SqliteDatabase, opts: { host?: string } = {}): LinkStatusCounts {
+  const counts: LinkStatusCounts = { total: 0, auto: 0, conflict: 0, unmatched: 0, confirmed: 0, ignored: 0 };
+  const host = String(opts.host ?? '').trim();
+  try {
+    const rows = (host
+      ? db.prepare('SELECT status, COUNT(*) AS count FROM server_account_links WHERE host_name = ? GROUP BY status').all(host)
+      : db.prepare('SELECT status, COUNT(*) AS count FROM server_account_links GROUP BY status').all()
+    ) as Array<{ status?: unknown; count?: unknown }>;
+    for (const row of rows) {
+      const status = String(row.status ?? '');
+      const count = Number(row.count ?? 0);
+      counts.total += count;
+      if (status === 'auto' || status === 'conflict' || status === 'unmatched' || status === 'confirmed' || status === 'ignored') {
+        counts[status] += count;
+      }
+    }
+  } catch (err) {
+    if (!(err instanceof Error) || !/no such table/i.test(err.message)) throw err;
+  }
+  return counts;
+}
+
 function isSystemAccount(username: string, uid: unknown, shell: unknown): boolean {
   const name = normalizeMemberKey(username);
   if (SYSTEM_ACCOUNTS.has(name)) return true;

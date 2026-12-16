@@ -12,6 +12,7 @@ import {
 import {
   addMemberAlias,
   addUsernameAliases,
+  countServerAccountLinks,
   createMember,
   deleteMember,
   deleteMemberAlias,
@@ -194,6 +195,7 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
         }
       }
     }
+    reconcileMemberLinks(db);
     res.status(201).json({ created, skipped });
   });
 
@@ -247,6 +249,7 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
     }
     try {
       deleteWebUser(db, id);
+      reconcileMemberLinks(db);
       res.json({ ok: true });
     } catch (error) {
       if (!sendError(res, error)) throw error;
@@ -291,6 +294,7 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
         cohort: body.cohort,
         identity: body.identity,
       });
+      reconcileMemberLinks(db);
       res.status(201).json({ member });
     } catch (error) {
       if (!sendError(res, error)) throw error;
@@ -328,6 +332,7 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
           result: 'ok',
         });
       }
+      reconcileMemberLinks(db);
       res.json({ member });
     } catch (error) {
       if (!sendError(res, error)) throw error;
@@ -342,6 +347,7 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
     }
     try {
       deleteMember(db, id);
+      reconcileMemberLinks(db);
       res.json({ ok: true });
     } catch (error) {
       if (!sendError(res, error)) throw error;
@@ -366,6 +372,7 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
     const body = (req.body ?? {}) as Record<string, unknown>;
     try {
       const alias = addMemberAlias(db, id, body.kind, body.value);
+      reconcileMemberLinks(db);
       res.status(201).json({ alias });
     } catch (error) {
       if (!sendError(res, error)) throw error;
@@ -380,19 +387,26 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
       return;
     }
     deleteMemberAlias(db, memberId, aliasId);
+    reconcileMemberLinks(db);
     res.json({ ok: true });
   });
 
   // --- server-account links ----------------------------------------------
   app.get(ENDPOINTS.api_access_links, (req, res) => {
-    const status = String(req.query['status'] ?? 'all');
-    const allowed = new Set(['all', 'unmatched', 'auto', 'confirmed', 'conflict', 'ignored']);
+    const requested = String(req.query['status'] ?? 'all');
+    const allowed = new Set(['all', 'unmatched', 'auto', 'confirmed', 'conflict', 'ignored', 'attention']);
+    const status = allowed.has(requested) ? requested : 'all';
+    const host = String(req.query['host'] ?? '').trim();
+    const links = listServerAccountLinks(db, {
+      status: (status === 'attention' || status === 'all' ? 'all' : status) as
+        | 'all' | 'unmatched' | 'auto' | 'confirmed' | 'conflict' | 'ignored',
+      host,
+    });
     res.json({
-      links: listServerAccountLinks(db, {
-        status: (allowed.has(status) ? status : 'all') as
-          | 'all' | 'unmatched' | 'auto' | 'confirmed' | 'conflict' | 'ignored',
-        host: String(req.query['host'] ?? ''),
-      }),
+      links: status === 'attention'
+        ? links.filter((link) => link.status === 'unmatched' || link.status === 'conflict')
+        : links,
+      counts: countServerAccountLinks(db, { host }),
     });
   });
 

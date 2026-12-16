@@ -42,6 +42,7 @@ import type { CommandResult, HostUserAccount } from '../collect/types';
 import { hostToSshConnectConfig } from '../collect/collectors';
 import { SshClient } from '../collect/ssh-client';
 import { nowIsoUtc } from '../storage/time';
+import { reconcileMemberLinks } from '../storage/members';
 import {
   appendUserUsageHistory,
   getHostUserSnapshot,
@@ -771,6 +772,14 @@ async function executeUserScan(options: RunUserScanOptions, state: ScanState): P
   };
 
   await runWithConcurrency(hosts, Math.max(1, Math.min(4, hosts.length)), worker);
+
+  // Refresh automatic member↔server-account matches from the freshly scanned
+  // snapshots so newly discovered accounts link without a manual click.
+  try {
+    reconcileMemberLinks(db);
+  } catch (error) {
+    console.error('账号自动匹配更新失败', error);
+  }
 
   return {
     hosts_total: hosts.length,

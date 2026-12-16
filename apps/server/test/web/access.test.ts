@@ -171,6 +171,39 @@ describe('member management', () => {
     ]);
   });
 
+  it('auto-matches a newly added member alias and reports status counts', async () => {
+    const { db, app, cookie } = build();
+    db.prepare(
+      `INSERT INTO host_user_snapshot (host_name, username, uid, gid, shell, collected_at)
+       VALUES ('gpu01', 'zhangsan', 1001, 1001, '/bin/bash', datetime('now'))`,
+    ).run();
+    const member = await request(app)
+      .post('/api/access/members')
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({ display_name: '张三' });
+    expect(member.status).toBe(201);
+    const alias = await request(app)
+      .post(`/api/access/members/${member.body.member.id}/aliases`)
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({ kind: 'username', value: 'zhangsan' });
+    expect(alias.status).toBe(201);
+
+    const links = await request(app).get('/api/access/links').set('Cookie', cookie);
+    expect(links.body.links).toEqual([
+      expect.objectContaining({
+        host_name: 'gpu01', username: 'zhangsan', status: 'auto', member_id: member.body.member.id,
+      }),
+    ]);
+    expect(links.body.counts).toMatchObject({ total: 1, auto: 1, unmatched: 0, conflict: 0 });
+
+    const attention = await request(app).get('/api/access/links?status=attention').set('Cookie', cookie);
+    expect(attention.body.links).toEqual([]);
+    const hostFiltered = await request(app).get('/api/access/links?host=gpu01').set('Cookie', cookie);
+    expect(hostFiltered.body.counts).toMatchObject({ total: 1, auto: 1 });
+  });
+
   it('adds server logins to an existing account and reports names owned by others', async () => {
     const { app, cookie } = build();
     const first = await request(app)
