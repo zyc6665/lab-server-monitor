@@ -5,6 +5,7 @@ import { bridge } from '../bridge';
 import { ClusterCore, Mark } from '../Brand';
 import { homeFor } from '../home';
 import { loadPreference, savePreference } from '../preferences';
+import { RegisterView } from './RegisterView';
 
 type Portal = 'member' | 'manage';
 const titles = { member: '实验室成员', manage: '管理与运维' };
@@ -32,6 +33,7 @@ export function LoginView(props: {
   onSettings: () => void;
 }): React.JSX.Element {
   const [role, setRole] = useState<Portal | null>(null);
+  const [registering, setRegistering] = useState(false);
   const [help, setHelp] = useState(false);
   const [username, setUsername] = useState('');
   const [secret, setSecret] = useState('');
@@ -90,7 +92,11 @@ export function LoginView(props: {
           <p>查看个人主机、资源和告警，请选择「实验室成员」。维护集群请选择「管理与运维」。可用功能由登录账号决定。</p>
           <p>首次连接时请核对管理员提供的证书指纹。需要开通账号或重置密码，请联系实验室管理员。</p>
           <button className="ll-go" onClick={() => setHelp(false)}><ArrowLeft size={17} />返回</button>
-        </div> : role ? <form onSubmit={submit} className="ll-form">
+        </div> : registering ? <RegisterView
+          serverUrl={props.serverUrl}
+          onBack={() => setRegistering(false)}
+          onRegistered={(name) => { setRegistering(false); choose('member'); setUsername(name); }}
+        /> : role ? <form onSubmit={submit} className="ll-form">
           <div className="ll-line">
             <SymbolIcon role={role} />
             <button type="button" className="ll-quiet" onClick={() => choose(null)}><ArrowLeft size={16} />切换身份</button>
@@ -137,6 +143,7 @@ export function LoginView(props: {
               <small>{choice === 'member' ? '查看我的服务器与资源用量' : '管理集群、告警与账号'}</small>
             </button>)}
           </div>
+          <button type="button" className="ll-quiet" onClick={() => setRegistering(true)}>没有账号？用邀请码注册</button>
           {props.reason && <p role="alert" className="ll-problem">{props.reason}</p>}
         </>}
       </div>

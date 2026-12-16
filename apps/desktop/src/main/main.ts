@@ -628,6 +628,37 @@ function registerRendererApi(): void {
     return result;
   });
 
+  ipcMain.handle('auth:register', async (event, payload: unknown) => {
+    if (!isRendererSender(event) || !session) {
+      return { ok: false, error: '桌面渲染层未初始化' };
+    }
+    const data = (payload ?? {}) as {
+      code?: unknown; username?: unknown; password?: unknown;
+      displayName?: unknown; email?: unknown; studentId?: unknown;
+    };
+    const code = typeof data.code === 'string' ? data.code.trim() : '';
+    const username = typeof data.username === 'string' ? data.username.trim() : '';
+    const password = typeof data.password === 'string' ? data.password : '';
+    const displayName = typeof data.displayName === 'string' ? data.displayName.trim() : '';
+    if (code === '' || username === '' || password === '') {
+      return { ok: false, error: '请填写邀请码、用户名和密码' };
+    }
+    if (username.length > 64 || password.length > 512) {
+      return { ok: false, error: '用户名或密码过长' };
+    }
+    const active = session;
+    const result = await active.register({
+      code,
+      username,
+      password,
+      displayName: displayName || username,
+      email: typeof data.email === 'string' ? data.email.trim() : undefined,
+      studentId: typeof data.studentId === 'string' ? data.studentId.trim() : undefined,
+    });
+    if (session !== active) return { ok: false, error: '服务器已切换，请重试' };
+    return result;
+  });
+
   ipcMain.handle('auth:logout', async (event): Promise<{ ok: boolean }> => {
     if (!isRendererSender(event) || !session) {
       return { ok: false };

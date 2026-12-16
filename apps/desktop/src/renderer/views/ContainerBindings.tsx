@@ -368,6 +368,8 @@ export function ContainerClaimsReview(props: {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
   const [decision, setDecision] = useState<ClaimDecision | null>(null);
+  const [selected, setSelected] = useState<number[]>([]);
+  const [batchBusy, setBatchBusy] = useState(false);
 
   const load = (): void => {
     setError(null);
@@ -394,24 +396,66 @@ export function ContainerClaimsReview(props: {
     }
   }
 
+  function toggle(id: number): void {
+    setSelected((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
+  }
+
+  async function runBatch(action: 'approve' | 'reject'): Promise<void> {
+    if (selected.length === 0) return;
+    if (action === 'reject' && !window.confirm(`确定批量驳回所选的 ${selected.length} 条申请？`)) return;
+    setBatchBusy(true);
+    let ok = 0;
+    const failed: string[] = [];
+    for (const id of selected) {
+      try {
+        await postJson(`/api/containers/claims/${id}/${action}`, {});
+        ok += 1;
+      } catch (cause) {
+        failed.push(`#${id}：${cause instanceof Error ? cause.message : '失败'}`);
+      }
+    }
+    setBatchBusy(false);
+    setSelected([]);
+    props.onNotice?.(`已${action === 'approve' ? '通过' : '驳回'} ${ok} 条申请${failed.length > 0 ? `，${failed.length} 条失败（${failed.slice(0, 3).join('；')}）` : ''}`);
+    if (ok === 0 && failed.length > 0) props.onError?.(`批量操作失败：${failed.slice(0, 3).join('；')}`);
+    load();
+  }
+
   if (claims === null) {
     return error
       ? <Card title="容器认领审核"><ErrorBanner message={error} onRetry={load} /></Card>
       : <Loading text="正在读取认领申请…" />;
   }
   const pending = claims.filter(claim => claim.status === 'pending');
+  const pendingIds = pending.map((claim) => claim.id);
   return (
     <Card title="容器认领审核" hint={`待审核 ${pending.length} 条 · 共 ${claims.length} 条`}
       action={<button type="button" className="btn-secondary" onClick={load}><RefreshCw size={14} /> 刷新</button>}>
       {error ? <ErrorBanner message={error} onRetry={load} /> : null}
+      {selected.length > 0 ? (
+        <div className="filter-bar" style={{ gap: 12, alignItems: 'center' }}>
+          <span className="muted">已选 {selected.length} 条待审核申请</span>
+          <button type="button" className="btn-primary" disabled={batchBusy} onClick={() => void runBatch('approve')}>批量通过</button>
+          <button type="button" className="btn-primary danger" disabled={batchBusy} onClick={() => void runBatch('reject')}>批量驳回</button>
+          <button type="button" className="btn-secondary" disabled={batchBusy} onClick={() => setSelected([])}>取消选择</button>
+        </div>
+      ) : null}
       <div className="table-scroll">
         <table className="data-table">
           <thead>
-            <tr><th>类型</th><th>成员</th><th>主机</th><th>容器</th><th>账号</th><th>原因</th><th>提交时间</th><th>状态</th><th>操作</th></tr>
+            <tr>
+              <th><input type="checkbox" aria-label="选择全部待审核"
+                checked={pendingIds.length > 0 && selected.length === pendingIds.length}
+                onChange={(event) => setSelected(event.target.checked ? pendingIds : [])} /></th>
+              <th>类型</th><th>成员</th><th>主机</th><th>容器</th><th>账号</th><th>原因</th><th>提交时间</th><th>状态</th><th>操作</th>
+            </tr>
           </thead>
           <tbody>
-            {claims.length === 0 ? <EmptyRow colSpan={9} text="没有容器认领申请" /> : claims.map(claim => (
+            {claims.length === 0 ? <EmptyRow colSpan={10} text="没有容器认领申请" /> : claims.map(claim => (
               <tr key={claim.id}>
+                <td>{claim.status === 'pending'
+                  ? <input type="checkbox" aria-label={`选择申请 ${claim.id}`} checked={selected.includes(claim.id)} onChange={() => toggle(claim.id)} />
+                  : null}</td>
                 <td>{claimKindLabel(claim.kind)}</td>
                 <td>{claim.display_name}</td>
                 <td>{claim.host}</td>

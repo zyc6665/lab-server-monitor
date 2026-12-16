@@ -17,6 +17,10 @@ export interface DesktopBridge {
   api: {
     identity(): Promise<Identity | null>;
     login(username: string, password: string, remember: boolean, serverUrl: string): Promise<LoginResult>;
+    register(payload: {
+      code: string; username: string; password: string;
+      displayName: string; email?: string; studentId?: string;
+    }): Promise<{ ok: boolean; error?: string }>;
     probe(): Promise<boolean>;
     logout(): Promise<void>;
     request(path: string, init?: { method?: string; body?: unknown }): Promise<ApiResult>;

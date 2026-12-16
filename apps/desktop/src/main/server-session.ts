@@ -243,6 +243,58 @@ export class ServerSession {
     return { ok: true, identity };
   }
 
+  /**
+   * Self-registers against the public `/api/registration` endpoint with an
+   * invite code. Does not sign the user in; the caller returns to the login form.
+   */
+  async register(input: {
+    code: string;
+    username: string;
+    password: string;
+    displayName: string;
+    email?: string;
+    studentId?: string;
+  }): Promise<{ ok: boolean; error?: string }> {
+    let response;
+    try {
+      response = await httpRequest(this.baseUrl, '/api/registration', this.jar, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json',
+        },
+        body: JSON.stringify({
+          code: input.code,
+          username: input.username,
+          password: input.password,
+          display_name: input.displayName,
+          email: input.email,
+          student_id: input.studentId,
+        }),
+        timeoutMs: 20_000,
+        trust: this.trust,
+      });
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'CERT_REJECTED') {
+        return { ok: false, error: '已取消信任服务器证书，无法连接' };
+      }
+      if (error instanceof ApiError && error.code === 'CERT_FINGERPRINT_CHANGED') {
+        return { ok: false, error: '服务器证书已变更且未获信任，已中止连接' };
+      }
+      return { ok: false, error: String(error) };
+    }
+    if (response.status === 200 || response.status === 201) {
+      return { ok: true };
+    }
+    const parsed = parseJson(response.text) as { message?: unknown; error?: unknown } | null;
+    const message = parsed && typeof parsed.message === 'string' && parsed.message
+      ? parsed.message
+      : parsed && typeof parsed.error === 'string'
+        ? parsed.error
+        : '注册失败，请稍后再试';
+    return { ok: false, error: message };
+  }
+
   /** Resolves the signed-in identity, or `null` when the cookie is missing. */
   async identity(): Promise<Identity | null> {
     let response;

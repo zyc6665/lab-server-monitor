@@ -37,6 +37,7 @@ const api = {
   identity: () => ipcRenderer.invoke('auth:identity'),
   login: (username: string, secret: string, remember: boolean, serverUrl: string) =>
     ipcRenderer.invoke('auth:login', { username, secret, remember, serverUrl }),
+  register: (payload: unknown) => ipcRenderer.invoke('auth:register', payload),
   probe: () => ipcRenderer.invoke('server:probe'),
   logout: () => ipcRenderer.invoke('auth:logout'),
   request: (requestPath: string, init?: { method?: string; body?: unknown }) =>

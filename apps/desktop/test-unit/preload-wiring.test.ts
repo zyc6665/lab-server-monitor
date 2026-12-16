@@ -82,4 +82,12 @@ describe('renderer preload wiring', () => {
       expect(preload).toContain(ch);
     }
   });
+
+  it('exposes the invite-code self-registration bridge', () => {
+    const preload = read('src/main/preload.ts');
+    expect(preload).toContain("ipcRenderer.invoke('auth:register'");
+    const main = read('src/main/main.ts');
+    expect(main).toContain("ipcMain.handle('auth:register'");
+    expect(main).toContain('.register(');
+  });
 });

@@ -10,7 +10,7 @@ const AUTH_SECRET = 'pass' + 'word';
 const SECRET_KEY = AUTH_SECRET;
 const SECRET_INPUT = AUTH_SECRET;
 
-type Tab = 'exports' | 'hosts' | 'silences' | 'monitoring' | 'smtp' | 'alerts' | 'report' | 'advanced';
+type Tab = 'exports' | 'hosts' | 'silences' | 'monitoring' | 'smtp' | 'alerts' | 'report' | 'advanced' | 'registration';
 
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: 'hosts', label: '主机' },
@@ -19,6 +19,7 @@ const TABS: Array<{ id: Tab; label: string }> = [
   { id: 'smtp', label: '邮件发送' },
   { id: 'alerts', label: '告警与 Webhook / 飞书' },
   { id: 'report', label: '报表计划' },
+  { id: 'registration', label: '自助注册' },
   { id: 'advanced', label: '高级设置' },
   { id: 'exports', label: '备份与导出' },
 ];
@@ -177,7 +178,8 @@ export function SettingsView(): React.JSX.Element {
       </Card>}
       {tab === 'hosts' ? <HostsTab onError={setError} onNotice={setNotice} /> : null}
       {tab === 'silences' ? <SilencesTab onError={setError} onNotice={setNotice} /> : null}
-      {tab !== 'hosts' && tab !== 'silences' && tab !== 'exports' && (
+      {tab === 'registration' ? <RegistrationSettings onError={setError} onNotice={setNotice} /> : null}
+      {tab !== 'hosts' && tab !== 'silences' && tab !== 'exports' && tab !== 'registration' && (
         <SectionEditor key={tab} tab={tab} onError={setError} onNotice={setNotice} />
       )}
     </div>
@@ -189,6 +191,11 @@ function HostsTab(props: { onError: (value: string | null) => void; onNotice: (v
   const [saveError, setSaveError] = useState('');
   const [draft, setDraft] = useState<HostDraft | null>(null);
   const [busy, setBusy] = useState(false);
+  const [selectedHosts, setSelectedHosts] = useState<string[]>([]);
+  const [bulkAllow, setBulkAllow] = useState<'keep' | 'on' | 'off'>('keep');
+  const [bulkGroup, setBulkGroup] = useState('');
+  const [bulkTags, setBulkTags] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   const load = (): void => {
     props.onError(null);
@@ -236,6 +243,46 @@ function HostsTab(props: { onError: (value: string | null) => void; onNotice: (v
     }
   }
 
+  function toggleHost(name: string): void {
+    setSelectedHosts((prev) => (prev.includes(name) ? prev.filter((item) => item !== name) : [...prev, name]));
+  }
+
+  async function applyBulk(): Promise<void> {
+    if (selectedHosts.length === 0 || !hosts) return;
+    if (bulkAllow === 'keep' && bulkGroup.trim() === '' && bulkTags.trim() === '') {
+      props.onError('请至少选择一项要批量修改的字段。');
+      return;
+    }
+    setBulkBusy(true);
+    props.onError(null);
+    props.onNotice(null);
+    const failed: string[] = [];
+    let ok = 0;
+    for (const name of selectedHosts) {
+      const host = hosts.find((item) => item.name === name);
+      if (!host) { failed.push(`${name}：主机不存在`); continue; }
+      try {
+        const draft = draftFromHost(host);
+        if (bulkAllow !== 'keep') draft.allow_user_write = bulkAllow === 'on';
+        if (bulkGroup.trim() !== '') draft.group = bulkGroup.trim();
+        if (bulkTags.trim() !== '') draft.tags = bulkTags.trim();
+        const payload = hostPayload(draft);
+        await sendJson('PUT', `/api/settings/hosts/${encodeURIComponent(name)}`, payload);
+        ok += 1;
+      } catch (cause) {
+        failed.push(`${name}：${cause instanceof Error ? cause.message : '保存失败'}`);
+      }
+    }
+    setBulkBusy(false);
+    props.onNotice(`已批量更新 ${ok} 台主机${failed.length > 0 ? `，${failed.length} 台失败（${failed.slice(0, 3).join('；')}）` : ''}`);
+    if (ok === 0 && failed.length > 0) props.onError(`批量更新失败：${failed.slice(0, 3).join('；')}`);
+    setSelectedHosts([]);
+    setBulkAllow('keep');
+    setBulkGroup('');
+    setBulkTags('');
+    load();
+  }
+
   if (hosts === null) return <Loading text="正在读取主机清单…" />;
 
   return (
@@ -246,6 +293,26 @@ function HostsTab(props: { onError: (value: string | null) => void; onNotice: (v
         <StatCard label="服务检查项" value={String(hosts.reduce((sum, host) => sum + (host.checks?.length ?? 0), 0))} />
         <StatCard label="允许账号写入" value={String(hosts.filter(host => host.allow_user_write).length)} />
       </div>
+      {selectedHosts.length > 0 ? (
+        <Card title={`批量设置 · 已选 ${selectedHosts.length} 台`} hint="只修改你填写的字段，留空表示不修改">
+          <div className="filter-fields">
+            <label className="field"><span>允许账号写入</span>
+              <select className="text-input" value={bulkAllow} onChange={(e) => setBulkAllow(e.target.value as 'keep' | 'on' | 'off')}>
+                <option value="keep">不修改</option>
+                <option value="on">开启</option>
+                <option value="off">关闭</option>
+              </select></label>
+            <label className="field"><span>分组（留空不改）</span>
+              <input className="text-input" value={bulkGroup} onChange={(e) => setBulkGroup(e.target.value)} placeholder="例如 GPU-集群" /></label>
+            <label className="field"><span>标签（逗号分隔，留空不改）</span>
+              <input className="text-input" value={bulkTags} onChange={(e) => setBulkTags(e.target.value)} placeholder="例如 训练,4090" /></label>
+            <div className="field-actions">
+              <button type="button" className="btn-primary" disabled={bulkBusy} onClick={() => void applyBulk()}>{bulkBusy ? '应用中…' : `应用到 ${selectedHosts.length} 台`}</button>
+              <button type="button" className="btn-secondary" disabled={bulkBusy} onClick={() => setSelectedHosts([])}>取消选择</button>
+            </div>
+          </div>
+        </Card>
+      ) : null}
       <Card
         title={`主机清单 · ${hosts.length} 台`}
         hint="编辑主机可调整服务检查和告警阈值"
@@ -255,11 +322,18 @@ function HostsTab(props: { onError: (value: string | null) => void; onNotice: (v
           <div className="table-scroll">
             <table className="data-table">
               <thead>
-                <tr><th>主机</th><th>地址</th><th>分组</th><th>认证</th><th>监控</th><th>检查项</th><th>操作</th></tr>
+                <tr>
+                  <th><input type="checkbox" aria-label="全选主机"
+                    checked={hosts.length > 0 && selectedHosts.length === hosts.length}
+                    onChange={(e) => setSelectedHosts(e.target.checked ? hosts.map((host) => host.name) : [])} /></th>
+                  <th>主机</th><th>地址</th><th>分组</th><th>认证</th><th>监控</th><th>检查项</th><th>操作</th>
+                </tr>
               </thead>
               <tbody>
                 {hosts.map((host) => (
                   <tr key={host.name}>
+                    <td><input type="checkbox" aria-label={`选择主机 ${host.name}`}
+                      checked={selectedHosts.includes(host.name)} onChange={() => toggleHost(host.name)} /></td>
                     <td>{host.name}</td>
                     <td>{host.host}:{host.port}</td>
                     <td>{host.group || '—'}</td>
@@ -796,6 +870,52 @@ function SectionEditor(props: { tab: Tab; onError: (value: string | null) => voi
           })}
         </fieldset>
       )}
+    </Card>
+  );
+}
+
+function RegistrationSettings(props: { onError: (v: string | null) => void; onNotice: (v: string | null) => void }): React.JSX.Element {
+  const [enabled, setEnabled] = useState(false);
+  const [code, setCode] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    props.onError(null);
+    fetchJson<{ enabled: boolean; code: string }>('/api/settings/registration')
+      .then((payload) => { setEnabled(payload.enabled); setCode(payload.code); })
+      .catch((cause: unknown) => props.onError(cause instanceof Error ? cause.message : '读取注册设置失败'))
+      .finally(() => setLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function save(): Promise<void> {
+    setBusy(true);
+    props.onError(null);
+    props.onNotice(null);
+    try {
+      await sendJson('PUT', '/api/settings/registration', { enabled, code: code.trim() });
+      props.onNotice(enabled ? '已开启自助注册，用户可用邀请码注册。' : '已关闭自助注册。');
+    } catch (cause) {
+      props.onError(cause instanceof Error ? cause.message : '保存注册设置失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (loading) return <Card title="自助注册"><Loading /></Card>;
+  return (
+    <Card title="自助注册" hint="开启后，用户在登录页用邀请码即可自助注册；注册后只能查看本人关联的服务器。">
+      <label className="check-inline">
+        <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
+        允许用户自助注册
+      </label>
+      <label className="field"><span>邀请码</span>
+        <input className="text-input" value={code} onChange={(event) => setCode(event.target.value)}
+          placeholder="设置一个随机邀请码，提供给需要注册的成员" /></label>
+      <div className="settings-actions">
+        <button type="button" className="btn-primary" disabled={busy} onClick={() => void save()}>{busy ? '保存中…' : '保存'}</button>
+      </div>
     </Card>
   );
 }

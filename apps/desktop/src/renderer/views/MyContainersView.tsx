@@ -55,7 +55,7 @@ export function MyContainersView(): React.JSX.Element {
   const [busy, setBusy] = useState(false);
   const [host, setHost] = useState('');
   const [linkId, setLinkId] = useState('');
-  const [selectedRef, setSelectedRef] = useState('');
+  const [selected, setSelected] = useState<string[]>([]);
 
   const load = (): void => {
     setError(null);
@@ -74,21 +74,33 @@ export function MyContainersView(): React.JSX.Element {
   const catalog = hostCatalogStatus(data, currentHost);
   const serverSupportsList = data?.available !== undefined;
 
+  function toggle(ref: string): void {
+    setSelected((prev) => (prev.includes(ref) ? prev.filter((item) => item !== ref) : [...prev, ref]));
+  }
+
   async function claim(): Promise<void> {
-    if (!currentHost || !linkId || selectedRef === '') return;
+    if (!currentHost || !linkId || selected.length === 0) return;
     setBusy(true);
     setError(null);
     setNotice(null);
-    try {
-      await sendJson('POST', '/api/my/container-claims', {
-        host: currentHost, link_id: Number(linkId), name: selectedRef, kind: 'claim',
-      });
-      setNotice('已提交容器认领申请，管理员审核通过后生效。');
-      setSelectedRef('');
-      load();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '提交认领申请失败');
-    } finally { setBusy(false); }
+    let ok = 0;
+    const failed: string[] = [];
+    for (const ref of selected) {
+      try {
+        await sendJson('POST', '/api/my/container-claims', {
+          host: currentHost, link_id: Number(linkId), name: ref, kind: 'claim',
+        });
+        ok += 1;
+      } catch (cause) {
+        const name = available.find((item) => item.container_ref === ref)?.name ?? ref;
+        failed.push(`${name}：${cause instanceof Error ? cause.message : '失败'}`);
+      }
+    }
+    setSelected([]);
+    if (ok > 0) setNotice(`已提交 ${ok} 个认领申请${failed.length > 0 ? `，${failed.length} 个未提交（${failed.slice(0, 3).join('；')}${failed.length > 3 ? '…' : ''}）` : ''}；管理员审核通过后生效。`);
+    if (ok === 0 && failed.length > 0) setError(`认领申请未提交：${failed.slice(0, 3).join('；')}`);
+    setBusy(false);
+    load();
   }
 
   async function release(item: MyContainerBinding): Promise<void> {
@@ -145,7 +157,7 @@ export function MyContainersView(): React.JSX.Element {
             {hosts.map((item) => (
               <button key={item} type="button" role="tab" aria-selected={currentHost === item}
                 className={`tab ${currentHost === item ? 'is-active' : ''}`}
-                onClick={() => { setHost(item); setLinkId(''); setSelectedRef(''); }}>
+                onClick={() => { setHost(item); setLinkId(''); setSelected([]); }}>
                 {item} <span className="tab-count">{hostContainerCount(data, item)}</span>
               </button>
             ))}
@@ -178,7 +190,7 @@ export function MyContainersView(): React.JSX.Element {
             </div>
           </Card>
 
-          <Card title="认领新容器" hint="选择本主机的服务器账号和运行中的容器">
+          <Card title="认领新容器" hint="选择本主机的服务器账号，勾选一个或多个运行中的容器">
             {accounts.length === 0 ? <p className="muted">该主机暂无有效服务器账号，无法认领容器。</p> : (
               <>
                 <div className="filter-fields">
@@ -191,29 +203,9 @@ export function MyContainersView(): React.JSX.Element {
                       ))}
                     </select>
                   </label>
-                  <label className="field">
-                    <span>运行中的容器</span>
-                    <select className="text-input" value={selectedRef} disabled={available.length === 0}
-                      onChange={(event) => setSelectedRef(event.target.value)}>
-                      <option value="">
-                        {!serverSupportsList
-                          ? '服务端暂不支持列出容器'
-                          : catalog && !catalog.fresh
-                            ? '容器清单暂不可用'
-                            : available.length === 0
-                              ? '暂无可认领的运行中容器'
-                              : '请选择容器'}
-                      </option>
-                      {available.map((item) => (
-                        <option key={`${item.host}:${item.container_ref}`} value={item.container_ref}>
-                          {item.name}（{item.container_ref}{item.on_gpu ? ' · 占用 GPU' : ''}）
-                        </option>
-                      ))}
-                    </select>
-                  </label>
                   <div className="field-actions">
-                    <button type="button" className="btn-primary" disabled={busy || !linkId || selectedRef === ''}
-                      onClick={() => void claim()}>提交认领申请</button>
+                    <button type="button" className="btn-primary" disabled={busy || !linkId || selected.length === 0}
+                      onClick={() => void claim()}>提交认领申请{selected.length > 0 ? `（${selected.length}）` : ''}</button>
                   </div>
                 </div>
                 {!serverSupportsList
@@ -222,7 +214,26 @@ export function MyContainersView(): React.JSX.Element {
                     ? <p className="muted small">该主机的容器清单暂不可用或已过期，请稍后点击「刷新」再试。</p>
                     : available.length === 0
                       ? <p className="muted small">该主机当前没有可认领的运行中容器；已归属的容器需要管理员在「容器归属」中调整。</p>
-                      : null}
+                      : (
+                        <div className="field">
+                          <span>运行中的容器（可多选）</span>
+                          <div className="muted small" style={{ margin: '2px 0 6px' }}>
+                            <button type="button" className="btn-link" onClick={() => setSelected(available.map((item) => item.container_ref))}>全选</button>
+                            <button type="button" className="btn-link" onClick={() => setSelected([])}>清空</button>
+                            <span className="cell-muted">已选 {selected.length} / {available.length}</span>
+                          </div>
+                          <div className="checklist" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 20px' }}>
+                            {available.map((item) => (
+                              <label key={`${item.host}:${item.container_ref}`} className="check-inline">
+                                <input type="checkbox" checked={selected.includes(item.container_ref)}
+                                  onChange={() => toggle(item.container_ref)} />
+                                {item.name}
+                                <span className="cell-note">{item.container_ref}{item.on_gpu ? ' · 占用 GPU' : ''}</span>
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                      )}
               </>
             )}
             <p className="muted small">认领审批只影响平台上的作业归属，不改变服务器登录、终端或容器权限。</p>
