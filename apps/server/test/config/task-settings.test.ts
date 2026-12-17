@@ -17,6 +17,8 @@ import type { AppConfig } from '../../src/config/config';
 import { openDatabase } from '../../src/storage/db';
 import { initSchema } from '../../src/storage/schema';
 import { buildTaskCatalog } from '../../src/runtime/task-catalog';
+import { buildScheduledTasks } from '../../src/runtime/wiring';
+import { saveSection } from '../../src/config/service';
 import {
   applyTaskConfig,
   nextRunsUtc,
@@ -220,16 +222,110 @@ describe('preview sanity', () => {
 });
 
 describe('task catalog schedule metadata', () => {
-  it('marks editable vs fixed schedules and keeps user-scan interval-only', () => {
+  it('marks all 14 built-in tasks as schedule_editable', () => {
     const db = memoryDb();
     const catalog = buildTaskCatalog(db, config());
+    expect(catalog.items).toHaveLength(14);
+    for (const item of catalog.items) {
+      expect(item.schedule_editable).toBe(true);
+    }
     const byName = new Map(catalog.items.map((item) => [item.name, item]));
-    // 账号扫描是固定 interval 节奏，但间隔可编辑（不再暴露成"每周/每天"选择）。
     expect(byName.get('user-scan')?.schedule.kind).toBe('interval');
-    expect(byName.get('user-scan')?.schedule_editable).toBe(true);
-    // 巡检类可编辑间隔；固定节奏的任务不可编辑。
-    expect(byName.get('collect')?.schedule_editable).toBe(true);
-    expect(byName.get('inventory')?.schedule_editable).toBe(false);
-    expect(byName.get('prune')?.schedule_editable).toBe(false);
+    expect(byName.get('storage-sample')?.schedule).toMatchObject({ kind: 'daily', hhmm: '00:00' });
+  });
+
+  it('persists and wires schedules for previously fixed interval tasks', () => {
+    const db = memoryDb();
+    const cfg = config();
+    const targets: Array<[string, number]> = [
+      ['inventory', 43_200],
+      ['account-lifecycle', 7_200],
+      ['alert-delivery-retry', 180],
+      ['alert-escalate', 300],
+      ['capacity-alert', 14_400],
+      ['prune', 10_800],
+    ];
+    for (const [name, seconds] of targets) {
+      const before = buildTaskCatalog(db, cfg);
+      applyTaskConfig(db, cfg, name, {
+        revision: before.revision,
+        schedule: { kind: 'interval', interval_seconds: seconds },
+      }, 'admin');
+    }
+
+    // Saving legacy monitoring settings must not wipe custom task_schedules.
+    saveSection(db, 'monitoring', { concurrency: 6 });
+
+    const after = buildTaskCatalog(db, cfg);
+    const byName = new Map(after.items.map((item) => [item.name, item]));
+    const scheduled = buildScheduledTasks({ db, config: cfg });
+    const liveByName = new Map(scheduled.map((task) => [task.name, task]));
+
+    for (const [name, seconds] of targets) {
+      expect(byName.get(name)?.schedule.interval_seconds).toBe(seconds);
+      expect(liveByName.get(name)?.intervalSeconds).toBe(seconds);
+    }
+  });
+
+  it('persists and wires storage-sample daily schedule', () => {
+    const db = memoryDb();
+    const cfg = config();
+    const before = buildTaskCatalog(db, cfg);
+    applyTaskConfig(db, cfg, 'storage-sample', {
+      revision: before.revision,
+      schedule: { kind: 'daily', hhmm: '03:15' },
+    }, 'admin');
+
+    const after = buildTaskCatalog(db, cfg);
+    const item = after.items.find((entry) => entry.name === 'storage-sample');
+    expect(item?.schedule).toMatchObject({ kind: 'daily', hhmm: '03:15', label: '每天 03:15' });
+
+    const scheduled = buildScheduledTasks({ db, config: cfg });
+    const live = scheduled.find((task) => task.name === 'storage-sample');
+    expect(live?.calendar).toEqual({ kind: 'daily', hhmm: '03:15' });
+  });
+
+  it('persists and wires backup daily, weekly and off schedules without corrupting backup_schedule', () => {
+    const db = memoryDb();
+    const cfg = config();
+
+    // 1. Enable weekly backup on Sunday (weekday=6) at 03:30.
+    const rev1 = buildTaskCatalog(db, cfg).revision;
+    applyTaskConfig(db, cfg, 'backup', {
+      revision: rev1,
+      enabled: true,
+      schedule: { kind: 'weekly', weekday: 6, hhmm: '03:30' },
+      parameters: { backup_keep: 14 },
+    }, 'admin');
+    const afterWeekly = buildTaskCatalog(db, cfg).items.find((entry) => entry.name === 'backup');
+    expect(afterWeekly?.enabled).toBe(true);
+    expect(afterWeekly?.schedule).toMatchObject({ kind: 'weekly', weekday: 6, hhmm: '03:30', label: '每周日 03:30' });
+    const liveWeekly = buildScheduledTasks({ db, config: cfg }).find((task) => task.name === 'backup');
+    expect(liveWeekly?.calendar).toEqual({ kind: 'weekly', weekday: 6, hhmm: '03:30' });
+
+    // 2. Switch to daily at 01:45.
+    const rev2 = buildTaskCatalog(db, cfg).revision;
+    applyTaskConfig(db, cfg, 'backup', {
+      revision: rev2,
+      enabled: true,
+      schedule: { kind: 'daily', hhmm: '01:45' },
+    }, 'admin');
+    const afterDaily = buildTaskCatalog(db, cfg).items.find((entry) => entry.name === 'backup');
+    expect(afterDaily?.schedule).toMatchObject({ kind: 'daily', hhmm: '01:45', label: '每天 01:45' });
+    const liveDaily = buildScheduledTasks({ db, config: cfg }).find((task) => task.name === 'backup');
+    expect(liveDaily?.calendar).toEqual({ kind: 'daily', hhmm: '01:45' });
+
+    // 3. Disable backup -> backup_schedule becomes 'off', task omitted from scheduler, saved time retained.
+    const rev3 = buildTaskCatalog(db, cfg).revision;
+    applyTaskConfig(db, cfg, 'backup', {
+      revision: rev3,
+      enabled: false,
+      schedule: { kind: 'off' },
+    }, 'admin');
+    const afterOff = buildTaskCatalog(db, cfg).items.find((entry) => entry.name === 'backup');
+    expect(afterOff?.enabled).toBe(false);
+    expect(afterOff?.schedule).toMatchObject({ kind: 'off', hhmm: '01:45', weekday: 6 });
+    expect((loadAppSettings(db)['monitoring'] as Record<string, unknown>)['backup_schedule']).toBe('off');
+    expect(buildScheduledTasks({ db, config: cfg }).some((task) => task.name === 'backup')).toBe(false);
   });
 });

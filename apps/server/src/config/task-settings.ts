@@ -428,6 +428,18 @@ function beforeRevision(db: SqliteDatabase, config: AppConfig): string {
 
 /** 把 enabled 写回任务所属分区的对应 enabled 字段。 */
 function applyToggle(db: SqliteDatabase, item: TaskCatalogItem, enabled: boolean, changedBy: string): void {
+  if (item.name === 'backup') {
+    const stored = loadAppSettings(db)['monitoring'] ?? {};
+    const payload = structuredClone(stored);
+    const current = typeof payload['backup_schedule'] === 'string' ? payload['backup_schedule'] : 'off';
+    const next = enabled ? (current === 'daily' || current === 'weekly' ? current : 'daily') : 'off';
+    if (next !== current) {
+      applyAtPath(payload, ['backup_schedule'], next);
+      saveAppSettings(db, 'monitoring', payload);
+      recordConfigHistory(db, { section: `tasks:${item.name}`, changedKeys: ['backup_schedule'], changedBy });
+    }
+    return;
+  }
   const enabledField = item.parameters.find((p) => p.key === 'enabled');
   if (enabledField) {
     const stored = loadAppSettings(db)[enabledField.section] ?? {};
@@ -458,14 +470,12 @@ function toggleFieldFor(item: TaskCatalogItem): { section: string; path: string[
     'daily-report': { section: 'report', path: ['daily_enabled'] },
     'weekly-report': { section: 'report', path: ['weekly', 'enabled'] },
     'monthly-report': { section: 'report', path: ['monthly', 'enabled'] },
-    'backup': { section: 'monitoring', path: ['backup_schedule'] },
   };
   return map[item.name] ?? null;
 }
 
 /**
- * 任务调度变更 → settings 权威字段落点。节奏固定（不可编辑）的任务在此没有
- * 条目，保存时若提交了 schedule 会照常校验但只保留标准化结果，不落盘。
+ * 任务调度变更 → settings 权威字段或 `task_schedules` 覆盖落点。
  */
 interface SchedulePath {
   section: string;
@@ -475,7 +485,7 @@ interface SchedulePath {
   weekday_path?: string[];
   /** monthly 的日字段路径。 */
   day_path?: string[];
-  /** off/切换类任务的额外处理（backup_schedule 是枚举）。 */
+  /** off/切换类任务的额外处理。 */
   off_value?: string;
 }
 
@@ -483,17 +493,48 @@ const SCHEDULE_PATHS: Record<string, SchedulePath> = {
   collect: { section: 'monitoring', kind: 'interval', path: ['poll_interval_seconds'] },
   'disk-poll': { section: 'monitoring', kind: 'interval', path: ['disk_poll_interval_seconds'] },
   'user-scan': { section: 'user_monitoring', kind: 'interval', path: ['scan_interval_seconds'] },
+  inventory: { section: 'task_schedules', kind: 'interval', path: ['inventory', 'interval_seconds'] },
+  'account-lifecycle': { section: 'task_schedules', kind: 'interval', path: ['account-lifecycle', 'interval_seconds'] },
+  'alert-delivery-retry': { section: 'task_schedules', kind: 'interval', path: ['alert-delivery-retry', 'interval_seconds'] },
+  'alert-escalate': { section: 'task_schedules', kind: 'interval', path: ['alert-escalate', 'interval_seconds'] },
+  'capacity-alert': { section: 'task_schedules', kind: 'interval', path: ['capacity-alert', 'interval_seconds'] },
   'daily-report': { section: 'report', kind: 'daily', path: ['daily_time'] },
   'weekly-report': { section: 'report', kind: 'weekly', path: ['weekly', 'time'], weekday_path: ['weekly', 'weekday'] },
   'monthly-report': { section: 'report', kind: 'monthly', path: ['monthly', 'time'], day_path: ['monthly', 'day_of_month'] },
-  backup: { section: 'monitoring', kind: 'interval', path: ['backup_schedule'], off_value: 'off' },
+  prune: { section: 'task_schedules', kind: 'interval', path: ['prune', 'interval_seconds'] },
+  'storage-sample': { section: 'task_schedules', kind: 'daily', path: ['storage-sample', 'hhmm'] },
 };
 
-/** 保存调度变更：把标准化结果写回权威字段（无落点的任务跳过）。 */
+/** 保存调度变更：把标准化结果写回权威字段或 `task_schedules` 覆盖。 */
 function applySchedule(
   name: string,
   normalized: NormalizedSchedule,
 ): Array<{ section: string; path: string[]; value: unknown }> {
+  if (name === 'backup') {
+    const writes: Array<{ section: string; path: string[]; value: unknown }> = [];
+    if (normalized.kind === 'off') {
+      writes.push({ section: 'monitoring', path: ['backup_schedule'], value: 'off' });
+      return writes;
+    }
+    if (normalized.kind === 'daily') {
+      writes.push({ section: 'monitoring', path: ['backup_schedule'], value: 'daily' });
+      if (normalized.hhmm) {
+        writes.push({ section: 'task_schedules', path: ['backup', 'hhmm'], value: normalized.hhmm });
+      }
+      return writes;
+    }
+    if (normalized.kind === 'weekly') {
+      writes.push({ section: 'monitoring', path: ['backup_schedule'], value: 'weekly' });
+      if (normalized.hhmm) {
+        writes.push({ section: 'task_schedules', path: ['backup', 'hhmm'], value: normalized.hhmm });
+      }
+      if (normalized.weekday !== undefined) {
+        writes.push({ section: 'task_schedules', path: ['backup', 'weekday'], value: normalized.weekday });
+      }
+      return writes;
+    }
+    return writes;
+  }
   const target = SCHEDULE_PATHS[name];
   if (!target) return [];
   const writes: Array<{ section: string; path: string[]; value: unknown }> = [];

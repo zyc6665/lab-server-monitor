@@ -166,6 +166,7 @@ function inertDeps(overrides: Partial<SchedulerWiringDeps> = {}): SchedulerWirin
     evaluateDisk: () => [],
     pruneDisk: () => ({}),
     diskAlertEngine: { process: async () => [], resolve_missing: () => undefined },
+    inventoryCollect: async () => 0,
     runUserScan: async () => ({
       hosts_total: 0,
       hosts_done: 0,

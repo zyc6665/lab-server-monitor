@@ -377,10 +377,14 @@ export function deleteMember(db: SqliteDatabase, id: number): void {
 /** Login names and username aliases that may be used as Linux account names. */
 export function listMemberUsernames(db: SqliteDatabase, memberId: number): string[] {
   const names: string[] = [];
-  const login = db.prepare('SELECT username FROM web_users WHERE member_id = ?').get(memberId) as
-    | { username?: string }
+  const login = db.prepare('SELECT username, self_registered FROM web_users WHERE member_id = ?').get(memberId) as
+    | { username?: string; self_registered?: number }
     | undefined;
-  if (login?.username) names.push(String(login.username));
+  // Self-registered logins are not automatic server-account match keys; they
+  // only appear once explicitly approved into `member_aliases` by an admin.
+  if (login?.username && Number(login.self_registered ?? 0) === 0) {
+    names.push(String(login.username));
+  }
   const aliases = db.prepare(
     "SELECT value FROM member_aliases WHERE member_id = ? AND kind = 'username' ORDER BY id",
   ).all(memberId) as Array<{ value?: string }>;
@@ -480,6 +484,98 @@ export function addUsernameAliases(
     if (!owner) insert.run(memberId, name, normalized, at);
   }
   return { usernames: listMemberUsernames(db, memberId), conflicts };
+}
+
+export interface SyncAliasesResult {
+  usernames: string[];
+  conflicts: string[];
+  removed: string[];
+}
+
+/**
+ * Replaces a member's `username` aliases with exactly the names from an
+ * account edit form: new aliases are added, aliases omitted from the form are
+ * removed, and names owned by another member or login are reported as conflicts
+ * without being written.
+ *
+ * The member's own platform login stays in `web_users` even if it is removed
+ * here; for self-registered logins it is never written as an alias so it can
+ * never become an auto-link key (schema-v21 security invariant).
+ */
+export function syncUsernameAliases(
+  db: SqliteDatabase,
+  memberId: number,
+  values: unknown,
+): SyncAliasesResult {
+  if (!getMember(db, memberId)) throw new MembersError('not_found', '成员不存在');
+  const names = parseUsernameList(values);
+  const conflicts: string[] = [];
+  const removed: string[] = [];
+  const at = nowIsoUtc();
+  const tx = db.transaction(() => {
+    const logins = db.prepare(
+      'SELECT username, self_registered FROM web_users WHERE member_id = ?',
+    ).all(memberId) as Array<{ username?: string; self_registered?: number }>;
+    // Admin-created logins are already automatic match keys; self-registered
+    // logins are NOT, so an admin explicitly typing the same name here must
+    // still be able to write it into `member_aliases`.
+    const autoLoginNames = new Set(
+      logins.filter((row) => Number(row.self_registered ?? 0) === 0)
+        .map((row) => normalizeMemberKey(String(row.username ?? ''))),
+    );
+    const existingRows = db.prepare(
+      "SELECT id, value, normalized FROM member_aliases WHERE member_id = ? AND kind = 'username' ORDER BY id",
+    ).all(memberId) as Array<{ id: number; value: string; normalized: string }>;
+    const existing = new Set(existingRows.map((row) => String(row.normalized)));
+    const keepExisting = new Set<string>();
+    const accepted: string[] = [];
+    for (const name of names) {
+      const normalized = normalizeMemberKey(name);
+      if (autoLoginNames.has(normalized)) {
+        // Admin-created login is already an automatic match key; keep an
+        // existing alias row if present, without inserting a redundant one.
+        if (existing.has(normalized)) keepExisting.add(normalized);
+        continue;
+      }
+      const aliasOwner = db.prepare(
+        "SELECT member_id FROM member_aliases WHERE kind = 'username' AND normalized = ?",
+      ).get(normalized) as { member_id?: number } | undefined;
+      if (aliasOwner && Number(aliasOwner.member_id) !== memberId) {
+        conflicts.push(name);
+        continue;
+      }
+      const loginOwner = db.prepare(
+        'SELECT member_id FROM web_users WHERE lower(username) = ?',
+      ).get(normalized) as { member_id?: number | null } | undefined;
+      if (loginOwner && Number(loginOwner.member_id) !== memberId) {
+        conflicts.push(name);
+        continue;
+      }
+      accepted.push(name);
+    }
+    const keep = new Set([...keepExisting, ...accepted.map((name) => normalizeMemberKey(name))]);
+    const remove = db.prepare('DELETE FROM member_aliases WHERE id = ?');
+    for (const row of existingRows) {
+      if (!keep.has(String(row.normalized))) {
+        remove.run(row.id);
+        removed.push(String(row.value));
+      }
+    }
+    const insert = db.prepare(
+      `INSERT OR IGNORE INTO member_aliases (member_id, kind, value, normalized, created_at)
+       VALUES (?, 'username', ?, ?, ?)`,
+    );
+    for (const name of accepted) {
+      const normalized = normalizeMemberKey(name);
+      if (!existing.has(normalized)) insert.run(memberId, name, normalized, at);
+    }
+  });
+  tx();
+  return {
+    usernames: listMemberUsernames(db, memberId),
+    conflicts: Array.from(new Set(conflicts)),
+    removed,
+  };
 }
 
 export interface ListLinksOptions {

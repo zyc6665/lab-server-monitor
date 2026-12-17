@@ -68,8 +68,13 @@ export function listStorageSamples(db: SqliteDatabase, days = 90): StorageSample
 }
 
 /** Delete samples older than the retention window; returns rows deleted. */
-export function pruneStorageSamples(db: SqliteDatabase, now: Date = new Date()): number {
-  const cutoff = new Date(now.getTime() - RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+export function pruneStorageSamples(
+  db: SqliteDatabase,
+  now: Date = new Date(),
+  retentionDays: number = RETENTION_DAYS,
+): number {
+  const days = Number.isFinite(retentionDays) && retentionDays >= 1 ? Math.floor(retentionDays) : RETENTION_DAYS;
+  const cutoff = new Date(now.getTime() - days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
   try {
     const info = db.prepare('DELETE FROM storage_samples WHERE day < ?').run(cutoff);
     return info.changes;

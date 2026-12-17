@@ -75,7 +75,7 @@ export interface TasksRouteDeps {
    * rebuild and {@link Scheduler.replaceTasks} with the new cadence. Absent in
    * tests and when no runtime scheduler is live.
    */
-  onConfigApplied?: (name: string) => void;
+  onConfigApplied?: (name: string) => void | Promise<void>;
 }
 
 /** One row of `GET /api/system/tasks`. */
@@ -214,13 +214,13 @@ export function registerTasksRoutes(app: Express, deps: TasksRouteDeps): void {
   // Save: versioned, atomic, audited.
   app.put(
     routePath(ENDPOINTS.api_system_task_config),
-    wrap((req, res) => {
+    wrap(async (req, res) => {
       const name = String(req.params.name ?? '');
       const input = (req.body ?? {}) as TaskConfigInput;
       try {
         const changedBy = requestUsername(req) ?? 'admin';
         const result = applyTaskConfig(deps.db, deps.config ?? ({} as AppConfig), name, input, changedBy);
-        deps.onConfigApplied?.(name);
+        await deps.onConfigApplied?.(name);
         res.json(result);
       } catch (err) {
         handleTaskConfigError(res, err);

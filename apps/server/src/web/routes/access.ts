@@ -25,6 +25,7 @@ import {
   parseUsernameList,
   reconcileMemberLinks,
   setAccountLinkManualState,
+  syncUsernameAliases,
   updateMember,
 } from '../../storage/members';
 import {
@@ -222,7 +223,10 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
         if (memberId !== null) {
           if (body.display_name !== undefined) updateMember(db, memberId, { displayName: body.display_name });
           const names = body.server_usernames ?? body.server_username;
-          if (names !== undefined) conflicts.push(...addUsernameAliases(db, memberId, names).conflicts);
+          if (names !== undefined) {
+            const synced = syncUsernameAliases(db, memberId, names);
+            conflicts.push(...synced.conflicts);
+          }
         }
         reconcileMemberLinks(db);
         return {

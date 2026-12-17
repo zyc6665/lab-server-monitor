@@ -22,14 +22,18 @@ afterEach(cleanupStorageTests);
 
 const ADMIN_PW = 'correcthorse';
 
-function memberApp(fresh: FreshDb): { app: Express; cookie: string; memberId: number } {
+function memberApp(
+  fresh: FreshDb,
+  servers: Array<{ name: string; host: string }> = [],
+): { app: Express; cookie: string; memberId: number } {
   setAdminPassword(fresh.db, { newPassword: ADMIN_PW, username: 'admin' });
+  const config = { servers } as never;
   const app = createWebApp({
     db: fresh.db,
-    config: { servers: [] } as never,
+    config,
     mountStatic: false,
     registerRoutes: (instance) => {
-      registerPagesRoutes(instance, { db: fresh.db, config: { servers: [] } as never, appVersion: 'test' });
+      registerPagesRoutes(instance, { db: fresh.db, config, appVersion: 'test' });
     },
   });
   const member = createMember(fresh.db, { displayName: '张三', email: 'zhangs@example.test' });
@@ -78,6 +82,7 @@ describe('member binding requests', () => {
     expect(links.status).toBe(200);
     expect(links.body.platform.username).toBe('zhangsan');
     expect(links.body.server).toEqual([]);
+    expect(links.body.available_hosts).toEqual([]);
 
     const created = await request(app)
       .post('/api/my/link-requests')
@@ -122,6 +127,26 @@ describe('member binding requests', () => {
 
     const links = await request(member.app).get('/api/my/links').set('Cookie', member.cookie);
     expect(links.body.server.map((row: { username: string }) => row.username)).toContain('zhangs');
+    const alias = fresh.db.prepare(
+      "SELECT value FROM member_aliases WHERE member_id = ? AND kind = 'username'",
+    ).get(member.memberId) as { value: string } | undefined;
+    expect(alias?.value).toBe('zhangs');
+    const members = await request(admin.app).get('/api/access/members').set('Cookie', admin.cookie);
+    expect(members.body.members.find((row: { id: number }) => row.id === member.memberId).usernames).toContain('zhangs');
+  });
+
+  it('lists configured host names for binding requests without exposing addresses', async () => {
+    const fresh = freshDb();
+    const member = memberApp(fresh, [
+      { name: 'gpu02', host: '10.0.0.22' },
+      { name: 'gpu01', host: '10.0.0.11' },
+      { name: 'gpu02', host: '10.0.0.23' },
+    ]);
+    const links = await request(member.app).get('/api/my/links').set('Cookie', member.cookie);
+    expect(links.status).toBe(200);
+    expect(links.body.available_hosts).toEqual(['gpu01', 'gpu02']);
+    expect(links.body.server).toEqual([]);
+    expect(JSON.stringify(links.body)).not.toContain('10.0.0.');
   });
 
   it('lets an admin reject a request', async () => {

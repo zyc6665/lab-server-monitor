@@ -7,10 +7,12 @@ import {
   getMemberAccountMap,
   linkAccountToMember,
   listMembers,
+  listMemberUsernames,
   listServerAccountLinks,
   MembersError,
   reconcileMemberLinks,
   setAccountLinkManualState,
+  syncUsernameAliases,
   updateMember,
 } from '../../src/storage/members';
 import { saveHostUserSnapshot } from '../../src/storage/users';
@@ -153,6 +155,62 @@ describe('laboratory members', () => {
     updateMember(db, member.id, { status: 'active' });
     expect(getWebUser(db, user.id)?.disabled).toBe(1);
     expect(getMemberAccountMap(db, member.id).size).toBe(0);
+  });
+
+  it('syncs username aliases on edit: adds new names, removes deleted ones and reports conflicts', () => {
+    const { db } = freshDb();
+    const member = createMember(db, { displayName: '张三' });
+    const other = createMember(db, { displayName: '李四' });
+    createWebUser(db, {
+      username: 'zhangsan',
+      password: 'password123',
+      role: 'viewer',
+      memberId: member.id,
+    });
+    createWebUser(db, {
+      username: 'lisi',
+      password: 'password123',
+      role: 'viewer',
+      memberId: other.id,
+    });
+    const first = syncUsernameAliases(db, member.id, ['zhangs', 'zsan']);
+    expect(first.conflicts).toEqual([]);
+    expect(first.usernames).toEqual(['zhangsan', 'zhangs', 'zsan']);
+
+    const second = syncUsernameAliases(db, member.id, ['zsan', 'lisi', 'wangwu']);
+    expect(second.conflicts).toEqual(['lisi']);
+    expect(second.removed).toEqual(['zhangs']);
+    expect(second.usernames).toEqual(['zhangsan', 'zsan', 'wangwu']);
+    const rows = db.prepare(
+      "SELECT value FROM member_aliases WHERE member_id = ? AND kind = 'username' ORDER BY value",
+    ).all(member.id) as Array<{ value: string }>;
+    expect(rows.map((row) => row.value)).toEqual(['wangwu', 'zsan']);
+  });
+
+  it('hides self-registered login until an admin explicitly authorizes it via syncUsernameAliases', () => {
+    const { db } = freshDb();
+    const member = createMember(db, { displayName: '新人' });
+    createWebUser(db, {
+      username: 'fuyp',
+      password: 'password123',
+      role: 'viewer',
+      memberId: member.id,
+      selfRegistered: true,
+    });
+    saveHostUserSnapshot(db, 'gpu01', [{ username: 'fuyp', uid: 2000, gid: 2000, shell: '/bin/bash' }]);
+
+    // Before admin authorization: login is not listed as a server username and never auto-links.
+    expect(listMemberUsernames(db, member.id)).toEqual([]);
+    reconcileMemberLinks(db);
+    expect(listServerAccountLinks(db, { host: 'gpu01' }).find((row) => row.username === 'fuyp'))
+      .toMatchObject({ status: 'unmatched', member_id: null });
+
+    // Once an admin explicitly saves 'fuyp' in server_usernames, it IS recorded and matched.
+    const synced = syncUsernameAliases(db, member.id, ['fuyp']);
+    expect(synced.usernames).toEqual(['fuyp']);
+    reconcileMemberLinks(db);
+    expect(listServerAccountLinks(db, { host: 'gpu01' }).find((row) => row.username === 'fuyp'))
+      .toMatchObject({ status: 'auto', member_id: member.id });
   });
 
 });

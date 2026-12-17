@@ -34,6 +34,7 @@ import { mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AppConfig, HostConfig } from '../config/config';
 import { loadEffectiveSettings, type Settings } from '../config/service';
+import { loadAppSettings } from '../storage/settings';
 import {
   collectAllHosts as defaultCollectAllHosts,
   hostToSshConnectConfig,
@@ -1375,7 +1376,27 @@ async function defaultCapacityForecasts(
   return buildCapacityForecasts(db, config.servers ?? [], { tz, now, days: 30 });
 }
 
-/** `capacity-alert` — every six hours, warn before disks/memory fill up. */
+function readTaskSchedule(db: SqliteDatabase, taskName: string): Record<string, unknown> {
+  const all = asSection(loadAppSettings(db)['task_schedules']);
+  return asSection(all[taskName]);
+}
+
+function readTaskInterval(db: SqliteDatabase, taskName: string, fallback: number): number {
+  const value = readNumber(readTaskSchedule(db, taskName), 'interval_seconds');
+  return value !== undefined && value >= 60 ? Math.round(value) : fallback;
+}
+
+function readTaskHhmm(db: SqliteDatabase, taskName: string, fallback: string): string {
+  const value = readString(readTaskSchedule(db, taskName), 'hhmm', '').trim();
+  return value !== '' ? value : fallback;
+}
+
+function readTaskWeekday(db: SqliteDatabase, taskName: string, fallback: number): number {
+  const value = readNumber(readTaskSchedule(db, taskName), 'weekday');
+  return value !== undefined && Number.isInteger(value) && value >= 0 && value <= 6 ? value : fallback;
+}
+
+/** `capacity-alert` — warn before disks/memory fill up (default every six hours). */
 function buildCapacityAlertTask(
   db: SqliteDatabase,
   config: AppConfig,
@@ -1388,7 +1409,7 @@ function buildCapacityAlertTask(
   const engine = deps.alertEngine;
   return {
     name: 'capacity-alert',
-    intervalSeconds: 21_600,
+    intervalSeconds: readTaskInterval(db, 'capacity-alert', 21_600),
     run: async () => {
       if (engine === undefined || engine === null) {
         return 'skipped: no alert engine';
@@ -1416,7 +1437,7 @@ function buildCapacityAlertTask(
   };
 }
 
-/** `alert-escalate` — every minute, notify alerts that missed their SLA. */
+/** `alert-escalate` — notify alerts that missed their SLA (default every minute). */
 function buildAlertEscalateTask(
   db: SqliteDatabase,
   settings: Settings,
@@ -1428,7 +1449,7 @@ function buildAlertEscalateTask(
   const escalate = deps.escalateAlerts ?? defaultEscalateAlerts;
   return {
     name: 'alert-escalate',
-    intervalSeconds: 60,
+    intervalSeconds: readTaskInterval(db, 'alert-escalate', 60),
     run: async () => {
       if (!enabled) {
         return 'skipped: escalation disabled';
@@ -1448,7 +1469,7 @@ function buildAlertDeliveryRetryTask(
   const retry = deps.runDeliveryRetries ?? defaultRunDeliveryRetries;
   return {
     name: 'alert-delivery-retry',
-    intervalSeconds: 60,
+    intervalSeconds: readTaskInterval(db, 'alert-delivery-retry', 60),
     background: true,
     run: async () => {
       const result = await retry(db, settings, clock());
@@ -1460,17 +1481,24 @@ function buildAlertDeliveryRetryTask(
   };
 }
 
-function buildStorageSampleTask(db: SqliteDatabase, config: AppConfig, deps: SchedulerWiringDeps): ScheduledTask {
+function buildStorageSampleTask(
+  db: SqliteDatabase,
+  config: AppConfig,
+  settings: Settings,
+  deps: SchedulerWiringDeps,
+): ScheduledTask {
+  const monitoring = section(settings, 'monitoring');
+  const retentionDays = readNumber(monitoring, 'storage_sample_retention_days') ?? 180;
   return {
     name: 'storage-sample',
-    intervalSeconds: 86400,
+    calendar: { kind: 'daily', hhmm: readTaskHhmm(db, 'storage-sample', '00:00') },
     run: () => {
       const now = deps.now ? deps.now() : new Date();
       const size = deps.directorySize ?? defaultDirectorySize;
       const dataDir = config.dataDir ?? '';
       const dataDirBytes = dataDir ? size(dataDir) : 0;
       recordStorageSample(db, { dbBytes: fileSize(config.dbPath ?? db.name), dataDirBytes, now });
-      pruneStorageSamples(db, now);
+      pruneStorageSamples(db, now, retentionDays);
       return `storage sample day=${now.toISOString().slice(0, 10)} db=${fileSize(config.dbPath ?? db.name)} data=${dataDirBytes}`;
     },
   };
@@ -1484,9 +1512,11 @@ function buildBackupTask(
   schedule: 'daily' | 'weekly',
   keep: number,
 ): ScheduledTask {
+  const hhmm = readTaskHhmm(db, 'backup', '02:00');
+  const weekday = readTaskWeekday(db, 'backup', 6);
   return {
     name: 'backup',
-    intervalSeconds: schedule === 'weekly' ? 604800 : 86400,
+    calendar: schedule === 'weekly' ? { kind: 'weekly', hhmm, weekday } : { kind: 'daily', hhmm },
     run: async () => {
       const now = deps.now ? deps.now() : new Date();
       const dir = join(config.dataDir ?? '.', 'backups');
@@ -1522,8 +1552,8 @@ function buildPruneTask(
   const cleanup = deps.cleanupLogs ?? defaultCleanupLogs;
   return {
     name: 'prune',
-    // Hourly, matching the oracle `retention_cleanup` cadence (`app.py:1132`).
-    intervalSeconds: 3600,
+    // Default hourly, matching the oracle `retention_cleanup` cadence (`app.py:1132`).
+    intervalSeconds: readTaskInterval(db, 'prune', 3600),
     run: () => {
       const now = deps.now ? deps.now() : new Date();
       const counts = prune(db, buildRetentionConfig(settings), { now });
@@ -1586,7 +1616,7 @@ function buildInventoryTask(
   const clock = deps.now ?? (() => new Date());
   return {
     name: 'inventory',
-    intervalSeconds: 21_600,
+    intervalSeconds: readTaskInterval(db, 'inventory', 21_600),
     run: async () => {
       const now = clock();
       const saved = await collect(db, config, settings, now);
@@ -1679,7 +1709,7 @@ function buildAccountLifecycleTask(
   const noticeDays = readNumber(policy, 'notice_days') ?? 7;
   return {
     name: 'account-lifecycle',
-    intervalSeconds: 3_600,
+    intervalSeconds: readTaskInterval(db, 'account-lifecycle', 3_600),
     run: async () => {
       const {
         expirePlatformAccounts,
@@ -1772,7 +1802,7 @@ export function buildScheduledTasks(options: BuildScheduledTasksOptions): Schedu
     tasks.push(buildInventoryTask(db, config, settings, deps));
   }
   tasks.push(buildPruneTask(db, config, settings, deps));
-  tasks.push(buildStorageSampleTask(db, config, deps));
+  tasks.push(buildStorageSampleTask(db, config, settings, deps));
 
   const backupSchedule = readString(settings['monitoring'] as Settings[string], 'backup_schedule', 'off');
   if (backupSchedule === 'daily' || backupSchedule === 'weekly') {

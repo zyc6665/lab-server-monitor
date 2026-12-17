@@ -11,6 +11,7 @@
  */
 import type { AppConfig } from '../config/config';
 import { loadEffectiveSettings, type Settings } from '../config/service';
+import { loadAppSettings } from '../storage/settings';
 import { getSecret } from '../storage/secrets';
 import { SECRET_SMTP_PASSWORD, SECRET_WEBHOOK_URL } from '../config/secrets';
 import { createHash } from 'node:crypto';
@@ -134,9 +135,20 @@ function webhookReady(db: SqliteDatabase): boolean {
 /** 一周中的中文名（周一=0，与 schedule-time 一致）。 */
 const WEEKDAY_LABELS = ['一', '二', '三', '四', '五', '六', '日'] as const;
 
+/** 读取 `task_schedules` 中某任务的调度覆盖对象。 */
+function taskScheduleOverride(rawSettings: Record<string, Record<string, unknown>>, name: string): Record<string, unknown> {
+  const all = rawSettings['task_schedules'];
+  if (!all || typeof all !== 'object' || Array.isArray(all)) return {};
+  const entry = (all as Record<string, unknown>)[name];
+  return entry && typeof entry === 'object' && !Array.isArray(entry)
+    ? (entry as Record<string, unknown>)
+    : {};
+}
+
 /** 秒数 → 中文节奏。 */
 function intervalLabel(seconds: number | undefined): string {
   const value = seconds ?? 600;
+  if (value % 86400 === 0 && value >= 86400) return `每 ${value / 86400} 天`;
   if (value % 3600 === 0) return `每 ${value / 3600} 小时`;
   if (value % 60 === 0) return `每 ${value / 60} 分钟`;
   return `每 ${value} 秒`;
@@ -149,6 +161,7 @@ function intervalLabel(seconds: number | undefined): string {
  */
 export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCatalogResponse {
   const settings = loadEffectiveSettings(db);
+  const rawSettings = loadAppSettings(db);
   const monitoring = settings.monitoring as Record<string, unknown>;
   const alerts = settings.alerts as Record<string, unknown>;
   const report = settings.report as Record<string, unknown>;
@@ -156,6 +169,16 @@ export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCat
   const diskHealth = settings.disk_health as Record<string, unknown>;
   const tz = asString(monitoring['timezone'], 'UTC');
   const hosts = hostNames(config);
+  const scheduleInterval = (taskName: string, fallback: number): number => {
+    const val = asNumber(taskScheduleOverride(rawSettings, taskName)['interval_seconds']);
+    return val !== undefined && val >= 60 ? Math.round(val) : fallback;
+  };
+  const scheduleHhmm = (taskName: string, fallback: string): string =>
+    asString(taskScheduleOverride(rawSettings, taskName)['hhmm'], fallback);
+  const scheduleWeekday = (taskName: string, fallback: number): number => {
+    const val = asNumber(taskScheduleOverride(rawSettings, taskName)['weekday']);
+    return val !== undefined && Number.isInteger(val) && val >= 0 && val <= 6 ? val : fallback;
+  };
 
   const items: TaskCatalogItem[] = [];
 
@@ -177,7 +200,6 @@ export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCat
     parameters: [
       num('concurrency', '并发数', asNumber(monitoring['concurrency']) ?? 4, 4, { section: 'monitoring', path: ['concurrency'], min: 1, max: 32, unit: '个', hint: '同时采集的主机数' }),
       num('stage_retries', '阶段重试', asNumber(monitoring['stage_retries']) ?? 0, 0, { section: 'monitoring', path: ['stage_retries'], min: 0, max: 3, unit: '次' }),
-      sel('hosts', '目标主机', hosts, hosts, { section: 'monitoring', path: ['hosts'], type: 'multiselect', hint: '留空表示全部配置主机' }),
     ],
   });
 
@@ -199,7 +221,6 @@ export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCat
     parameters: [
       bool('use_sudo', '需要 sudo', asBool(diskHealth['use_sudo'], true), true, { section: 'disk_health', path: ['use_sudo'] }),
       num('disk_health_retention_days', '数据保留', asNumber(monitoring['disk_health_retention_days']) ?? 7, 7, { section: 'monitoring', path: ['disk_health_retention_days'], min: 1, max: 365, unit: '天' }),
-      sel('hosts', '目标主机', hosts, hosts, { section: 'disk_health', path: ['hosts'], type: 'multiselect', hint: '留空表示全部配置主机' }),
     ],
   });
 
@@ -221,12 +242,13 @@ export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCat
     parameters: [
       num('scan_interval_seconds', '扫描周期', asNumber(userMonitoring['scan_interval_seconds']) ?? 3600, 3600, { section: 'user_monitoring', path: ['scan_interval_seconds'], min: 300, unit: '秒' }),
       num('usage_interval_seconds', '占用统计周期', asNumber(userMonitoring['usage_interval_seconds']) ?? 3600, 3600, { section: 'user_monitoring', path: ['usage_interval_seconds'], min: 60, unit: '秒' }),
-      num('usage_timeout_seconds', '占用超时', asNumber(userMonitoring['usage_timeout_seconds']) ?? 30, 30, { section: 'user_monitoring', path: ['usage_timeout_seconds'], min: 5, unit: '秒' }),
+      num('usage_timeout_seconds', '占用超时', asNumber(userMonitoring['usage_timeout_seconds']) ?? 30, 30, { section: 'user_monitoring', path: ['usage_timeout_seconds'], min: 0, unit: '秒', hint: '0 表示不限' }),
       num('command_timeout', '命令超时', asNumber(userMonitoring['command_timeout']) ?? 30, 30, { section: 'user_monitoring', path: ['command_timeout'], min: 5, unit: '秒' }),
     ],
   });
 
   // -- 资产盘点 --------------------------------------------------------------
+  const inventoryInterval = scheduleInterval('inventory', 21600);
   items.push({
     name: 'inventory',
     label: '资产盘点',
@@ -234,17 +256,17 @@ export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCat
     enabled: hosts.length > 0,
     availability: hosts.length === 0 ? 'blocked' : 'ready',
     reason: hosts.length === 0 ? '没有配置服务器主机' : '',
-    schedule: { kind: 'interval', interval_seconds: 21600, label: '每 6 小时' },
+    schedule: { kind: 'interval', interval_seconds: inventoryInterval, label: intervalLabel(inventoryInterval) },
     toggleable: false,
     runnable: true,
     parameters: [
-      sel('hosts', '目标主机', hosts, hosts, { section: 'monitoring', path: ['inventory_hosts'], type: 'multiselect', hint: '留空表示全部配置主机' }),
-      num('inventory_timeout', '单机超时', 30, 30, { section: 'monitoring', path: ['inventory_timeout'], min: 10, unit: '秒' }),
+      num('inventory_timeout', '单机超时', asNumber(monitoring['inventory_timeout']) ?? 30, 30, { section: 'monitoring', path: ['inventory_timeout'], min: 10, unit: '秒' }),
     ],
   });
 
   // -- 账号生命周期 ----------------------------------------------------------
   const accountPolicy = (userMonitoring['account_policy'] ?? {}) as Record<string, unknown>;
+  const lifecycleInterval = scheduleInterval('account-lifecycle', 3600);
   items.push({
     name: 'account-lifecycle',
     label: '账号生命周期',
@@ -252,7 +274,7 @@ export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCat
     enabled: true,
     availability: 'ready',
     reason: '',
-    schedule: { kind: 'interval', interval_seconds: 3600, label: '每 1 小时' },
+    schedule: { kind: 'interval', interval_seconds: lifecycleInterval, label: intervalLabel(lifecycleInterval) },
     toggleable: false,
     runnable: true,
     parameters: [
@@ -261,6 +283,7 @@ export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCat
   });
 
   // -- 告警重试 --------------------------------------------------------------
+  const retryInterval = scheduleInterval('alert-delivery-retry', 60);
   items.push({
     name: 'alert-delivery-retry',
     label: '通知重试',
@@ -268,7 +291,7 @@ export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCat
     enabled: asBool(alerts['enabled'], true),
     availability: 'ready',
     reason: '',
-    schedule: { kind: 'interval', interval_seconds: 60, label: '每 1 分钟' },
+    schedule: { kind: 'interval', interval_seconds: retryInterval, label: intervalLabel(retryInterval) },
     toggleable: false,
     runnable: true,
     parameters: [
@@ -277,6 +300,7 @@ export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCat
   });
 
   // -- 告警升级 --------------------------------------------------------------
+  const escalateInterval = scheduleInterval('alert-escalate', 60);
   items.push({
     name: 'alert-escalate',
     label: '告警升级',
@@ -284,7 +308,7 @@ export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCat
     enabled: asBool(alerts['escalation_enabled'], true),
     availability: 'ready',
     reason: '',
-    schedule: { kind: 'interval', interval_seconds: 60, label: '每 1 分钟' },
+    schedule: { kind: 'interval', interval_seconds: escalateInterval, label: intervalLabel(escalateInterval) },
     toggleable: true,
     runnable: true,
     parameters: [
@@ -295,6 +319,7 @@ export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCat
   });
 
   // -- 容量预警 --------------------------------------------------------------
+  const capacityInterval = scheduleInterval('capacity-alert', 21600);
   items.push({
     name: 'capacity-alert',
     label: '容量预警',
@@ -302,7 +327,7 @@ export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCat
     enabled: asBool(alerts['capacity_alert_enabled'], true),
     availability: webhookReady(db) || smtpReady(db, settings) ? 'ready' : 'blocked',
     reason: webhookReady(db) || smtpReady(db, settings) ? '' : '未配置告警通知（SMTP 或 Webhook）',
-    schedule: { kind: 'interval', interval_seconds: 21600, label: '每 6 小时' },
+    schedule: { kind: 'interval', interval_seconds: capacityInterval, label: intervalLabel(capacityInterval) },
     toggleable: true,
     runnable: true,
     parameters: [
@@ -381,6 +406,7 @@ export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCat
   });
 
   // -- 数据清理 ---------------------------------------------------------------
+  const pruneInterval = scheduleInterval('prune', 3600);
   items.push({
     name: 'prune',
     label: '数据清理',
@@ -388,7 +414,7 @@ export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCat
     enabled: true,
     availability: 'ready',
     reason: '',
-    schedule: { kind: 'interval', interval_seconds: 3600, label: '每 1 小时' },
+    schedule: { kind: 'interval', interval_seconds: pruneInterval, label: intervalLabel(pruneInterval) },
     toggleable: false,
     runnable: true,
     parameters: [
@@ -399,6 +425,7 @@ export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCat
   });
 
   // -- 存储采样 ---------------------------------------------------------------
+  const storageSampleTime = scheduleHhmm('storage-sample', '00:00');
   items.push({
     name: 'storage-sample',
     label: '存储采样',
@@ -406,17 +433,19 @@ export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCat
     enabled: true,
     availability: 'ready',
     reason: '',
-    schedule: { kind: 'daily', hhmm: '00:00', label: '每天 00:00' },
+    schedule: { kind: 'daily', hhmm: storageSampleTime, label: `每天 ${storageSampleTime}` },
     toggleable: false,
     runnable: true,
     parameters: [
-      num('storage_sample_retention_days', '趋势保留', 180, 180, { section: 'monitoring', path: ['storage_sample_retention_days'], min: 30, max: 730, unit: '天' }),
+      num('storage_sample_retention_days', '趋势保留', asNumber(monitoring['storage_sample_retention_days']) ?? 180, 180, { section: 'monitoring', path: ['storage_sample_retention_days'], min: 30, max: 730, unit: '天' }),
     ],
   });
 
   // -- 数据库备份 ---------------------------------------------------------------
   const backupSchedule = asString(monitoring['backup_schedule'] as unknown as string, 'off');
   const backupKeep = asNumber(monitoring['backup_keep']) ?? 7;
+  const backupTime = scheduleHhmm('backup', '02:00');
+  const backupWeekday = scheduleWeekday('backup', 6);
   items.push({
     name: 'backup',
     label: '数据库备份',
@@ -424,9 +453,11 @@ export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCat
     enabled: backupSchedule === 'daily' || backupSchedule === 'weekly',
     availability: 'ready',
     reason: '',
-    schedule: backupSchedule === 'daily' || backupSchedule === 'weekly'
-      ? { kind: backupSchedule, hhmm: '02:00', weekday: backupSchedule === 'weekly' ? 0 : undefined, label: backupSchedule === 'daily' ? '每天 02:00' : '每周日 02:00' }
-      : { kind: 'off', label: '已关闭' },
+    schedule: backupSchedule === 'daily'
+      ? { kind: 'daily', hhmm: backupTime, label: `每天 ${backupTime}` }
+      : backupSchedule === 'weekly'
+        ? { kind: 'weekly', hhmm: backupTime, weekday: backupWeekday, label: `每周${WEEKDAY_LABELS[backupWeekday] ?? '日'} ${backupTime}` }
+        : { kind: 'off', hhmm: backupTime, weekday: backupWeekday, label: '已关闭' },
     toggleable: true,
     runnable: true,
     parameters: [
@@ -435,12 +466,8 @@ export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCat
     ],
   });
 
-  // Which tasks allow editing their cadence (have a SCHEDULE_PATHS landing in
-  // task-settings). Others run on a fixed cadence and are shown read-only.
-  const editableSchedules = new Set([
-    'collect', 'disk-poll', 'user-scan', 'daily-report', 'weekly-report', 'monthly-report',
-  ]);
-  for (const item of items) item.schedule_editable = editableSchedules.has(item.name);
+  // 所有内置任务均支持编辑调度（既有字段或 task_schedules 覆盖）。
+  for (const item of items) item.schedule_editable = true;
 
   // 稳定 revision：全部任务名 + 每个参数当前值 + 调度值 + 启停意愿的摘要。
   const digestSource = JSON.stringify(items.map(item => ({

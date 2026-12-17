@@ -134,6 +134,16 @@ export function defaultBuildMySummary(
   return buildMyAccountsPayload({ db, config, ...context });
 }
 
+/** Sorted unique configured host names (names only — no addresses or metrics). */
+export function configuredHostNames(config: Pick<AppConfig, 'servers'>): string[] {
+  const names = new Set<string>();
+  for (const server of config.servers ?? []) {
+    const name = String(server?.name ?? '').trim();
+    if (name !== '') names.add(name);
+  }
+  return [...names].sort((left, right) => left.localeCompare(right));
+}
+
 /** Injected dependencies. Only `db` + `config` are required. */
 export interface PagesRouteDeps {
   /** Open SQLite handle (snapshots + settings). */
@@ -403,6 +413,9 @@ export function registerPagesRoutes(app: Express, deps: PagesRouteDeps): void {
         expires_at: context.user.expires_at,
       },
       server: links,
+      // Configured host names only, so even a member with no bound hosts yet
+      // can choose hosts to request binding for without exposing fleet details.
+      available_hosts: configuredHostNames(config),
     });
   });
 

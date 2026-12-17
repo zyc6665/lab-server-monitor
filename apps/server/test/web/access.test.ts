@@ -226,6 +226,44 @@ describe('member management', () => {
     expect(patched.body.conflicts).toEqual(['lisi']);
   });
 
+  it('syncs server usernames on edit: adds new logins and removes deleted ones', async () => {
+    const { db, app, cookie } = build();
+    const created = await request(app)
+      .post('/api/access/users')
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({
+        username: 'fuyp',
+        password: 'correcthorse',
+        role: 'viewer',
+        display_name: '付',
+        server_usernames: ['fuyp', 'fuyp2'],
+      });
+    expect(created.status).toBe(201);
+    expect(created.body.usernames).toEqual(['fuyp', 'fuyp2']);
+
+    // Editing another field without server_usernames leaves aliases untouched.
+    const roleOnly = await request(app)
+      .patch(`/api/access/users/${created.body.user.id}`)
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({ display_name: '付二' });
+    expect(roleOnly.status).toBe(200);
+    expect(roleOnly.body.usernames).toEqual(['fuyp', 'fuyp2']);
+
+    const replaced = await request(app)
+      .patch(`/api/access/users/${created.body.user.id}`)
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({ server_usernames: ['fuyp2', 'fuyp3'] });
+    expect(replaced.status).toBe(200);
+    expect(replaced.body.usernames).toEqual(['fuyp', 'fuyp2', 'fuyp3']);
+    const aliases = db.prepare(
+      "SELECT value FROM member_aliases WHERE member_id = ? AND kind = 'username' ORDER BY value",
+    ).all(created.body.user.member_id) as Array<{ value: string }>;
+    expect(aliases.map((row) => row.value)).toEqual(['fuyp2', 'fuyp3']);
+  });
+
   it('links a server account to a member and unlinks it', async () => {
     const { db, app, cookie } = build();
     const member = await request(app)
