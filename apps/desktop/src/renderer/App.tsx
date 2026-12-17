@@ -240,6 +240,7 @@ export function App(): React.JSX.Element {
             ) : null}
             <div className="app-body" data-screen={screen} key={member ? 'member' : wall ? 'queue' : screen}>
               {member && <MemberHome identity={identity} onOpenHost={openHost} hidden={screen !== 'home'}
+                onOpenProfile={() => setScreen('profile')}
                 onNotice={(kind, host) => {
                   const id = ++toastSeq;
                   const text = memberNotices[kind];

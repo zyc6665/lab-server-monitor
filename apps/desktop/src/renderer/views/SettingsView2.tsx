@@ -825,7 +825,11 @@ function SectionEditor(props: { tab: Tab; onError: (value: string | null) => voi
           {busy ? '保存中…' : '保存'}
         </button>
       </div>}>
-      {loadFailed ? <button className="btn-secondary" onClick={() => setRevision((value) => value + 1)}>重新读取</button> : payload === null ? <Loading text="正在读取设置…" /> : (
+      {loadFailed ? (
+        <div className="admin-inset">
+          <button type="button" className="btn-secondary" onClick={() => setRevision((value) => value + 1)}>重新读取</button>
+        </div>
+      ) : payload === null ? <Loading text="正在读取设置…" /> : (
         <fieldset className="form-grid advanced-grid settings-fields" disabled={readOnly || busy || testing !== null}>
           {fields.map((field) => {
             const value = getPath(payload, field.path);
@@ -905,16 +909,33 @@ function RegistrationSettings(props: { onError: (v: string | null) => void; onNo
 
   if (loading) return <Card title="自助注册"><Loading /></Card>;
   return (
-    <Card title="自助注册" hint="开启后，用户在登录页用邀请码即可自助注册；注册后只能查看本人关联的服务器。">
-      <label className="check-inline">
-        <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
-        允许用户自助注册
-      </label>
-      <label className="field"><span>邀请码</span>
-        <input className="text-input" value={code} onChange={(event) => setCode(event.target.value)}
-          placeholder="设置一个随机邀请码，提供给需要注册的成员" /></label>
-      <div className="settings-actions">
-        <button type="button" className="btn-primary" disabled={busy} onClick={() => void save()}>{busy ? '保存中…' : '保存'}</button>
+    <Card
+      title="自助注册"
+      hint="开启后，用户在登录页用邀请码即可自助注册；注册后只能查看本人关联的服务器。"
+    >
+      <div className="settings-form-stack">
+        <label className="settings-toggle-row">
+          <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
+          <span className="settings-toggle-copy">
+            <strong>允许用户自助注册</strong>
+            <small>{enabled ? '当前已开启：成员可在登录页凭邀请码自助创建账号' : '当前已关闭：仅管理员可在「权限与账号」中创建账号'}</small>
+          </span>
+        </label>
+        <label className="field settings-narrow-field">
+          <span>邀请码</span>
+          <input
+            className="text-input"
+            value={code}
+            onChange={(event) => setCode(event.target.value)}
+            placeholder="设置一个随机邀请码，提供给需要注册的成员"
+          />
+          <small className="field-hint">建议定期更换邀请码，避免外部人员随意注册。</small>
+        </label>
+        <div className="settings-form-actions">
+          <button type="button" className="btn-primary" disabled={busy} onClick={() => void save()}>
+            {busy ? '保存中…' : '保存'}
+          </button>
+        </div>
       </div>
     </Card>
   );

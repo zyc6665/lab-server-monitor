@@ -1,5 +1,5 @@
 /** Users and permissions: platform accounts, lab members, account links and API tokens. */
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Card, EmptyRow, ErrorBanner, Loading, Pill, StatCard } from '../components';
 import { fetchJson, formatTime, postJson, sendJson } from '../bridge';
 import type { AccountLinkRow, ApiTokenRow, LifecycleRow, LinkRequestRow, MemberRow, UsersResponse, WebUserRow } from '../api-types';
@@ -84,16 +84,26 @@ export function AccessView(): React.JSX.Element {
   );
 }
 
-function useMembers(onError: (message: string) => void): MemberRow[] {
+function useMembers(onError: (message: string) => void): {
+  members: MemberRow[];
+  reload: () => void;
+} {
   const [members, setMembers] = useState<MemberRow[]>([]);
+  const [version, setVersion] = useState(0);
   useEffect(() => {
     let current = true;
     fetchJson<{ members: MemberRow[] }>('/api/access/members')
       .then(data => { if (current) setMembers(data.members); })
       .catch(cause => { if (current) onError(cause.message); });
     return () => { current = false; };
-  }, [onError]);
-  return members;
+  }, [onError, version]);
+  const reload = useCallback(() => setVersion((value) => value + 1), []);
+  return { members, reload };
+}
+
+/** Comma-less Chinese list of every recorded server login for a member. */
+export function memberServerNames(member: Pick<MemberRow, 'usernames'> | null | undefined): string {
+  return (member?.usernames ?? []).join('、');
 }
 
 /** Splits "zhangs, lisi" / "zhangs、lisi" into unique server login names. */
@@ -116,7 +126,7 @@ function AccountsTab(props: { onError: (v: string | null) => void; onNotice: (v:
   const [expires, setExpires] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const members = useMembers(props.onError);
+  const { members, reload: reloadMembers } = useMembers(props.onError);
 
   const load = (): void => {
     fetchJson<{ users: WebUserRow[] }>('/api/access/users')
@@ -130,7 +140,7 @@ function AccountsTab(props: { onError: (v: string | null) => void; onNotice: (v:
     setEditing(row);
     setUsername(row?.username ?? '');
     setDisplayName(bound?.display_name ?? '');
-    setServerNames((bound?.usernames ?? []).filter((name) => name !== row?.username).join('、'));
+    setServerNames(memberServerNames(bound));
     setSecret('');
     setRole(row?.role ?? 'viewer');
     setScope(row?.scope ?? 'self');
@@ -167,7 +177,7 @@ function AccountsTab(props: { onError: (v: string | null) => void; onNotice: (v:
       }
       const warn = conflicts.length > 0 ? `；以下用户名已被其他成员占用，未写入：${conflicts.join('、')}` : '';
       props.onNotice('已保存平台账号 ' + (displayName.trim() || username.trim()) + warn);
-      setOpen(false); setSecret(''); load();
+      setOpen(false); setSecret(''); load(); reloadMembers();
     } catch (cause) { setError((cause as Error).message); } finally { setBusy(false); }
   }
 
@@ -175,7 +185,7 @@ function AccountsTab(props: { onError: (v: string | null) => void; onNotice: (v:
     if (!window.confirm(`确定删除平台账号 ${row.username}？`)) return;
     try {
       await sendJson('DELETE', `/api/access/users/${row.id}`);
-      props.onNotice(`已删除账号 ${row.username}`); load();
+      props.onNotice(`已删除账号 ${row.username}`); load(); reloadMembers();
     } catch (cause) {
       props.onError(cause instanceof Error ? cause.message : '删除账号失败');
     }
@@ -199,7 +209,7 @@ function AccountsTab(props: { onError: (v: string | null) => void; onNotice: (v:
             <tbody>
               {rows.map((row) => {
                 const bound = members.find((item) => item.id === row.member_id) ?? null;
-                const names = (bound?.usernames ?? []).filter((name) => name !== row.username);
+                const names = bound?.usernames ?? [];
                 return (
                   <tr key={row.id}>
                     <td><span className="account-name"><b aria-hidden="true">{Array.from(row.username)[0]?.toUpperCase()}</b>{row.username}</span>{row.expires_at && <span className="cell-note">{row.expires_at} 到期</span>}</td>
@@ -243,7 +253,7 @@ function AccountsTab(props: { onError: (v: string | null) => void; onNotice: (v:
                 const picked = members.find((item) => String(item.id) === e.target.value);
                 if (picked) {
                   setDisplayName(picked.display_name);
-                  setServerNames((picked.usernames ?? []).filter((name) => name !== username).join('、'));
+                  setServerNames(memberServerNames(picked));
                 }
               }}>
                 <option value="">{editing ? '解除绑定' : '自动创建新成员'}</option>
@@ -275,7 +285,8 @@ function LinksTab(props: { onError: (v: string | null) => void; onNotice: (v: st
   const [page, setPage] = useState(0);
   const [hosts, setHosts] = useState<string[]>([]);
   const [target, setTarget] = useState<AccountLinkRow | null>(null);
-  const members = useMembers(props.onError).filter(row => row.status === 'active');
+  const { members: allMembers } = useMembers(props.onError);
+  const members = allMembers.filter(row => row.status === 'active');
   const [memberId, setMemberId] = useState('');
   const [busy, setBusy] = useState(false);
   const [bindError, setBindError] = useState('');
@@ -573,7 +584,7 @@ function TokensTab(props: { onError: (v: string | null) => void; onNotice: (v: s
   const [expires, setExpires] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const members = useMembers(props.onError);
+  const { members } = useMembers(props.onError);
   const [created, setCreated] = useState<string | null>(null);
 
   const load = (): void => {

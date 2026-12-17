@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { MyContainersResponse } from '../src/renderer/api-types';
 import {
+  filterAvailableContainers,
   hostAvailableContainers,
   hostCatalogStatus,
   hostContainerCount,
   myContainerHosts,
+  resolveAccountLinkId,
 } from '../src/renderer/views/MyContainersView';
 
 const data: MyContainersResponse = {
@@ -49,5 +51,31 @@ describe('my containers grouping', () => {
     expect(hostCatalogStatus(data, 'H100')?.fresh).toBe(true);
     expect(hostCatalogStatus(data, 'A100')?.fresh).toBe(false);
     expect(hostCatalogStatus(data, 'missing')).toBeUndefined();
+  });
+
+  it('auto-selects the only server account and keeps valid picks otherwise', () => {
+    const accounts = data.accounts ?? [];
+    const h100 = accounts.filter((account) => account.host === 'H100');
+    expect(resolveAccountLinkId([], '')).toBe('');
+    expect(resolveAccountLinkId(h100, '')).toBe('1');
+    expect(resolveAccountLinkId(h100, '99')).toBe('1');
+    const many = [
+      { link_id: 3, member_id: 2, display_name: '甲', account: 'a', host: 'H100' },
+      { link_id: 4, member_id: 2, display_name: '乙', account: 'b', host: 'H100' },
+    ];
+    expect(resolveAccountLinkId(many, '4')).toBe('4');
+    expect(resolveAccountLinkId(many, '99')).toBe('');
+    expect(resolveAccountLinkId(many, '')).toBe('');
+  });
+
+  it('filters available containers by name/ref text and the GPU toggle', () => {
+    const items = hostAvailableContainers(data, 'H100')
+      .concat([{ host: 'H100', container_ref: 'deadbeefcafe', name: 'Vision-Train', on_gpu: false }]);
+    expect(filterAvailableContainers(items, '', false)).toHaveLength(2);
+    expect(filterAvailableContainers(items, '', true).map((item) => item.name)).toEqual(['train-2']);
+    expect(filterAvailableContainers(items, 'vision', false).map((item) => item.container_ref)).toEqual(['deadbeefcafe']);
+    expect(filterAvailableContainers(items, 'DEADBEEF', false).map((item) => item.name)).toEqual(['Vision-Train']);
+    expect(filterAvailableContainers(items, 'b'.repeat(6), true).map((item) => item.name)).toEqual(['train-2']);
+    expect(filterAvailableContainers(items, 'missing', false)).toEqual([]);
   });
 });

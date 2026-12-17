@@ -30,6 +30,7 @@ describe('task settings helpers', () => {
   it('describes each schedule kind', () => {
     expect(scheduleLabel({ kind: 'interval', interval_seconds: 600, label: '' })).toBe('每 10 分钟');
     expect(scheduleLabel({ kind: 'interval', interval_seconds: 3600, label: '' })).toBe('每 1 小时');
+    expect(scheduleLabel({ kind: 'interval', interval_seconds: 86400, label: '' })).toBe('每 1 天');
     expect(scheduleLabel({ kind: 'daily', hhmm: '09:00', label: '' })).toBe('每天 09:00');
     expect(scheduleLabel({ kind: 'weekly', weekday: 4, hhmm: '16:00', label: '' })).toBe('每周五 16:00');
     expect(scheduleLabel({ kind: 'monthly', day_of_month: 1, hhmm: '09:00', label: '' })).toBe('每月1日 09:00');
@@ -43,6 +44,8 @@ describe('task settings helpers', () => {
     expect(fromInterval).toEqual({ kind: 'interval', interval_seconds: 300 });
     const fromOff = toScheduleForm({ kind: 'off', label: '' });
     expect(fromOff).toEqual({ kind: 'off' });
+    const fromOffWithDefaults = toScheduleForm({ kind: 'off', hhmm: '02:00', weekday: 6, label: '已关闭' });
+    expect(fromOffWithDefaults).toEqual({ kind: 'off', hhmm: '02:00', weekday: 6 });
   });
 
   it('maps availability to UI text and tone', () => {

@@ -92,6 +92,7 @@ interface MemberOptions {
   hidden?: boolean;
   onNotice?(kind: MemberNotice, host: string): void;
   onOpenHost?(name: string): void;
+  onOpenProfile?(): void;
 }
 
 function MemberGpu({ hosts, onOpenHost, onNotice, hidden, failed, reservations, reload, view }: MemberOptions & {
@@ -296,7 +297,7 @@ export function MemberHome(props: MemberOptions & {
       <DashSection title="需要关注" hint={!loading && data ? `${reminders.length} 台` : undefined}>
         <DashPanel>
           {reminders.length === 0 ? (
-            <DashEmpty text="暂无账号异常" />
+            <DashEmpty text={hosts.length === 0 ? '绑定主机后这里会显示账号异常' : '暂无账号异常'} />
           ) : (
             reminders.map((host) => {
               const issues = host.account.issues ?? [];
@@ -322,7 +323,16 @@ export function MemberHome(props: MemberOptions & {
       <DashSection title="我的主机" hint={`${hosts.length} 台`}>
         <DashPanel>
           {hosts.length === 0 ? (
-            <DashEmpty text="还没有为你的账号绑定主机，请联系管理员" tone="muted" icon={Server} />
+            <div className="member-bind-guide">
+              <DashEmpty text="还没有为你的账号绑定主机" tone="muted" icon={Server} />
+              <p>新账号需要先绑定服务器账号，才能查看对应主机的 GPU、存储与告警数据。</p>
+              <p>请前往「账号设置」→「账号绑定」，填写服务器用户名并选择主机提交绑定申请，管理员审批通过后即可生效。</p>
+              {props.onOpenProfile ? (
+                <button type="button" className="btn-primary member-bind-cta" onClick={props.onOpenProfile}>
+                  前往账号设置 → 账号绑定
+                </button>
+              ) : null}
+            </div>
           ) : (
             hosts.map((host) => {
               const issues = host.account.issues ?? [];

@@ -65,20 +65,52 @@ export function TasksView(): React.JSX.Element {
   }
 
   const catalog = catalogQuery.data;
-  const labels = new Map<string, { label: string; group: string }>();
-  for (const item of catalog?.items ?? []) labels.set(item.name, { label: item.label, group: item.group });
+  const catalogByName = new Map(catalog?.items.map((item) => [item.name, item]) ?? []);
+  const liveByName = new Map((data?.tasks ?? []).map((task) => [task.name, task]));
+  // 合并实时调度列表与完整任务目录，确保已停用的任务（如月报、自动备份）也可见且可配置。
+  const mergedTasks: Array<{ row: TaskRow; live: boolean }> = [];
+  const seen = new Set<string>();
+  for (const row of data?.tasks ?? []) {
+    mergedTasks.push({ row, live: true });
+    seen.add(row.name);
+  }
+  for (const item of catalog?.items ?? []) {
+    if (seen.has(item.name)) continue;
+    mergedTasks.push({
+      row: {
+        name: item.name,
+        schedule: item.schedule.label,
+        next_run_at: null,
+        last_run_at: null,
+        last_result: null,
+        running: false,
+        last_duration_ms: null,
+        last_ok: null,
+        last_error: null,
+        last_finished_at: null,
+        run_count: 0,
+        failure_count: 0,
+      },
+      live: false,
+    });
+  }
 
-  const tasks = (data?.tasks ?? []).filter((task) => {
-    const meta = labels.get(task.name);
+  const tasks = mergedTasks.filter(({ row }) => {
+    const meta = catalogByName.get(row.name);
     if (filter !== 'all' && meta?.group !== filter) return false;
     if (search) {
-      const hay = `${task.name} ${meta?.label ?? ''}`.toLowerCase();
+      const hay = `${row.name} ${meta?.label ?? ''}`.toLowerCase();
       if (!hay.includes(search.toLowerCase())) return false;
     }
     return true;
   });
-  const failed = tasks.filter(task => task.last_ok === false).length;
-  const settingsItem = catalog?.items.find((item) => item.name === settingsTask) ?? null;
+  const failed = tasks.filter(({ row }) => row.last_ok === false).length;
+  const settingsItem = settingsTask ? (catalogByName.get(settingsTask) ?? null) : null;
+
+  const refreshAll = (): void => {
+    reload();
+    catalogQuery.reload();
+  };
 
   return (
     <div className="home">
@@ -91,20 +123,20 @@ export function TasksView(): React.JSX.Element {
           </p>
         </div>
         <div className="home-head-actions">
-          <button type="button" className="btn-secondary" onClick={reload}>刷新</button>
+          <button type="button" className="btn-secondary" onClick={refreshAll}>刷新</button>
         </div>
       </div>
 
-      {error ? <ErrorBanner message={error} onRetry={reload} /> : null}
+      {error ? <ErrorBanner message={error} onRetry={refreshAll} /> : null}
 
       {data && <div className="stat-grid">
-        <StatCard label="定时任务" value={String(data.tasks?.length ?? 0)} />
-        <StatCard label="运行中" value={String(tasks.filter(task => task.running).length)} tone={tasks.some(task => task.running) ? 'warn' : 'default'} />
-        <StatCard label="上次成功" value={String(tasks.filter(task => task.last_ok === true).length)} tone="ok" />
+        <StatCard label="定时任务" value={String(mergedTasks.length)} foot={`${liveByName.size} 项运行调度中`} />
+        <StatCard label="运行中" value={String(tasks.filter(({ row }) => row.running).length)} tone={tasks.some(({ row }) => row.running) ? 'warn' : 'default'} />
+        <StatCard label="上次成功" value={String(tasks.filter(({ row }) => row.last_ok === true).length)} tone="ok" />
         <StatCard label="上次失败" value={String(failed)} tone={failed ? 'danger' : 'default'} />
       </div>}
       <Card title="定时任务" hint={`${tasks.length} 项 · 英文 ID 可搜索`}>
-        <div className="tabs access-tabs">
+        <div className="filter-bar">
           <div className="tabs" role="group" aria-label="任务分组">
             {GROUP_FILTERS.map((entry) => (
               <button key={entry.value} type="button" className={`tab ${filter === entry.value ? 'is-active' : ''}`}
@@ -113,8 +145,8 @@ export function TasksView(): React.JSX.Element {
               </button>
             ))}
           </div>
-          <label className="gpu-filter task-search">
-            <input type="search" placeholder="搜索任务（中文名或英文 ID）" value={search}
+          <label className="task-search">
+            <input type="search" className="text-input" placeholder="搜索任务（中文名或英文 ID）" value={search}
               onChange={(event) => setSearch(event.target.value)} aria-label="搜索任务" />
           </label>
         </div>
@@ -139,17 +171,19 @@ export function TasksView(): React.JSX.Element {
                 {tasks.length === 0 ? (
                   <EmptyRow colSpan={8} text="没有匹配的定时任务" />
                 ) : (
-                  tasks.map((task) => {
-                    const meta = labels.get(task.name);
+                  tasks.map(({ row: task, live }) => {
+                    const meta = catalogByName.get(task.name);
                     return (
-                    <tr key={task.name}>
+                    <tr key={task.name} className={!live ? 'is-idle' : undefined}>
                       <td className="cell-strong">{meta?.label ?? task.name}<span className="cell-muted"> · {task.name}</span></td>
                       <td className="cell-muted">
                         {meta?.group && <Pill text={groupLabel(meta.group)} tone="muted" />}{' '}
-                        <span>{catalog?.items.find((item) => item.name === task.name)?.schedule.label ?? task.schedule ?? '—'}</span>
+                        <span>{meta ? scheduleLabel(meta.schedule) : (task.schedule ?? '—')}</span>
                       </td>
                       <td>
-                        {task.running ? (
+                        {!live ? (
+                          <Pill text={meta?.enabled === false ? '已停用' : '未激活'} tone="muted" />
+                        ) : task.running ? (
                           <Pill text="运行中" tone="warn" />
                         ) : task.last_ok === false ? (
                           <Pill text="上次失败" tone="danger" />
@@ -165,13 +199,13 @@ export function TasksView(): React.JSX.Element {
                           ? '—'
                           : `${formatNumber(task.last_duration_ms)} ms`}
                       </td>
-                      <td className="cell-muted">{formatTime(task.next_run_at)}</td>
+                      <td className="cell-muted">{live ? formatTime(task.next_run_at) : '—'}</td>
                       <td className="cell-muted">{task.failure_count ?? 0}</td>
                       <td className="cell-actions">
                         <button
                           type="button"
                           className="btn-secondary"
-                          disabled={busyTask === task.name || Boolean(task.running)}
+                          disabled={!live || busyTask === task.name || Boolean(task.running)}
                           onClick={() => void runNow(task.name)}
                         >
                           {busyTask === task.name ? '触发中…' : '立即运行'}
@@ -179,7 +213,7 @@ export function TasksView(): React.JSX.Element {
                         <button
                           type="button"
                           className="btn-link"
-                          disabled={!catalog?.items.some((item) => item.name === task.name)}
+                          disabled={!meta}
                           onClick={() => setSettingsTask(settingsTask === task.name ? null : task.name)}
                         >
                           {settingsTask === task.name ? '收起设置' : '设置'}
@@ -187,6 +221,7 @@ export function TasksView(): React.JSX.Element {
                         <button
                           type="button"
                           className="btn-link"
+                          disabled={!live}
                           onClick={() => setOpenTask(openTask === task.name ? null : task.name)}
                         >
                           {openTask === task.name ? '收起记录' : '运行记录'}
@@ -203,8 +238,14 @@ export function TasksView(): React.JSX.Element {
       </Card>
 
       {settingsTask !== null && settingsItem && catalog ? (
-        <TaskSettingsDrawer item={settingsItem} revision={catalog.revision} timezone={catalog.timezone}
-          onSave={reload} onClose={() => setSettingsTask(null)} />
+        <TaskSettingsDrawer
+          key={settingsItem.name}
+          item={settingsItem}
+          revision={catalog.revision}
+          timezone={catalog.timezone}
+          onSave={refreshAll}
+          onClose={() => setSettingsTask(null)}
+        />
       ) : null}
 
       {openTask !== null ? <TaskRuns task={openTask} /> : null}

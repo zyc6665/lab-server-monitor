@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { authLabel, cleanSection, getPath, hostPayload, monitorBadge, setPath, silenceScopeLabel } from '../src/renderer/views/SettingsView2';
-import { linkStatusLabel, linkStatusTone, parseServerNames, reconcileNotice, roleLabel } from '../src/renderer/views/AccessView';
+import { linkStatusLabel, linkStatusTone, memberServerNames, parseServerNames, reconcileNotice, roleLabel } from '../src/renderer/views/AccessView';
 
 describe('fleet settings helpers', () => {
   it('labels ssh auth types', () => {
@@ -73,5 +73,11 @@ describe('access helpers', () => {
     expect(parseServerNames('zhangs, lisi；wangwu')).toEqual(['zhangs', 'lisi', 'wangwu']);
     expect(parseServerNames(' zhangs  zhangs ')).toEqual(['zhangs']);
     expect(parseServerNames('')).toEqual([]);
+  });
+
+  it('shows every recorded server username, including one equal to the login name', () => {
+    expect(memberServerNames({ usernames: ['fuyp', 'zhangs'] })).toBe('fuyp、zhangs');
+    expect(memberServerNames({ usernames: ['fuyp'] })).toBe('fuyp');
+    expect(memberServerNames(null)).toBe('');
   });
 });
