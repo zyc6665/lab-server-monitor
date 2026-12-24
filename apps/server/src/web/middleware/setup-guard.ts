@@ -47,7 +47,7 @@ export function setupGuard(options: SetupGuardOptions): RequestHandler {
     ) {
       return next();
     }
-    if (isApiRequest(path)) {
+    if (isApiRequest(path) || path === '/mcp') {
       return res.status(428).json({ error: 'setup_required' });
     }
     return res.redirect('/setup');

@@ -21,6 +21,7 @@ export type ViewMode = 'admin' | 'user';
 /** Routes reachable in restricted `user` mode (verbatim from the oracle). */
 export const USER_MODE_ALLOWED_PATHS: ReadonlySet<string> = new Set([
   '/metrics',
+  '/mcp',
   '/',
   '/my',
   '/api/my/summary',
@@ -29,6 +30,7 @@ export const USER_MODE_ALLOWED_PATHS: ReadonlySet<string> = new Set([
   '/api/my/telemetry',
   '/api/my/containers',
   '/api/my/container-claims',
+  '/api/my/tokens',
   '/api/auth/me',
   '/api/auth/login',
   '/api/auth/logout',
@@ -55,7 +57,7 @@ export function userModeAllows(path: string): boolean {
   if (isStaticRequest(path)) {
     return true;
   }
-  if (path.startsWith('/api/my/container-claims/')) {
+  if (path.startsWith('/api/my/container-claims/') || path.startsWith('/api/my/tokens/')) {
     return true;
   }
   return USER_MODE_ALLOWED_PATHS.has(path);

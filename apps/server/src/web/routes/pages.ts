@@ -33,6 +33,13 @@ import { getMember, reconcileMemberLinks, updateMember, MembersError } from '../
 import { getWebUser, updateWebUser, verifyWebUser } from '../../auth/users';
 import { memberJobHistory } from '../../runtime/live-stats';
 import {
+  ApiTokenError,
+  createApiToken,
+  listMemberApiTokens,
+  revokeMemberApiToken,
+} from '../../storage/api-tokens';
+import { recordAudit } from '../../storage/audit';
+import {
   createLinkRequest,
   LinkRequestError,
   listLinkRequests,
@@ -452,6 +459,69 @@ export function registerPagesRoutes(app: Express, deps: PagesRouteDeps): void {
       }
       throw error;
     }
+  });
+
+  // --- personal API / MCP tokens (viewer + self, bound to current member) --
+  const MAX_MEMBER_TOKENS = 10;
+
+  app.get(ENDPOINTS.api_my_tokens, (req, res) => {
+    const context = requireLinkedMember(req, res);
+    if (!context) return;
+    res.json({ tokens: listMemberApiTokens(db, context.memberId) });
+  });
+
+  app.post(ENDPOINTS.api_my_tokens, (req, res) => {
+    const context = requireLinkedMember(req, res);
+    if (!context) return;
+    const existing = listMemberApiTokens(db, context.memberId);
+    if (existing.length >= MAX_MEMBER_TOKENS) {
+      res.status(409).json({
+        error: 'token_limit_reached',
+        message: `每位成员最多保留 ${MAX_MEMBER_TOKENS} 个个人令牌，请先吊销不再使用的令牌`,
+      });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    try {
+      const created = createApiToken(db, {
+        name: String(body['name'] ?? ''),
+        role: 'viewer',
+        scope: 'self',
+        memberId: context.memberId,
+        expiresAt: typeof body['expires_at'] === 'string' ? body['expires_at'] : null,
+        actor: context.user.username,
+      });
+      recordAudit(db, {
+        actor: context.user.username,
+        action: 'POST /api/my/tokens',
+        target: `token:${created.record.id}`,
+        result: 'ok',
+      });
+      res.status(201).json(created);
+    } catch (error) {
+      if (error instanceof ApiTokenError) {
+        res.status(400).json({ error: error.code, message: error.message });
+        return;
+      }
+      throw error;
+    }
+  });
+
+  app.delete(ENDPOINTS.api_my_token.replace(/\{([a-z_]+)\}/g, ':$1'), (req, res) => {
+    const context = requireLinkedMember(req, res);
+    if (!context) return;
+    const id = Number(req.params['token_id']);
+    if (!Number.isInteger(id) || id <= 0 || !revokeMemberApiToken(db, id, context.memberId)) {
+      res.status(404).json({ error: 'not_found', message: '令牌不存在或无权操作' });
+      return;
+    }
+    recordAudit(db, {
+      actor: context.user.username,
+      action: 'DELETE /api/my/tokens',
+      target: `token:${id}`,
+      result: 'ok',
+    });
+    res.json({ ok: true });
   });
 
   app.get(ENDPOINTS.terminal_page, (req, res) => {

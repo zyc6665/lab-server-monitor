@@ -63,6 +63,9 @@ export const ENDPOINTS = {
   api_my_export: '/api/my/export',
   api_my_links: '/api/my/links',
   api_my_link_requests: '/api/my/link-requests',
+  api_my_tokens: '/api/my/tokens',
+  api_my_token: '/api/my/tokens/{token_id}',
+  mcp: '/mcp',
 
   // --- alerts --------------------------------------------------------------
   api_alerts: '/api/alerts',

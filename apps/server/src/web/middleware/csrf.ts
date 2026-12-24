@@ -33,6 +33,7 @@ const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 export const CSRF_EXEMPT_PATHS: readonly string[] = [
   '/login',
   '/setup',
+  '/mcp',
   '/api/auth/login',
   '/api/auth/logout',
   '/api/setup',

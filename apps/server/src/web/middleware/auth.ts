@@ -28,6 +28,7 @@ export const AUTH_EXEMPT_PATHS: readonly string[] = [
   '/login',
   '/setup',
   '/metrics',
+  '/mcp',
   '/api/auth/login',
   '/api/auth/logout',
   '/api/setup',

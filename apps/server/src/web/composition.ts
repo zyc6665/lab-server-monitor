@@ -72,6 +72,7 @@ import { canUseTerminal } from './middleware/authorize';
 import { registerMetricsRoutes } from './routes/metrics';
 import { registerEventsRoutes } from './routes/events';
 import { registerContainersRoutes, type ContainersRouteDeps } from './routes/containers';
+import { registerMcpRoutes, type McpRouteDeps } from './routes/mcp';
 import { getContainerSnapshot } from '../runtime/container-catalog';
 
 type SqliteDatabase = import('better-sqlite3').Database;
@@ -97,6 +98,7 @@ export interface CompositionDeps {
   tasks?: Partial<TasksRouteDeps>;
   reports?: Partial<ReportsRouteDeps>;
   containers?: Partial<ContainersRouteDeps>;
+  mcp?: Partial<McpRouteDeps>;
 }
 
 /** Options accepted by {@link createServerApp}. */
@@ -617,6 +619,34 @@ export function createServerApp(opts: CreateServerAppOptions): Express {
         settings: () => readSftpSettings(db),
         openSession: createSftpSession(db),
         isAllowed: terminalGate(db),
+      });
+      registerMcpRoutes(app, {
+        db,
+        config,
+        appVersion,
+        eventBus,
+        scheduler: overrides.tasks?.scheduler ?? null,
+        buildOverview: defaults.hosts?.buildOverview,
+        buildHostDetail: defaults.hosts?.buildHostDetail,
+        getContainerSnapshot:
+          overrides.containers?.getContainerSnapshot ?? getContainerSnapshot,
+        getOnGpuContainers: overrides.containers?.getOnGpuContainers ?? ((host: string) => {
+          const now = Date.now();
+          const points = eventBus.live.history(host, now);
+          for (let index = points.length - 1; index >= 0; index -= 1) {
+            const point = points[index];
+            if (!point.jobs || point.jobs_quality !== 'ok') continue;
+            if (now - point.received_at > 90_000) continue;
+            const ids = new Set<string>();
+            for (const job of point.jobs) {
+              if (job.container_id) ids.add(job.container_id.toLowerCase());
+            }
+            return ids;
+          }
+          return new Set<string>();
+        }),
+        currentServers: () => config.servers,
+        ...overrides.mcp,
       });
     },
   });

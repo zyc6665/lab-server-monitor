@@ -219,6 +219,7 @@ export function createWebApp(options: CreateWebAppOptions): Express {
     app.use((req, res, next) => {
       if (
         isApiRequest(req.path)
+        || req.path === '/mcp'
         || req.path === '/healthz'
         || req.path === '/readyz'
         || req.path === '/metrics'

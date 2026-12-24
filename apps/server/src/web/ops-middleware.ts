@@ -80,7 +80,8 @@ export function registerOpsMiddleware(app: Express, options: OpsMiddlewareOption
     res.on('finish', () => {
       const elapsed = Date.now() - started;
       try {
-        if (UNSAFE.has(req.method)) {
+        // `/mcp` writes per-tool audit records with the verified token actor.
+        if (UNSAFE.has(req.method) && req.path !== '/mcp') {
           recordAudit(options.db, {
             actor: actorOf(req),
             action: `${req.method} ${req.path}`,

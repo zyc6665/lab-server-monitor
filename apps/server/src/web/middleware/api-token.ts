@@ -53,6 +53,9 @@ export function apiTokenPrincipal(req: { apiToken?: VerifiedApiToken }): Verifie
 
 export function apiTokenAuth(db: SqliteDatabase): RequestHandler {
   return (req, res, next) => {
+    // MCP enforces its own mandatory bearer-token auth + per-tool role gate;
+    // keep the global middleware strictly read-only for every other route.
+    if (req.path === '/mcp') return next();
     const token = presentedApiToken(req);
     if (!token) return next();
     const method = req.method.toUpperCase();

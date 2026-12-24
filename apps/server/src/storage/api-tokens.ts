@@ -127,6 +127,31 @@ export function listApiTokens(db: SqliteDatabase): ApiTokenRow[] {
   return rows.map(decode);
 }
 
+/** Lists personal self-scoped viewer tokens belonging to one laboratory member. */
+export function listMemberApiTokens(db: SqliteDatabase, memberId: number): ApiTokenRow[] {
+  const rows = db
+    .prepare(
+      `SELECT ${SELECT_COLUMNS}
+         FROM api_tokens t
+         LEFT JOIN members m ON m.id = t.member_id
+        WHERE t.member_id = ? AND t.role = 'viewer' AND t.scope = 'self'
+        ORDER BY t.id DESC`,
+    )
+    .all(memberId) as RawTokenRow[];
+  return rows.map(decode);
+}
+
+/** Revokes a personal self-scoped viewer token owned by `memberId`. */
+export function revokeMemberApiToken(db: SqliteDatabase, id: number, memberId: number): boolean {
+  const result = db
+    .prepare(
+      `DELETE FROM api_tokens
+        WHERE id = ? AND member_id = ? AND role = 'viewer' AND scope = 'self'`,
+    )
+    .run(id, memberId);
+  return result.changes > 0;
+}
+
 export function createApiToken(db: SqliteDatabase, input: CreateApiTokenInput): CreatedApiToken {
   const name = String(input.name ?? '').trim();
   if (name.length === 0 || name.length > 64) {

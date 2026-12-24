@@ -19,6 +19,7 @@ const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 /** Paths any signed-in account may call regardless of method. */
 const EXEMPT_PATHS = new Set([
   '/metrics',
+  '/mcp',
   '/login',
   '/logout',
   '/setup',
@@ -34,6 +35,7 @@ const EXEMPT_PATHS = new Set([
   '/api/my/profile',
   '/api/my/link-requests',
   '/api/my/reservations',
+  '/api/my/tokens',
 ]);
 
 const ADMIN_PREFIXES = [
@@ -138,9 +140,14 @@ export function requiredRole(method: string, path: string): Role | null {
     return null;
   }
   if (isOperatorHostAction(path)) return 'operator';
-  // Members manage their own container claims (self-scoped) without the admin
-  // role; the route re-checks the member id from the session for every write.
-  if (path === '/api/my/container-claims' || path.startsWith('/api/my/container-claims/')) {
+  // Members manage their own container claims and personal tokens (self-scoped)
+  // without the admin role; each route re-checks the member id from the session.
+  if (
+    path === '/api/my/container-claims'
+    || path.startsWith('/api/my/container-claims/')
+    || path === '/api/my/tokens'
+    || path.startsWith('/api/my/tokens/')
+  ) {
     return null;
   }
   // Self members may acknowledge/note their own visible alerts; the route
@@ -258,6 +265,7 @@ export function scopeGate(): RequestHandler {
     const path = req.path;
     if (
       path === '/my'
+      || path === '/mcp'
       || path === '/hosts'
       || path === '/alerts'
       || path.startsWith('/host/')
