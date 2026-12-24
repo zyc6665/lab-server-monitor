@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 #
 # Standalone server image. Build from the repository root:
-#   docker build -f deploy/Dockerfile -t lab-server-monitor:0.21.10 .
+#   docker build -f deploy/Dockerfile -t lab-server-monitor:0.21.11 .
 #
 FROM node:22-bookworm-slim AS build
 ENV PNPM_HOME=/pnpm

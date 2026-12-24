@@ -1,5 +1,19 @@
 # ServerMonitor 更新日志
 
+## v0.21.11 内置 MCP 服务（Agent 友好）与个人令牌自助管理
+
+- **服务端内置 Streamable HTTP MCP 端点（`POST /mcp`）**：复用 `smk_` API 令牌鉴权，按令牌角色（`viewer < operator < admin`）与可见范围（`self` / `all`）逐工具校验权限并写入 `audit_log`；现有 REST 接口继续对 `smk_` 令牌强制只读。
+- **首批五大领域 31 个 MCP 工具**：
+  - **主机与 GPU 状态**：`hosts_list`、`host_detail`（含实时 GPU UUID）、`host_history`、`disk_health`；
+  - **容器查询与认领**：`my_containers_list`、`containers_search`、`container_claim_submit`（认领/释放）、`container_claim_withdraw`；
+  - **账号绑定**：`my_links`、`link_request_submit`、`my_link_requests`；
+  - **GPU 预约 / 告警 / 任务**：`reservations_list`、`reservation_create`、`reservation_cancel`、`alerts_list`、`alert_ack`、`alert_note`、`alert_resolve`（`operator+`）、`tasks_list`（`operator+`）、`task_run`（`admin`）；
+  - **管理员用户与账号管理（`admin`）**：`admin_web_users_list`、`admin_web_user_update`、`admin_members_list`、`admin_member_create`、`admin_member_update`、`admin_member_links_list`、`admin_member_link_bind`、`admin_link_requests_list`、`admin_link_request_decide`、`admin_container_claims_list`、`admin_container_claim_decide`、`admin_lifecycle_summary`。
+- **同学个人令牌自助管理（`/api/my/tokens`）**：已绑定成员可在桌面端「账号设置 → MCP / 令牌」自助生成/吊销个人 `viewer (self)` 令牌（每人上限 10 个），并一键复制 Claude Code CLI 命令或 Cursor / 通用 MCP JSON 配置。
+- **管理员 API 令牌页增强**：支持新令牌一键复制及内联展示 `/mcp` 接入配置。
+
+---
+
 ## v0.21.10 全量定时任务可配置、表单与容器页面美化及账号绑定修复
 
 - **全部 14 个内置定时任务均支持编辑调度**：原固定周期的资产盘点、账号生命周期、通知重试、告警升级、容量预警、数据清理、存储采样（每日时间）与数据库备份（每天/每周与时间）全部开放配置并热重载生效；任务中心同时展示已停用任务便于直接启用与设置。
