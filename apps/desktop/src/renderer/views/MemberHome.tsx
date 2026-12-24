@@ -1,8 +1,9 @@
 /** Member home: only this member's accounts, usage and account issues. */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Cpu, HardDrive, RefreshCw, Server } from 'lucide-react';
 import { ExportButton } from './ExportButton';
 import { formatBytes, formatNumber, formatPercent, formatTime } from '../bridge';
+import { loadPreference, savePreference } from '../preferences';
 import { LaunchProgress } from './LoginView';
 import { ErrorBanner } from '../components';
 import { usePolled } from '../usePoll';
@@ -10,6 +11,7 @@ import { useTelemetry } from '../telemetry';
 import type { ReservationData } from '../api-types';
 import type { MemberNotice } from '../../shared/member-notices';
 import { blocked, ReservationWatch } from './reservation-plan';
+import { deviceKey } from './ReservationCalendar';
 import { Reservations } from './Reservations';
 import { gib, SampleStatus } from './LiveGpuPanel';
 import { ageLabel, freeMemory, liveFrame } from './live-data';
@@ -95,19 +97,52 @@ interface MemberOptions {
   onOpenProfile?(): void;
 }
 
+const WATCH_PREF_KEY = 'gpu-watch-rules-v1';
+
+interface SavedWatchPrefs {
+  minimum?: string;
+  model?: string;
+  count?: string;
+  mode?: string;
+  watchJobs?: boolean;
+  quiet?: boolean;
+  bookingNotices?: boolean;
+}
+
+function loadWatchPrefs(): SavedWatchPrefs {
+  try {
+    const raw = loadPreference(WATCH_PREF_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as SavedWatchPrefs;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 function MemberGpu({ hosts, onOpenHost, onNotice, hidden, failed, reservations, reload, view }: MemberOptions & {
   hosts: MemberHost[]; failed: boolean; reservations?: ReservationData; reload(): void;
   view: 'gpu' | 'booking';
 }) {
   const { series, now } = useTelemetry('self');
-  const [minimum, setMinimum] = useState('');
-  const [model, setModel] = useState('');
-  const [count, setCount] = useState('1');
-  const [mode, setMode] = useState('off');
-  const [watchJobs, setWatchJobs] = useState(false);
-  const [quiet, setQuiet] = useState(true);
-  const [bookingNotices, setBookingNotices] = useState(true);
+  const initialPrefs = useMemo(() => loadWatchPrefs(), []);
+  const [minimum, setMinimum] = useState(initialPrefs.minimum ?? '');
+  const [model, setModel] = useState(initialPrefs.model ?? '');
+  const [count, setCount] = useState(initialPrefs.count ?? '1');
+  const [mode, setMode] = useState(initialPrefs.mode ?? 'off');
+  const [watchJobs, setWatchJobs] = useState(initialPrefs.watchJobs ?? false);
+  const [quiet, setQuiet] = useState(initialPrefs.quiet ?? true);
+  const [bookingNotices, setBookingNotices] = useState(initialPrefs.bookingNotices ?? true);
   const [bookingWatch] = useState(() => new ReservationWatch());
+  const [pickedCard, setPickedCard] = useState<{ key: string; seq: number } | null>(null);
+  const bookingRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    savePreference(
+      WATCH_PREF_KEY,
+      JSON.stringify({ minimum, model, count, mode, watchJobs, quiet, bookingNotices }),
+    );
+  }, [minimum, model, count, mode, watchJobs, quiet, bookingNotices]);
   const rule = useMemo(() => ({ model, count: Math.max(1, Math.ceil(Number(count))), minimum: Math.max(0, Number(minimum)) }), [model, count, minimum]);
   const scope = JSON.stringify(hosts.filter(host => !host.silenced && host.account.state === 'present' && series[host.name]?.length)
     .map(host => [host.name, host.account.username]).sort());
@@ -192,25 +227,41 @@ function MemberGpu({ hosts, onOpenHost, onNotice, hidden, failed, reservations, 
           <label><input type="checkbox" checked={watchJobs} onChange={event => setWatchJobs(event.target.checked)} /> 作业消失提醒</label>
           {reservations && <label><input type="checkbox" checked={bookingNotices} onChange={event => setBookingNotices(event.target.checked)} /> 递补、到期和冲突提醒</label>}
           <label><input type="checkbox" checked={quiet} onChange={event => setQuiet(event.target.checked)} /> 22:00–08:00 免打扰</label>
-          <small>本次登录有效 · 连续 3 分钟无计算作业、利用率 ≤ 5%、显存占用 &lt; 10% 才提醒</small>
+          <small>已自动保存偏好 · 连续 3 分钟无计算作业、利用率 ≤ 5%、显存占用 &lt; 10% 才提醒</small>
           {reservations?.calendar && <small>空闲提醒排除未来 30 分钟内有预约或维护的卡。预约结束前 30 分钟和 10 分钟提醒。</small>}
         </div>
       </DashPanel>
       <DashPanel>
-        {resources.map(({ host, points, gpu }) => <DashRow key={`${host.name}/${gpu.uuid}`} icon={Cpu}
-          title={`${host.name} · GPU ${gpu.index} · 剩余 ${gib(freeMemory(gpu))}`}
-          subtitle={`${gpu.name} · ${unavailableSoon(host.name,gpu.uuid) ? '30 分钟内有预约或维护' : classifyCard(points, gpu, now)} · 利用率 ${formatPercent(gpu.util)} · 总显存 ${gib(gpu.total_mb)}`}
-          meta={<SampleStatus points={points} now={now} />} onClick={onOpenHost && (() => onOpenHost(host.name))} />)}
+        {resources.map(({ host, points, gpu }) => {
+          const canBook = Boolean(reservations && points.at(-1)?.quality === 'ok' && gpu.uuid);
+          return <DashRow key={`${host.name}/${gpu.uuid}`} icon={Cpu}
+            title={`${host.name} · GPU ${gpu.index} · 剩余 ${gib(freeMemory(gpu))}`}
+            subtitle={`${gpu.name} · ${unavailableSoon(host.name,gpu.uuid) ? '30 分钟内有预约或维护' : classifyCard(points, gpu, now)} · 利用率 ${formatPercent(gpu.util)} · 总显存 ${gib(gpu.total_mb)}`}
+            meta={<SampleStatus points={points} now={now} />}
+            trailing={canBook ? (
+              <button
+                type="button"
+                className="btn-secondary quick-book-btn"
+                onClick={() => {
+                  setPickedCard((prev) => ({ key: deviceKey({ host: host.name, uuid: gpu.uuid }), seq: (prev?.seq ?? 0) + 1 }));
+                  bookingRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                }}
+              >
+                一键预约
+              </button>
+            ) : undefined}
+            onClick={onOpenHost && (() => onOpenHost(host.name))} />;
+        })}
         {!resources.length && <DashEmpty icon={Cpu} tone="muted" text={hasSamples
           ? '没有满足条件的 GPU。已排除过期和缺测的读数。' : '当前仅有巡检快照，无法判断实时剩余显存。'} />}
       </DashPanel>
-      {reservations && <Reservations data={reservations} reload={reload} now={now} required={rule.count} cards={resources
+      {reservations && <div ref={bookingRef}><Reservations data={reservations} reload={reload} now={now} required={rule.count} pickedCard={pickedCard} cards={resources
         .filter(({ points, gpu }) => points.at(-1)?.quality === 'ok' && gpu.uuid)
         .map(({ host, gpu, points }) => {
           const state = classifyCard(points,gpu,now);
           return { host: host.name, uuid: gpu.uuid, gpu_index: gpu.index, idle: state === '空闲候选',
             label: `${host.name} · GPU ${gpu.index} · ${unavailableSoon(host.name,gpu.uuid) ? '近期有安排' : state}` };
-        }).sort((a,b)=>Number(b.idle)-Number(a.idle))} />}
+        }).sort((a,b)=>Number(b.idle)-Number(a.idle))} /></div>}
     </DashSection>
   );
   return view === 'gpu' ? <>{jobsSection}</> : <>{bookingSection}</>;

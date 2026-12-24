@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { Card, EmptyRow, ErrorBanner, Loading, Pill, StatCard } from '../components';
 import { fetchJson, postJson, sendJson } from '../bridge';
+import { confirmAction } from '../confirm';
 import { ExportButton } from './ExportButton';
 import { HostMonitoring, parseChecks, parseRules } from './HostMonitoring';
 import type { HostEntry, SilentWindow } from '../api-types';
@@ -224,7 +225,12 @@ function HostsTab(props: { onError: (value: string | null) => void; onNotice: (v
   }
 
   async function remove(host: HostEntry): Promise<void> {
-    if (!window.confirm(`确定删除主机 ${host.name}？`)) return;
+    if (!(await confirmAction({
+      title: '删除主机',
+      message: `确定删除主机「${host.name}」？删除后将停止该主机的轮询采集。`,
+      confirmLabel: '删除主机',
+      danger: true,
+    }))) return;
     try {
       await sendJson('DELETE', `/api/settings/hosts/${encodeURIComponent(host.name)}`);
       props.onNotice(`已删除主机 ${host.name}`);

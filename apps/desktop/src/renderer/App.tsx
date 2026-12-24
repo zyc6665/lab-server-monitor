@@ -2,10 +2,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Identity } from '../shared/types';
 import { memberNotices } from '../shared/member-notices';
-import { bridge, hasBridge } from './bridge';
+import { bridge, fetchJson, formatTime, hasBridge } from './bridge';
+import { ConfirmHost } from './confirm';
 import { ErrorBanner, TitleBar } from './components';
 import { GlobalSearch } from './GlobalSearch';
-import { Moon, Search, Sun } from 'lucide-react';
+import { Moon, Search, Sun, Wrench, X } from 'lucide-react';
 import { Navigation, Subnav } from './Navigation';
 import { loadPreference, savePreference } from './preferences';
 import { homeFor } from './home';
@@ -46,6 +47,16 @@ interface Toast {
   tone: 'danger' | 'warn' | 'muted';
 }
 
+interface MaintenanceWindow {
+  id: number;
+  scope_type: string;
+  scope: string | null;
+  starts_at: string;
+  ends_at: string;
+  reason?: string | null;
+  active: boolean;
+}
+
 let toastSeq = 0;
 
 export function App(): React.JSX.Element {
@@ -59,6 +70,9 @@ export function App(): React.JSX.Element {
   const [hostName, setHostName] = useState<string | null>(null);
   const [containerFocus, setContainerFocus] = useState<{ host: string; ref: string } | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [badges, setBadges] = useState<Partial<Record<Screen, number>>>({});
+  const [maintenance, setMaintenance] = useState<MaintenanceWindow[]>([]);
+  const [dismissedMaintenance, setDismissedMaintenance] = useState<number[]>([]);
   const [canRemember, setCanRemember] = useState(false);
   const [compact, setCompact] = useState(() => loadPreference('rail') === 'compact');
   const [displayMotion, setDisplayMotion] = useState(() => loadPreference('display-motion') || 'auto');
@@ -163,9 +177,63 @@ export function App(): React.JSX.Element {
     }
     resetSyncState();
     setIdentity(null);
+    setBadges({});
+    setMaintenance([]);
+    setDismissedMaintenance([]);
     setScreen('home');
     setPhase('login');
   }
+
+  // Poll pending approval/alert badges and upcoming maintenance windows.
+  useEffect(() => {
+    if (phase !== 'ready' || !identity) return undefined;
+    let cancelled = false;
+    const isAdmin = homeFor(identity) === 'admin';
+
+    const pollMeta = (): void => {
+      if (isAdmin) {
+        fetchJson<{
+          summary?: {
+            alerts_active?: number;
+            link_requests_pending?: number;
+            container_claims_pending?: number;
+          };
+        }>('/api/operations')
+          .then((payload) => {
+            if (cancelled) return;
+            const summary = payload.summary ?? {};
+            const pendingApprovals = Number(summary.link_requests_pending ?? 0) + Number(summary.container_claims_pending ?? 0);
+            setBadges({
+              alerts: Number(summary.alerts_active ?? 0),
+              access: pendingApprovals,
+            });
+          })
+          .catch(() => undefined);
+      } else {
+        fetchJson<{ counts?: { active?: number } }>('/api/alerts?status=active')
+          .then((payload) => {
+            if (cancelled) return;
+            setBadges({ alerts: Number(payload.counts?.active ?? 0) });
+          })
+          .catch(() => undefined);
+      }
+
+      fetchJson<{ windows?: MaintenanceWindow[] }>('/api/my/maintenance')
+        .then((payload) => {
+          if (!cancelled && Array.isArray(payload.windows)) {
+            setMaintenance(payload.windows);
+          }
+        })
+        .catch(() => undefined);
+    };
+
+    pollMeta();
+    const timer = window.setInterval(pollMeta, 30_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [phase, identity, screen]);
 
   async function refreshIdentity(): Promise<void> {
     if (!hasBridge()) return;
@@ -196,6 +264,7 @@ export function App(): React.JSX.Element {
 
   const groups = identity ? navigationFor(identity) : [];
   const group = groups.find(g => g.items.some(item => item.id === screen));
+  const activeMaintenance = maintenance.filter((item) => !dismissedMaintenance.includes(item.id));
   const themeLabel = dark ? '切换到浅色模式' : '切换到深色模式';
   return (
       <div className="app-shell ll-window" data-work={ready ? '' : undefined} data-compact={ready && compact ? '' : undefined}
@@ -229,14 +298,48 @@ export function App(): React.JSX.Element {
         {phase === 'login' && <LoginView serverUrl={serverUrl} canRemember={canRemember}
           reason={notice} onSignedIn={signedIn} onSettings={() => setSettingsOpen(true)} />}
         {ready && identity && <div className="shell">
-          <Navigation groups={groups} screen={screen} identity={identity} compact={compact}
+          <Navigation groups={groups} screen={screen} badges={badges} identity={identity} compact={compact}
             onNavigate={setScreen} onSettings={() => setSettingsOpen(true)} onLogout={() => void signOut()}
             onToggle={() => {
               setCompact(!compact);
               savePreference('rail', compact ? '' : 'compact');
             }} />
           <div className="ll-workspace">
-            <Subnav group={group} screen={screen} onNavigate={setScreen} />
+            <Subnav group={group} screen={screen} badges={badges} onNavigate={setScreen} />
+            {!wall && activeMaintenance.length > 0 ? (
+              <div className="maintenance-banner" role="status">
+                <Wrench size={15} strokeWidth={2} className="maintenance-banner-icon" aria-hidden="true" />
+                <div className="maintenance-banner-body">
+                  {activeMaintenance.slice(0, 2).map((item) => {
+                    const target = item.scope_type === 'all' ? '全部主机' : (item.scope || item.scope_type);
+                    return (
+                      <div key={item.id} className="maintenance-banner-line">
+                        <span className={`pill pill-${item.active ? 'danger' : 'warn'}`}>
+                          {item.active ? '维护中' : '即将维护'}
+                        </span>
+                        <strong>{target}</strong>
+                        <span className="maintenance-banner-time">
+                          {formatTime(item.starts_at)} – {formatTime(item.ends_at)}
+                        </span>
+                        {item.reason ? <span className="maintenance-banner-reason">· {item.reason}</span> : null}
+                      </div>
+                    );
+                  })}
+                  {activeMaintenance.length > 2 ? (
+                    <span className="muted small">另有 {activeMaintenance.length - 2} 个维护窗口</span>
+                  ) : null}
+                </div>
+                <button
+                  type="button"
+                  className="maintenance-banner-close"
+                  aria-label="隐藏维护提示"
+                  title="隐藏维护提示"
+                  onClick={() => setDismissedMaintenance((prev) => [...prev, ...activeMaintenance.map((w) => w.id)])}
+                >
+                  <X size={14} strokeWidth={2} />
+                </button>
+              </div>
+            ) : null}
             {!wall && (sync.failing || feedState === 'offline') ? (
               <div className={`connection-banner${sync.failing ? ' is-error' : ''}`} role="status">
                 <strong>{sync.failing ? '暂时无法从中心服务获取数据' : '实时事件流已断开'}</strong>
@@ -359,6 +462,8 @@ export function App(): React.JSX.Element {
             onClose={() => setSettingsOpen(false)}
           />
         ) : null}
+
+        <ConfirmHost />
       </div>
   );
 }

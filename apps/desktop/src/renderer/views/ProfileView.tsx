@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { KeyRound } from 'lucide-react';
 import { Card, EmptyRow, ErrorBanner, Loading, Pill } from '../components';
 import { bridge, fetchJson, formatTime, hasBridge, sendJson } from '../bridge';
+import { confirmAction } from '../confirm';
 import { McpSetupGuide, TokenRevealBanner } from './McpSetupGuide';
 
 interface Profile {
@@ -354,7 +355,12 @@ function PersonalMcpCard(): React.JSX.Element {
   }
 
   async function revoke(row: MyTokenRow): Promise<void> {
-    if (!window.confirm(`确定吊销个人令牌「${row.name}」？吊销后使用该令牌的 Agent 将立即失去访问权限。`)) return;
+    if (!(await confirmAction({
+      title: '吊销个人令牌',
+      message: `确定吊销个人令牌「${row.name}」？吊销后使用该令牌的 Agent 将立即失去访问权限。`,
+      confirmLabel: '吊销令牌',
+      danger: true,
+    }))) return;
     setError(null);
     setMessage(null);
     try {
@@ -417,7 +423,7 @@ function PersonalMcpCard(): React.JSX.Element {
           <div className="table-scroll">
             <table className="data-table">
               <thead>
-                <tr><th>名称</th><th>到期时间</th><th>最后使用</th><th>创建时间</th><th>操作</th></tr>
+                <tr><th>名称</th><th>到期时间</th><th>最后使用</th><th>创建时间</th><th className="col-actions">操作</th></tr>
               </thead>
               <tbody>
                 {tokens.length === 0 ? (

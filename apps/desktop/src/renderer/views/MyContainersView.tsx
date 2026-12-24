@@ -16,6 +16,7 @@ import type {
   MyContainersResponse,
 } from '../api-types';
 import { formatTime, fetchJson, sendJson } from '../bridge';
+import { confirmAction } from '../confirm';
 import { Card, EmptyRow, ErrorBanner, Loading, Pill } from '../components';
 import { claimKindLabel, claimStatusLabel, claimStatusTone } from './ContainerBindings';
 
@@ -170,7 +171,12 @@ export function MyContainersView(props: { onOpenProfile?: () => void } = {}): Re
   async function release(item: MyContainerBinding): Promise<void> {
     const bindingId = item.binding_id ?? item.id;
     if (!bindingId) return;
-    if (!window.confirm(`申请解绑容器「${item.name ?? item.container_ref ?? ''}」？审批通过后停止个人归属。`)) return;
+    if (!(await confirmAction({
+      title: '申请解绑容器',
+      message: `申请解绑容器「${item.name ?? item.container_ref ?? ''}」？审批通过后将停止个人归属。`,
+      confirmLabel: '提交解绑',
+      danger: true,
+    }))) return;
     setBusy(true);
     setError(null);
     setNotice(null);

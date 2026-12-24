@@ -1447,3 +1447,156 @@ html[data-theme='dark'] .btn-primary {
     gap: 6px;
   }
 }
+
+/* ------------------------------------------- confirm dialog & global banners */
+
+.confirm-backdrop {
+  z-index: 90;
+}
+
+.confirm-modal {
+  max-width: 440px;
+}
+
+.confirm-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.confirm-icon-danger {
+  color: var(--danger);
+  flex: none;
+}
+
+.confirm-message {
+  margin: 0;
+  padding: 2px 0 4px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-muted);
+  white-space: pre-line;
+}
+
+.maintenance-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 16px;
+  border-bottom: 1px solid color-mix(in srgb, var(--warn) 36%, var(--border));
+  background: color-mix(in srgb, var(--warn) 11%, var(--bg-elevated));
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.maintenance-banner-icon {
+  color: var(--warn);
+  flex: none;
+  margin-top: 2px;
+}
+
+.maintenance-banner-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
+.maintenance-banner-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.maintenance-banner-time {
+  color: var(--text-muted);
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: 12px;
+}
+
+.maintenance-banner-reason {
+  color: var(--text-muted);
+}
+
+.maintenance-banner-close {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.maintenance-banner-close:hover {
+  background: color-mix(in srgb, var(--warn) 18%, transparent);
+  color: var(--text);
+}
+
+.bulk-review-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.audit-quick-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px var(--card-pad, 18px) 10px;
+}
+
+.quick-duration-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex-basis: 100%;
+}
+
+.mcp-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.mcp-filter-chip:hover {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border-strong));
+}
+
+.mcp-filter-chip.is-active {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-elevated));
+  font-weight: 600;
+}
+
+.quick-book-btn {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.data-table th.col-actions {
+  text-align: right;
+}

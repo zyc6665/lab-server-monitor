@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Card, EmptyRow, ErrorBanner, Loading, Pill, StatCard } from '../components';
 import { bridge, fetchJson, formatTime, hasBridge, postJson, sendJson } from '../bridge';
+import { confirmAction } from '../confirm';
 import { McpSetupGuide, TokenRevealBanner } from './McpSetupGuide';
 import type { AccountLinkRow, ApiTokenRow, LifecycleRow, LinkRequestRow, MemberRow, UsersResponse, WebUserRow } from '../api-types';
 import { memberLabel, MembersTab } from './AccessMembers';
@@ -55,29 +56,51 @@ export function AccessView(): React.JSX.Element {
   const [tab, setTab] = useState<Tab>('accounts');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [pendingLinks, setPendingLinks] = useState(0);
+  const [pendingClaims, setPendingClaims] = useState(0);
+
+  const refreshPending = useCallback(() => {
+    fetchJson<{ requests: unknown[] }>('/api/access/link-requests?status=pending')
+      .then((payload) => setPendingLinks(payload.requests.length))
+      .catch(() => undefined);
+    fetchJson<{ claims: unknown[] }>('/api/containers/claims?status=pending')
+      .then((payload) => setPendingClaims(payload.claims.length))
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    refreshPending();
+  }, [refreshPending, tab]);
+
+  const badgeOf = (id: Tab): number => (id === 'links' ? pendingLinks : id === 'claims' ? pendingClaims : 0);
+
   return (
     <div className="page">
       <header className="page-head">
         <div>
           <h1>用户与权限</h1>
-          <p className="page-sub">管理平台登录、成员档案、服务器账号关联与只读 API 令牌。</p>
+          <p className="page-sub">管理平台登录、成员档案、服务器账号关联与 API / MCP 令牌。</p>
         </div>
       </header>
       {error ? <ErrorBanner message={error} /> : null}
       {notice ? <p className="notice-line">{notice}</p> : null}
       <div className="filter-bar">
         <div className="tabs access-tabs">
-          {TABS.map((item) => (
-            <button key={item.id} type="button" className={`tab ${tab === item.id ? 'is-active' : ''}`} onClick={() => { setTab(item.id); setNotice(null); setError(null); }}>
-              {item.label}
-            </button>
-          ))}
+          {TABS.map((item) => {
+            const count = badgeOf(item.id);
+            return (
+              <button key={item.id} type="button" className={`tab ${tab === item.id ? 'is-active' : ''}`} onClick={() => { setTab(item.id); setNotice(null); setError(null); }}>
+                {item.label}
+                {count > 0 ? <em className="ll-tab-badge">{count > 99 ? '99+' : count}</em> : null}
+              </button>
+            );
+          })}
         </div>
       </div>
       {tab === 'accounts' ? <AccountsTab onError={setError} onNotice={setNotice} /> : null}
       {tab === 'members' ? <MembersTab onNotice={setNotice} /> : null}
-      {tab === 'links' ? <LinksTab onError={setError} onNotice={setNotice} /> : null}
-      {tab === 'claims' ? <ContainerClaimsReview onError={setError} onNotice={setNotice} /> : null}
+      {tab === 'links' ? <LinksTab onError={setError} onNotice={(msg) => { setNotice(msg); refreshPending(); }} /> : null}
+      {tab === 'claims' ? <ContainerClaimsReview onError={setError} onNotice={(msg) => { setNotice(msg); refreshPending(); }} /> : null}
       {tab === 'bulk' ? <BulkAccounts /> : null}
       {tab === 'lifecycle' ? <LifecycleTab onError={setError} onNotice={setNotice} /> : null}
       {tab === 'tokens' ? <TokensTab onError={setError} onNotice={setNotice} /> : null}
@@ -183,7 +206,12 @@ function AccountsTab(props: { onError: (v: string | null) => void; onNotice: (v:
   }
 
   async function remove(row: WebUserRow): Promise<void> {
-    if (!window.confirm(`确定删除平台账号 ${row.username}？`)) return;
+    if (!(await confirmAction({
+      title: '删除平台账号',
+      message: `确定删除平台账号「${row.username}」？删除后该账号将无法登录平台。`,
+      confirmLabel: '删除账号',
+      danger: true,
+    }))) return;
     try {
       await sendJson('DELETE', `/api/access/users/${row.id}`);
       props.onNotice(`已删除账号 ${row.username}`); load(); reloadMembers();
@@ -294,10 +322,16 @@ function LinksTab(props: { onError: (v: string | null) => void; onNotice: (v: st
   const [fleet, setFleet] = useState<UsersResponse | null>(null);
   const [provision, setProvision] = useState<{ host: string; account: string } | null>(null);
   const [requests, setRequests] = useState<LinkRequestRow[]>([]);
+  const [selectedRequests, setSelectedRequests] = useState<number[]>([]);
+  const [batchBusy, setBatchBusy] = useState(false);
 
   const loadRequests = (): void => {
     fetchJson<{ requests: LinkRequestRow[] }>('/api/access/link-requests?status=pending')
-      .then((payload) => setRequests(payload.requests))
+      .then((payload) => {
+        setRequests(payload.requests);
+        const ids = new Set(payload.requests.map((r) => r.id));
+        setSelectedRequests((prev) => prev.filter((id) => ids.has(id)));
+      })
       .catch(() => undefined);
   };
   useEffect(loadRequests, []);
@@ -316,6 +350,38 @@ function LinksTab(props: { onError: (v: string | null) => void; onNotice: (v: st
     } catch (cause) {
       props.onError(cause instanceof Error ? cause.message : '处理申请失败');
     }
+  }
+
+  async function decideRequestsBulk(action: 'approve' | 'reject'): Promise<void> {
+    if (selectedRequests.length === 0 || batchBusy) return;
+    if (action === 'reject' && !(await confirmAction({
+      title: '批量驳回绑定申请',
+      message: `确定批量驳回所选的 ${selectedRequests.length} 条服务器账号绑定申请？`,
+      confirmLabel: '批量驳回',
+      danger: true,
+    }))) return;
+    setBatchBusy(true);
+    let ok = 0;
+    const failed: string[] = [];
+    for (const id of selectedRequests) {
+      try {
+        await postJson(`/api/access/link-requests/${id}/${action}`, {});
+        ok += 1;
+      } catch (cause) {
+        failed.push(`#${id}：${cause instanceof Error ? cause.message : '失败'}`);
+      }
+    }
+    setBatchBusy(false);
+    setSelectedRequests([]);
+    if (ok > 0) {
+      const label = action === 'approve' ? '批准' : '驳回';
+      props.onNotice(`已批量${label} ${ok} 条绑定申请${failed.length > 0 ? `（${failed.length} 条失败）` : ''}`);
+    }
+    if (failed.length > 0) {
+      props.onError(`部分申请处理失败：${failed.slice(0, 3).join('；')}`);
+    }
+    loadRequests();
+    load();
   }
 
   function openProvision(row: AccountLinkRow): void {
@@ -393,25 +459,72 @@ function LinksTab(props: { onError: (v: string | null) => void; onNotice: (v: st
       </div>}>
       {requests.length > 0 ? (
         <div className="admin-inset" style={{ marginBottom: 12 }}>
-          <p className="muted">成员提交的绑定申请 · 待处理 {requests.length} 条</p>
-          <table className="data-table">
-            <thead><tr><th>成员</th><th>主机</th><th>服务器账号</th><th>说明</th><th>提交时间</th><th>操作</th></tr></thead>
-            <tbody>
-              {requests.map((request) => (
-                <tr key={request.id}>
-                  <td>{request.display_name ?? request.member_id}</td>
-                  <td>{request.host_name}</td>
-                  <td>{request.username}</td>
-                  <td>{request.note ?? '—'}</td>
-                  <td>{formatTime(request.created_at)}</td>
-                  <td className="cell-actions">
-                    <button className="btn-link" onClick={() => void decideRequest(request.id, 'approve')}>批准</button>
-                    <button className="btn-link" onClick={() => void decideRequest(request.id, 'reject')}>驳回</button>
-                  </td>
+          <div className="bulk-review-bar">
+            <p className="muted" style={{ margin: 0 }}>
+              成员提交的绑定申请 · 待处理 <strong>{requests.length}</strong> 条
+              {selectedRequests.length > 0 ? ` · 已选 ${selectedRequests.length} 条` : ''}
+            </p>
+            <div className="page-actions">
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={batchBusy || selectedRequests.length === 0}
+                onClick={() => void decideRequestsBulk('approve')}
+              >
+                批量批准{selectedRequests.length > 0 ? `（${selectedRequests.length}）` : ''}
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={batchBusy || selectedRequests.length === 0}
+                onClick={() => void decideRequestsBulk('reject')}
+              >
+                批量驳回
+              </button>
+            </div>
+          </div>
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th style={{ width: 34 }}>
+                    <input
+                      type="checkbox"
+                      aria-label="全选待处理申请"
+                      checked={requests.length > 0 && selectedRequests.length === requests.length}
+                      onChange={(e) => setSelectedRequests(e.target.checked ? requests.map((r) => r.id) : [])}
+                    />
+                  </th>
+                  <th>成员</th><th>主机</th><th>服务器账号</th><th>说明</th><th>提交时间</th><th className="col-actions">操作</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {requests.map((request) => (
+                  <tr key={request.id}>
+                    <td>
+                      <input
+                        type="checkbox"
+                        aria-label={`选择申请 ${request.host_name}/${request.username}`}
+                        checked={selectedRequests.includes(request.id)}
+                        onChange={(e) => setSelectedRequests((prev) =>
+                          e.target.checked ? [...prev, request.id] : prev.filter((id) => id !== request.id),
+                        )}
+                      />
+                    </td>
+                    <td>{request.display_name ?? request.member_id}</td>
+                    <td>{request.host_name}</td>
+                    <td>{request.username}</td>
+                    <td>{request.note ?? '—'}</td>
+                    <td>{formatTime(request.created_at)}</td>
+                    <td className="cell-actions">
+                      <button type="button" className="btn-link" disabled={batchBusy} onClick={() => void decideRequest(request.id, 'approve')}>批准</button>
+                      <button type="button" className="btn-link btn-link-danger" disabled={batchBusy} onClick={() => void decideRequest(request.id, 'reject')}>驳回</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       ) : null}
       <div className="filter-bar">
@@ -536,8 +649,13 @@ function LifecycleTab(props: { onError: (v: string | null) => void; onNotice: (v
   async function apply(row?: LifecycleRow): Promise<void> {
     const label = row?.disabled_at ? '恢复关联' : '停用关联';
     const target = row ? row.host_name + ' / ' + row.username : '';
-    if (!window.confirm(row ? target + ' · 确认' + label + '？仅更改平台关联，不修改主机登录权限。'
-      : '处理全部已到期账号？此操作不受当前筛选限制。所有到期的平台账号将停用，已到期的服务器账号关联将被忽略。主机上的账号和文件会保留。')) return;
+    if (!(await confirmAction({
+      title: row ? `确认${label}` : '批量处理到期账号',
+      message: row ? `${target} · 确认${label}？仅更改平台关联，不修改主机登录权限。`
+        : '处理全部已到期账号？此操作不受当前筛选限制。所有到期的平台账号将停用，已到期的服务器账号关联将被忽略。主机上的账号和文件会保留。',
+      confirmLabel: row ? label : '确认处理',
+      danger: true,
+    }))) return;
     setBusy(true);
     props.onNotice(null);
     try {
@@ -620,7 +738,12 @@ function TokensTab(props: { onError: (v: string | null) => void; onNotice: (v: s
   }
 
   async function revoke(row: ApiTokenRow): Promise<void> {
-    if (!window.confirm(`确定吊销令牌 ${row.name}？`)) return;
+    if (!(await confirmAction({
+      title: '吊销 API 令牌',
+      message: `确定吊销令牌「${row.name}」？吊销后使用该令牌的脚本与 MCP Agent 将立即失效。`,
+      confirmLabel: '吊销令牌',
+      danger: true,
+    }))) return;
     try {
       await sendJson('DELETE', `/api/access/tokens/${row.id}`);
       props.onNotice(`已吊销令牌 ${row.name}`); load();
@@ -642,7 +765,7 @@ function TokensTab(props: { onError: (v: string | null) => void; onNotice: (v: s
         }}>新建令牌</button>}>
         <div className="table-scroll">
           <table className="data-table">
-            <thead><tr><th>名称</th><th>角色</th><th>范围</th><th>成员</th><th>到期</th><th>最后使用</th><th>操作</th></tr></thead>
+            <thead><tr><th>名称</th><th>角色</th><th>范围</th><th>成员</th><th>到期</th><th>最后使用</th><th className="col-actions">操作</th></tr></thead>
             <tbody>
               {rows.length === 0 ? <EmptyRow colSpan={7} text="还没有 API 令牌" /> : rows.map((row) => (
                 <tr key={row.id}>

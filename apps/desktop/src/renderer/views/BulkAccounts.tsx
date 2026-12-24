@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { MemberRow, UserPlan } from '../api-types';
 import { ApiRequestError, fetchJson, postJson } from '../bridge';
+import { confirmAction } from '../confirm';
 import { Card, ErrorBanner, Loading } from '../components';
 import { apiOperation, needsPassword, USER_OPERATIONS, USER_OPERATION_LABELS, type UserOperation } from '../users-admin';
 import { identities, memberLabel } from './AccessMembers';
@@ -119,7 +120,11 @@ export function BulkAccounts(): React.JSX.Element {
     try {
       if (platform) {
         const grant = role === 'viewer' ? '成员 · 本人主机' : '运维 · ' + (scope === 'all' ? '全部主机' : '本人主机');
-        if (!window.confirm('为选中的 ' + members.length + ' 名成员开通平台登录？权限为 ' + grant + '。')) return;
+        if (!(await confirmAction({
+          title: '批量开通平台登录',
+          message: `为选中的 ${members.length} 名成员开通平台登录？权限为 ${grant}。`,
+          confirmLabel: '确认开通',
+        }))) return;
         const response = await postJson<PlatformResult>('/api/access/users/bulk', {
           member_ids: members, role, scope: role === 'viewer' ? 'self' : scope, [secretKey]: secret,
         });
@@ -138,7 +143,13 @@ export function BulkAccounts(): React.JSX.Element {
     } finally { setBusy(false); }
   }
   async function execute(): Promise<void> {
-    if (!batch || submitted || !targets || !window.confirm('确认执行“' + label + '”？共 ' + targets + ' 个可执行目标。')) return;
+    if (!batch || submitted || !targets) return;
+    if (!(await confirmAction({
+      title: `确认执行「${label}」`,
+      message: `将对 ${targets} 个可执行目标执行「${label}」，是否继续？`,
+      confirmLabel: '开始执行',
+      danger: true,
+    }))) return;
     setBusy(true);
     setSubmitted(true);
     setError('');
@@ -184,10 +195,14 @@ export function BulkAccounts(): React.JSX.Element {
         })}</tbody>
       </table></div>
       <div className="page-actions">
-        <button className="btn-secondary" disabled={busy || poll} onClick={() => {
-          if (submitted && !finished && !window.confirm('返回后将停止查看进度，已提交的任务仍会继续。确认返回？')) return;
+        <button className="btn-secondary" disabled={busy || poll} onClick={() => void (async () => {
+          if (submitted && !finished && !(await confirmAction({
+            title: '返回选择',
+            message: '返回后将停止查看进度，已提交的任务仍会继续执行。确认返回？',
+            confirmLabel: '确认返回',
+          }))) return;
           setBatch(null); setProgress(null); setSubmitted(false); setError('');
-        }}>返回选择</button>
+        })()}>返回选择</button>
         {!submitted && <button className="btn-primary" disabled={!targets || busy} onClick={() => void execute()}>确认执行 {targets} 项</button>}
         {submitted && !poll && !busy && !finished && <button className="btn-primary" onClick={() => { setPoll(true); setError(''); }}>重新查询进度</button>}
       </div>

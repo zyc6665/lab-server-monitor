@@ -15,6 +15,7 @@ import type {
   ClaimStatus, ContainerClaim, ContainerItem, ContainersResponse, UserHostRow,
 } from '../api-types';
 import { fetchJson, formatTime, postJson } from '../bridge';
+import { confirmAction } from '../confirm';
 import { Card, EmptyRow, ErrorBanner, Loading, Pill } from '../components';
 
 export type ContainerFilter = 'all' | 'running' | 'gpu' | 'unbound' | 'shared' | 'offline';
@@ -402,7 +403,12 @@ export function ContainerClaimsReview(props: {
 
   async function runBatch(action: 'approve' | 'reject'): Promise<void> {
     if (selected.length === 0) return;
-    if (action === 'reject' && !window.confirm(`确定批量驳回所选的 ${selected.length} 条申请？`)) return;
+    if (action === 'reject' && !(await confirmAction({
+      title: '批量驳回容器申请',
+      message: `确定批量驳回所选的 ${selected.length} 条容器申请？`,
+      confirmLabel: '批量驳回',
+      danger: true,
+    }))) return;
     setBatchBusy(true);
     let ok = 0;
     const failed: string[] = [];

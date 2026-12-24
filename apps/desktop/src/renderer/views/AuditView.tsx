@@ -85,6 +85,13 @@ export function AuditView(): React.JSX.Element {
     setPath(auditPath({ actor: '', action: '', from: '', to: '', offset: 0 }));
   }
 
+  function quickAction(nextAction: string): void {
+    setAction(nextAction);
+    setOffset(0);
+    setApplied(0);
+    setPath(auditPath({ actor, action: nextAction, from, to, offset: 0 }));
+  }
+
   const entries = data?.entries ?? [];
   const total = data?.total ?? 0;
   const first = total === 0 ? 0 : offset + 1;
@@ -100,15 +107,46 @@ export function AuditView(): React.JSX.Element {
       </header>
 
       <Card title="筛选" hint={`共 ${total} 条`}>
+        <div className="audit-quick-bar">
+          <span className="mcp-caps-label">快捷筛选</span>
+          <button
+            type="button"
+            className={`mcp-filter-chip${action === '' ? ' is-active' : ''}`}
+            onClick={() => quickAction('')}
+          >
+            全部记录
+          </button>
+          <button
+            type="button"
+            className={`mcp-filter-chip${action === 'mcp:*' ? ' is-active' : ''}`}
+            onClick={() => quickAction('mcp:*')}
+          >
+            仅看 MCP 调用
+          </button>
+          <button
+            type="button"
+            className={`mcp-filter-chip${action === 'POST /api/access/tokens' ? ' is-active' : ''}`}
+            onClick={() => quickAction('POST /api/access/tokens')}
+          >
+            管理员建令牌
+          </button>
+          <button
+            type="button"
+            className={`mcp-filter-chip${action === 'POST /api/my/tokens' ? ' is-active' : ''}`}
+            onClick={() => quickAction('POST /api/my/tokens')}
+          >
+            个人建令牌
+          </button>
+        </div>
         <div className="filter-fields audit-filters">
           <label className="field">
             <span>操作者</span>
-            <input className="text-input" value={actor} placeholder="例如 admin"
+            <input className="text-input" value={actor} placeholder="例如 admin 或 token:alice"
               onChange={(event) => setActor(event.target.value)} />
           </label>
           <label className="field">
-            <span>动作</span>
-            <input className="text-input" value={action} placeholder="例如 POST /api/settings"
+            <span>动作（支持前缀 *）</span>
+            <input className="text-input" value={action} placeholder="例如 mcp:* 或 POST /api/settings"
               onChange={(event) => setAction(event.target.value)} />
           </label>
           <label className="field">
@@ -160,7 +198,10 @@ export function AuditView(): React.JSX.Element {
                   <tr key={entry.id}>
                     <td className="mono small" title={entry.at ?? ''}>{formatTime(entry.at)}</td>
                     <td>{entry.actor ?? '—'}</td>
-                    <td className="mono small">{entry.action}</td>
+                    <td className="mono small">
+                      {entry.action.startsWith('mcp:') ? <Pill text="MCP" tone="ok" /> : null}{' '}
+                      {entry.action}
+                    </td>
                     <td className="mono small">{entry.target ?? '—'}</td>
                     <td className="mono small">{entry.ip ?? '—'}</td>
                     <td>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { MemberRow } from '../api-types';
 import { fetchJson, postJson, sendJson } from '../bridge';
+import { confirmAction } from '../confirm';
 import { Card, EmptyRow, ErrorBanner, Loading, Pill } from '../components';
 
 export const identities: Record<string, string> = { student: '学生', teacher: '教师', external: '外部人员', other: '其他' };
@@ -41,7 +42,12 @@ export function MembersTab({ onNotice }: { onNotice: (value: string) => void }):
     const warning = remove ? '删除档案和所有别名，并解除平台及服务器账号绑定？账号本身会保留。'
       : disable ? '停用成员将同时停用平台登录、终止会话并忽略服务器账号关联。确认继续？'
       : '恢复成员档案后仍需单独启用平台登录和账号关联。确认继续？';
-    if (!window.confirm(memberLabel(row) + '\n' + warning)) return;
+    if (!(await confirmAction({
+      title: remove ? '删除成员档案' : disable ? '停用实验室成员' : '恢复实验室成员',
+      message: `${memberLabel(row)}\n${warning}`,
+      confirmLabel: remove ? '删除档案' : disable ? '确认停用' : '确认恢复',
+      danger: remove || disable,
+    }))) return;
     setBusy(true);
     try {
       await sendJson(remove ? 'DELETE' : 'PATCH', base + '/' + row.id, remove ? {} : { status: disable ? 'disabled' : 'active' });
@@ -150,7 +156,12 @@ function AliasesDialog({ member, close }: { member: MemberRow; close: () => void
       .catch(e => setError(e.message)).finally(() => setBusy(false));
   }, [path]);
   async function change(row?: Alias): Promise<void> {
-    if (row && !window.confirm('移除别名 ' + row.value + '？')) return;
+    if (row && !(await confirmAction({
+      title: '移除成员别名',
+      message: `确定移除别名「${row.value}」？`,
+      confirmLabel: '移除',
+      danger: true,
+    }))) return;
     setBusy(true);
     setError('');
     try {

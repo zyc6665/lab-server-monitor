@@ -48,6 +48,16 @@ body {font-family: inherit;}
   transition:color .2s,background .2s,box-shadow .2s;
 }
 .ll-nav svg {width:17px;height:17px;stroke-width:1.8;flex:none;}
+.ll-nav-badge,.ll-tab-badge {
+  display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;
+  border-radius:999px;font-style:normal;font-size:11px;font-weight:650;line-height:1;
+  background:var(--danger, #dc2626);color:#fff;
+}
+.ll-nav-badge {margin-left:auto;}
+.ll-tab-badge {margin-left:2px;min-width:16px;height:16px;font-size:10.5px;}
+[data-compact] .ll-rail .ll-nav-badge {
+  position:absolute;top:5px;right:6px;min-width:15px;height:15px;padding:0 4px;font-size:10px;
+}
 .ll-rail nav .ll-nav {margin-bottom:3px;}
 .ll-nav:hover {background:var(--bg-subtle);color:var(--ink);}
 .ll-nav[aria-current] {

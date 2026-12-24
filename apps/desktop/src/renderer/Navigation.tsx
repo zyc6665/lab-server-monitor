@@ -20,6 +20,7 @@ export function Navigation(props: {
   identity: Identity;
   groups: NavGroup[];
   screen: Screen;
+  badges?: Partial<Record<Screen, number>>;
   compact: boolean;
   onToggle(): void;
   onNavigate(screen: Screen): void;
@@ -36,11 +37,13 @@ export function Navigation(props: {
         const id = group.items[0]!.id;
         const Icon = screenIcons[id];
         const selected = group.items.some(item => item.id === props.screen);
+        const badgeCount = group.items.reduce((sum, item) => sum + (props.badges?.[item.id] ?? 0), 0);
         return <div key={id}>
           {group.section && <div className="ll-section">{group.section}</div>}
-          <button type="button" className="ll-nav" title={group.label} aria-label={group.label}
-            aria-current={selected ? 'page' : undefined} onClick={() => props.onNavigate(id)}>
+          <button type="button" className="ll-nav" title={badgeCount > 0 ? `${group.label}（${badgeCount} 项待处理）` : group.label}
+            aria-label={group.label} aria-current={selected ? 'page' : undefined} onClick={() => props.onNavigate(id)}>
             <Icon /><span>{group.label}</span>
+            {badgeCount > 0 ? <em className="ll-nav-badge">{badgeCount > 99 ? '99+' : badgeCount}</em> : null}
           </button>
         </div>;
       })}
@@ -69,15 +72,22 @@ export function Navigation(props: {
 }
 
 export function Subnav(props: {
-  group: NavGroup | undefined; screen: Screen; onNavigate(screen: Screen): void;
+  group: NavGroup | undefined;
+  screen: Screen;
+  badges?: Partial<Record<Screen, number>>;
+  onNavigate(screen: Screen): void;
 }): React.JSX.Element | null {
   const { group } = props;
   if (!group || group.items.length < 2) return null;
   return <nav className="ll-tabs" aria-label={group.label}>
     {group.items.map(item => {
       const Icon = tabIcons[item.id] ?? screenIcons[item.id];
+      const badgeCount = props.badges?.[item.id] ?? 0;
       return <button key={item.id} type="button" aria-current={item.id === props.screen ? 'page' : undefined}
-        onClick={() => props.onNavigate(item.id)}><Icon size={15} />{item.label}</button>;
+        onClick={() => props.onNavigate(item.id)}>
+        <Icon size={15} />{item.label}
+        {badgeCount > 0 ? <em className="ll-tab-badge">{badgeCount > 99 ? '99+' : badgeCount}</em> : null}
+      </button>;
     })}
   </nav>;
 }

@@ -1,16 +1,36 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ReservationData } from '../api-types';
 import { formatTime, postJson } from '../bridge';
 import { Card, Pill } from '../components';
 import { deviceKey, localInput, ReservationCalendar, UsageSummary, type CardOption } from './ReservationCalendar';
 import { blocked } from './reservation-plan';
 
-export function Reservations({ data, reload, cards, required = 1, now = data.now ?? Date.now() }: {
-  data: ReservationData; reload(): void; cards?: CardOption[]; required?: number; now?: number;
+const QUICK_DURATIONS: Array<{ label: string; minutes: number }> = [
+  { label: '30 分钟', minutes: 30 },
+  { label: '1 小时', minutes: 60 },
+  { label: '2 小时', minutes: 120 },
+  { label: '4 小时', minutes: 240 },
+  { label: '8 小时', minutes: 480 },
+];
+
+export function Reservations({ data, reload, cards, required = 1, now = data.now ?? Date.now(), pickedCard }: {
+  data: ReservationData;
+  reload(): void;
+  cards?: CardOption[];
+  required?: number;
+  now?: number;
+  pickedCard?: { key: string; seq: number } | null;
 }) {
   const [cardKey, setCardKey] = useState('');
   const [start, setStart] = useState('');
   const [minutes, setMinutes] = useState(60);
+
+  useEffect(() => {
+    if (!pickedCard) return;
+    setCardKey(pickedCard.key);
+    setStart('');
+    setMessage('已预选该 GPU，选择时长后即可提交预约。');
+  }, [pickedCard]);
   const [memberId, setMemberId] = useState(0);
   const [limit, setLimit] = useState<number | null>(null);
   const [daily,setDaily] = useState<string>();
@@ -68,6 +88,19 @@ export function Reservations({ data, reload, cards, required = 1, now = data.now
       <label>开始<input type="datetime-local" value={start} onChange={event => setStart(event.target.value)} /></label>
       <label>分钟<input type="number" min={15} max={480} required value={minutes || ''} onChange={event => setMinutes(Number(event.target.value))} /></label>
       <button type="submit" className="btn-primary" disabled={busy || !selected || data.items.length >= (data.quota ?? 0)}>提交预约</button>
+      <div className="quick-duration-bar" role="group" aria-label="快捷预约时长">
+        <span className="mcp-caps-label">快捷时长</span>
+        {QUICK_DURATIONS.map((preset) => (
+          <button
+            key={preset.minutes}
+            type="button"
+            className={`mcp-filter-chip${minutes === preset.minutes ? ' is-active' : ''}`}
+            onClick={() => setMinutes(preset.minutes)}
+          >
+            {preset.label}
+          </button>
+        ))}
+      </div>
       {overlap && <small className="booking-warning">所选时段已有安排。与他人预约重叠时进入候补，维护或本人重复时段无法提交。</small>}
       <small>留空立即开始，可提前 7 天，时长 15–480 分钟。逐卡提交，推荐仅表示日历可约，实际空闲和额度以使用前核对为准。</small>
     </form> : <form className="gpu-rules reservation-controls" onSubmit={event => {
