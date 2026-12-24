@@ -1,14 +1,14 @@
 import {
   Activity, Bell, Boxes, CalendarClock, ChartNoAxesCombined, ClipboardList, Cpu, Database, FileChartColumn,
   HardDrive, Layers3, LayoutDashboard, ListChecks, LogOut, PanelLeftClose, PanelLeftOpen, Radar,
-  ScrollText, Server, Settings2, ShieldCheck, SlidersHorizontal, SquareTerminal, UserRoundCog, UsersRound,
+  ScrollText, Server, Settings2, ShieldCheck, SlidersHorizontal, SquareTerminal, UserRound, UserRoundCog, UsersRound,
 } from 'lucide-react';
 import type { Identity } from '../shared/types';
 import { roleLabel } from './home';
 import type { NavGroup, Screen } from './nav';
 
 export const screenIcons = {
-  home: Radar, wall: Layers3, containers: Boxes, queue: LayoutDashboard, alerts: Bell, hosts: Server, compute: Layers3,
+  home: Radar, my: UserRound, wall: Layers3, containers: Boxes, queue: LayoutDashboard, alerts: Bell, hosts: Server, compute: Layers3,
   tasks: CalendarClock, settings: SlidersHorizontal, profile: UserRoundCog,
   users: UsersRound, terminal: SquareTerminal, disk: HardDrive, inventory: Database,
   reports: FileChartColumn, slurm: Activity, operations: ListChecks, access: ShieldCheck, audit: ScrollText,
@@ -51,10 +51,17 @@ export function Navigation(props: {
     <button type="button" className="ll-nav" title="客户端设置" aria-label="客户端设置" onClick={props.onSettings}>
       <Settings2 /><span>客户端设置</span>
     </button>
-    <div className="ll-person" title={user + ' · ' + roleLabel(identity)}>
+    <button
+      type="button"
+      className="ll-person"
+      title={`${user} · ${roleLabel(identity)}（点击打开账号设置）`}
+      aria-label="打开账号设置"
+      aria-current={props.screen === 'profile' ? 'page' : undefined}
+      onClick={() => props.onNavigate('profile')}
+    >
       <b>{Array.from(user)[0]?.toUpperCase()}</b>
       <span>{user}<small>{roleLabel(identity)}</small></span>
-    </div>
+    </button>
     <button type="button" className="ll-nav" title="退出登录" aria-label="退出登录" onClick={props.onLogout}>
       <LogOut /><span>退出登录</span>
     </button>

@@ -167,6 +167,16 @@ export function App(): React.JSX.Element {
     setPhase('login');
   }
 
+  async function refreshIdentity(): Promise<void> {
+    if (!hasBridge()) return;
+    try {
+      const current = await bridge().api.identity();
+      if (current && current.logged_in) setIdentity(current);
+    } catch {
+      // Keep the existing identity if the probe fails transiently.
+    }
+  }
+
   function openHost(name: string): void {
     setHostName(name);
   }
@@ -250,8 +260,18 @@ export function App(): React.JSX.Element {
                 }} />}
               {screen === 'wall' && member ? (
                 <MemberWall onOpenHost={openHost} />
-              ) : screen === 'containers' && member ? (
-                <MyContainersView />
+              ) : screen === 'my' && fleetWide ? (
+                <MemberHome identity={identity} onOpenHost={openHost}
+                  onOpenProfile={() => setScreen('profile')}
+                  onNotice={(kind, host) => {
+                    const id = ++toastSeq;
+                    const text = memberNotices[kind];
+                    setToasts(current => [...current.slice(-2), { id, title: host, text, tone: 'muted' }]);
+                    setTimeout(() => setToasts(current => current.filter(toast => toast.id !== id)), 8000);
+                    void bridge().memberNotice?.(kind).catch(() => undefined);
+                  }} />
+              ) : screen === 'containers' ? (
+                <MyContainersView onOpenProfile={() => setScreen('profile')} />
               ) : screen === 'alerts' ? (
                 <AlertsView identity={identity} canManage={fleetWide} onOpenHost={openHost} />
               ) : screen === 'hosts' && fleetWide ? (
@@ -279,7 +299,7 @@ export function App(): React.JSX.Element {
               ) : screen === 'terminal' && identity.role === 'admin' ? (
                 <TerminalView />
               ) : screen === 'profile' ? (
-                <ProfileView username={identity.username} />
+                <ProfileView username={identity.username} role={identity.role} onRefreshIdentity={() => void refreshIdentity()} />
               ) : screen === 'tasks' && fleetWide ? (
                 <TasksView />
               ) : screen === 'operations' && identity.role === 'admin' ? (

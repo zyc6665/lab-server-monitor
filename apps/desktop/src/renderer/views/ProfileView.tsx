@@ -6,12 +6,22 @@ import { claudeCodeMcpCommand, copyToClipboard, mcpEndpointUrl, mcpJsonSnippet }
 
 interface Profile {
   username: string;
+  role?: string;
+  member_id?: number | null;
   display_name?: string | null;
   email?: string | null;
   student_id?: string | null;
   research_group?: string | null;
   cohort?: string | null;
   identity?: string | null;
+}
+
+interface MemberOption {
+  id: number;
+  display_name: string;
+  student_id?: string | null;
+  email?: string | null;
+  status: string;
 }
 
 const CURRENT_KEY = 'current_' + 'pass' + 'word';
@@ -500,7 +510,172 @@ const PROFILE_TABS: Array<{ id: ProfileTab; label: string }> = [
   { id: 'security', label: '登录密码' },
 ];
 
-export function ProfileView(props: { username: string }): React.JSX.Element {
+/**
+ * Lets an unlinked platform account (such as the initial admin or an operator)
+ * associate itself with a laboratory member profile so personal servers,
+ * containers, GPU reservations, and MCP tokens all work seamlessly.
+ */
+function LinkMemberCard(props: {
+  username: string;
+  isAdmin: boolean;
+  onLinked: () => void;
+}): React.JSX.Element {
+  const [members, setMembers] = useState<MemberOption[]>([]);
+  const [mode, setMode] = useState<'create' | 'existing'>('create');
+  const [selectedMemberId, setSelectedMemberId] = useState('');
+  const [displayName, setDisplayName] = useState(props.username);
+  const [email, setEmail] = useState('');
+  const [studentId, setStudentId] = useState('');
+  const [serverUsernames, setServerUsernames] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!props.isAdmin) return;
+    fetchJson<{ members: MemberOption[] }>('/api/access/members')
+      .then((payload) => {
+        const active = payload.members.filter((item) => item.status === 'active');
+        setMembers(active);
+      })
+      .catch(() => undefined);
+  }, [props.isAdmin]);
+
+  async function submit(): Promise<void> {
+    setBusy(true);
+    setError(null);
+    try {
+      if (mode === 'existing' && props.isAdmin) {
+        await sendJson('POST', '/api/my/member', { member_id: Number(selectedMemberId) });
+      } else {
+        await sendJson('POST', '/api/my/member', {
+          display_name: displayName.trim() || props.username,
+          email: email.trim(),
+          student_id: studentId.trim(),
+          server_usernames: serverUsernames.trim(),
+        });
+      }
+      props.onLinked();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '关联实验室成员失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card
+      title="关联实验室成员身份"
+      hint="关联后可使用「我的服务器」「我的容器」「账号绑定」「GPU 预约」及「个人 MCP 令牌」"
+    >
+      {error ? <ErrorBanner message={error} /> : null}
+      {props.isAdmin && members.length > 0 ? (
+        <div className="tabs access-tabs" role="tablist" style={{ marginBottom: 12 }}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'create'}
+            className={`tab ${mode === 'create' ? 'is-active' : ''}`}
+            onClick={() => setMode('create')}
+          >
+            创建我的成员档案
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'existing'}
+            className={`tab ${mode === 'existing' ? 'is-active' : ''}`}
+            onClick={() => setMode('existing')}
+          >
+            关联已有成员
+          </button>
+        </div>
+      ) : null}
+
+      {mode === 'existing' && props.isAdmin ? (
+        <div className="filter-fields">
+          <label className="field">
+            <span>选择实验室成员</span>
+            <select
+              className="text-input"
+              value={selectedMemberId}
+              onChange={(event) => setSelectedMemberId(event.target.value)}
+            >
+              <option value="">请选择成员</option>
+              {members.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.display_name}{item.student_id ? `（${item.student_id}）` : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="field-actions">
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={busy || !selectedMemberId}
+              onClick={() => void submit()}
+            >
+              关联该成员
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="filter-fields">
+          <label className="field">
+            <span>显示名称（姓名）</span>
+            <input
+              className="text-input"
+              value={displayName}
+              onChange={(event) => setDisplayName(event.target.value)}
+              placeholder="例如：张三"
+            />
+          </label>
+          <label className="field">
+            <span>服务器用户名（可选，逗号分隔）</span>
+            <input
+              className="text-input"
+              value={serverUsernames}
+              onChange={(event) => setServerUsernames(event.target.value)}
+              placeholder="例如：zhouyc"
+            />
+          </label>
+          <label className="field">
+            <span>邮箱（可选）</span>
+            <input
+              className="text-input"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span>学号/工号（可选）</span>
+            <input
+              className="text-input"
+              value={studentId}
+              onChange={(event) => setStudentId(event.target.value)}
+            />
+          </label>
+          <div className="field-actions">
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={busy || displayName.trim() === ''}
+              onClick={() => void submit()}
+            >
+              创建并关联
+            </button>
+          </div>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+export function ProfileView(props: {
+  username: string;
+  role?: string;
+  onRefreshIdentity?: () => void;
+}): React.JSX.Element {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [email, setEmail] = useState('');
@@ -513,22 +688,30 @@ export function ProfileView(props: { username: string }): React.JSX.Element {
   const [saving, setSaving] = useState(false);
   const [tab, setTab] = useState<ProfileTab>('profile');
 
-  useEffect(() => {
-    let cancelled = false;
+  const loadProfile = (): void => {
     fetchJson<Profile>('/api/my/' + 'profile')
       .then((payload) => {
-        if (cancelled) return;
         setProfile(payload);
         setEmail(payload.email ?? '');
         setStudentId(payload.student_id ?? '');
       })
       .catch((cause: unknown) => {
-        if (!cancelled) setError(cause instanceof Error ? cause.message : '读取资料失败');
+        setError(cause instanceof Error ? cause.message : '读取资料失败');
       });
-    return () => {
-      cancelled = true;
-    };
+  };
+
+  useEffect(() => {
+    loadProfile();
   }, []);
+
+  const memberLinked = profile?.member_id !== null && profile?.member_id !== undefined;
+  const isAdmin = (profile?.role ?? props.role) === 'admin';
+
+  function handleMemberLinked(): void {
+    setProfileNotice('已成功关联实验室成员身份，现可使用个人服务器、容器与 MCP 令牌。');
+    loadProfile();
+    props.onRefreshIdentity?.();
+  }
 
   async function saveProfile(): Promise<void> {
     setSaving(true);
@@ -588,6 +771,10 @@ export function ProfileView(props: { username: string }): React.JSX.Element {
         </div>
       </div>
 
+      {!memberLinked && profile ? (
+        <LinkMemberCard username={profile.username} isAdmin={isAdmin} onLinked={handleMemberLinked} />
+      ) : null}
+
       {tab === 'profile' ? (
         <Card title="个人资料">
           <div className="filter-fields">
@@ -601,14 +788,14 @@ export function ProfileView(props: { username: string }): React.JSX.Element {
             </label>
             <label className="field">
               <span>邮箱</span>
-              <input className="text-input" value={email} onChange={(event) => setEmail(event.target.value)} />
+              <input className="text-input" value={email} disabled={!memberLinked} onChange={(event) => setEmail(event.target.value)} />
             </label>
             <label className="field">
               <span>学号</span>
-              <input className="text-input" value={studentId} onChange={(event) => setStudentId(event.target.value)} />
+              <input className="text-input" value={studentId} disabled={!memberLinked} onChange={(event) => setStudentId(event.target.value)} />
             </label>
             <div className="field-actions">
-              <button type="button" className="btn-primary" disabled={saving} onClick={() => void saveProfile()}>
+              <button type="button" className="btn-primary" disabled={saving || !memberLinked} onClick={() => void saveProfile()}>
                 保存资料
               </button>
             </div>
@@ -618,9 +805,21 @@ export function ProfileView(props: { username: string }): React.JSX.Element {
         </Card>
       ) : null}
 
-      {tab === 'links' ? <AccountBindingCard /> : null}
+      {tab === 'links' ? (
+        memberLinked ? <AccountBindingCard /> : (
+          <Card title="我的账号绑定">
+            <p className="muted">请先在上方完成「关联实验室成员身份」，即可管理与申请绑定你的服务器账号。</p>
+          </Card>
+        )
+      ) : null}
 
-      {tab === 'mcp' ? <PersonalMcpCard /> : null}
+      {tab === 'mcp' ? (
+        memberLinked ? <PersonalMcpCard /> : (
+          <Card title="个人 API / MCP 令牌">
+            <p className="muted">请先在上方完成「关联实验室成员身份」，即可自助生成个人 MCP 令牌（管理员也可在「用户与权限 → API 令牌」签发高权限令牌）。</p>
+          </Card>
+        )
+      ) : null}
 
       {tab === 'security' ? (
         <Card title="修改密码" hint="至少 8 位">

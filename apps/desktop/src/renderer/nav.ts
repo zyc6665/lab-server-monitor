@@ -11,6 +11,7 @@ import { homeFor } from './home';
 /** Top-level screens in the desktop shell. */
 export type Screen =
   | 'home'
+  | 'my'
   | 'alerts'
   | 'hosts'
   | 'users'
@@ -59,6 +60,9 @@ export function navItems(identity: Identity): NavItem[] {
     { id: 'tasks', label: '任务' },
     { id: 'reports', label: '报表' },
     { id: 'slurm', label: 'Slurm 队列' },
+    { id: 'my', label: '我的服务器' },
+    { id: 'containers', label: '我的容器' },
+    { id: 'profile', label: '账号设置' },
   ];
   // `/api/system/audit` and `/api/operations` are admin-only on the server;
   // operators get the same operational picture without those two screens.
@@ -78,6 +82,7 @@ export function navItems(identity: Identity): NavItem[] {
 const groups: { label: string; screens: Screen[]; section?: string }[] = [
   { label: '工作台', screens: ['queue', 'operations'] },
   { label: '告警中心', screens: ['alerts'] },
+  { section: '个人', label: '我的工作台', screens: ['my', 'containers', 'profile'] },
   { section: '集群', label: '主机清单', screens: ['hosts', 'users', 'terminal'] },
   { label: '资源监控', screens: ['compute', 'disk', 'inventory', 'slurm'] },
   { label: '任务与报表', screens: ['tasks', 'reports'] },

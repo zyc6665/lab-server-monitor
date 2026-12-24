@@ -58,7 +58,8 @@ body {font-family: inherit;}
   content:'';position:absolute;left:-1px;top:21%;height:58%;width:3px;border-radius:2px;
   background:var(--beam);box-shadow:0 0 10px color-mix(in srgb,var(--beam) 65%,transparent);
 }
-.ll-person {border-top:1px solid var(--rule);margin-top:8px;padding:13px 9px 6px;gap:10px;}
+.ll-person {border:0;border-top:1px solid var(--rule);border-radius:0;background:transparent;text-align:left;cursor:pointer;margin-top:8px;padding:13px 9px 6px;gap:10px;transition:background .15s;}
+.ll-person:hover,.ll-person[aria-current="page"] {background:var(--accent-soft);}
 .ll-person span {overflow:hidden;text-overflow:ellipsis;color:var(--ink);}
 .ll-person small {display:block;font-size:11px;color:var(--dim);}
 .ll-person b {display:grid;place-items:center;width:32px;height:32px;border-radius:8px;flex:none;

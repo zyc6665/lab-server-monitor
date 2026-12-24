@@ -38,10 +38,10 @@ describe('navigation model', () => {
         .toEqual(navItems(user).map(item => item.id).sort());
     }
     expect(navigationFor(identity()).map(group => group.label))
-      .toEqual(['监控大屏', '工作台', '告警中心', '主机清单', '资源监控', '任务与报表', '系统管理']);
+      .toEqual(['监控大屏', '工作台', '告警中心', '我的工作台', '主机清单', '资源监控', '任务与报表', '系统管理']);
   });
 
-  it('gives administrators and operators the fleet screens', () => {
+  it('gives administrators and operators the fleet screens and personal workspace', () => {
     expect(navItems(identity()).map((item) => item.id)).toEqual([
       'home',
       'alerts',
@@ -53,6 +53,9 @@ describe('navigation model', () => {
       'tasks',
       'reports',
       'slurm',
+      'my',
+      'containers',
+      'profile',
       'audit',
       'operations',
       'queue',
@@ -62,6 +65,9 @@ describe('navigation model', () => {
     ]);
     expect(navItems(identity({ role: 'admin' }))[0].label).toBe('监控大屏');
     expect(navItems(identity({ role: 'operator' }))[0].label).toBe('集群状态');
+    expect(navItems(identity({ role: 'operator' })).map((item) => item.id)).toContain('my');
+    expect(navItems(identity({ role: 'operator' })).map((item) => item.id)).toContain('containers');
+    expect(navItems(identity({ role: 'operator' })).map((item) => item.id)).toContain('profile');
     expect(isFleetWide(identity({ role: 'operator' }))).toBe(true);
   });
 

@@ -73,9 +73,10 @@ export function filterAvailableContainers(
   });
 }
 
-export function MyContainersView(): React.JSX.Element {
+export function MyContainersView(props: { onOpenProfile?: () => void } = {}): React.JSX.Element {
   const [data, setData] = useState<MyContainersResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [memberUnlinked, setMemberUnlinked] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [host, setHost] = useState('');
@@ -86,9 +87,17 @@ export function MyContainersView(): React.JSX.Element {
 
   const load = (): void => {
     setError(null);
+    setMemberUnlinked(false);
     fetchJson<MyContainersResponse>('/api/my/containers')
       .then((payload) => setData(payload))
-      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : '读取我的容器失败'));
+      .catch((cause: unknown) => {
+        const message = cause instanceof Error ? cause.message : '读取我的容器失败';
+        if (message.includes('尚未关联实验室成员') || message.includes('需要成员身份')) {
+          setMemberUnlinked(true);
+        } else {
+          setError(message);
+        }
+      });
   };
   useEffect(load, []);
 
@@ -206,11 +215,28 @@ export function MyContainersView(): React.JSX.Element {
       {error ? <ErrorBanner message={error} /> : null}
       {notice ? <p className="notice-line">{notice}</p> : null}
 
-      {data === null ? <Loading text="正在读取我的容器…" /> : hosts.length === 0 ? (
+      {memberUnlinked ? (
+        <Card title="我的容器">
+          <div className="empty-state-block">
+            <strong>当前平台账号尚未关联实验室成员身份</strong>
+            <p>请先前往「账号设置」关联已有成员或创建个人成员档案，绑定服务器账号后即可在这里查看并认领你的 Docker 容器。</p>
+            {props.onOpenProfile ? (
+              <button type="button" className="btn-primary" style={{ marginTop: 10 }} onClick={props.onOpenProfile}>
+                前往账号设置 → 关联成员身份
+              </button>
+            ) : null}
+          </div>
+        </Card>
+      ) : data === null ? <Loading text="正在读取我的容器…" /> : hosts.length === 0 ? (
         <Card title="我的容器">
           <div className="empty-state-block">
             <strong>还没有可关联的服务器账号</strong>
             <p>请先在「账号设置 → 账号绑定」中提交服务器账号绑定申请，管理员审批通过后即可在这里查看已认领容器并申请认领新容器。</p>
+            {props.onOpenProfile ? (
+              <button type="button" className="btn-primary" style={{ marginTop: 10 }} onClick={props.onOpenProfile}>
+                前往账号设置 → 账号绑定
+              </button>
+            ) : null}
           </div>
         </Card>
       ) : (

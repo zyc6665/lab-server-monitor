@@ -324,14 +324,28 @@ export function MemberHome(props: MemberOptions & {
         <DashPanel>
           {hosts.length === 0 ? (
             <div className="member-bind-guide">
-              <DashEmpty text="还没有为你的账号绑定主机" tone="muted" icon={Server} />
-              <p>新账号需要先绑定服务器账号，才能查看对应主机的 GPU、存储与告警数据。</p>
-              <p>请前往「账号设置」→「账号绑定」，填写服务器用户名并选择主机提交绑定申请，管理员审批通过后即可生效。</p>
-              {props.onOpenProfile ? (
-                <button type="button" className="btn-primary member-bind-cta" onClick={props.onOpenProfile}>
-                  前往账号设置 → 账号绑定
-                </button>
-              ) : null}
+              {data.member_id === null ? (
+                <>
+                  <DashEmpty text="当前平台账号尚未关联实验室成员档案" tone="muted" icon={Server} />
+                  <p>关联实验室成员身份并绑定服务器账号后，即可在这里查看你个人的主机、GPU 作业、预约与存储占用。</p>
+                  {props.onOpenProfile ? (
+                    <button type="button" className="btn-primary member-bind-cta" onClick={props.onOpenProfile}>
+                      前往账号设置 → 关联成员身份
+                    </button>
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  <DashEmpty text="还没有为你的账号绑定主机" tone="muted" icon={Server} />
+                  <p>新账号需要先绑定服务器账号，才能查看对应主机的 GPU、存储与告警数据。</p>
+                  <p>请前往「账号设置」→「账号绑定」，填写服务器用户名并选择主机提交绑定申请，管理员审批通过后即可生效。</p>
+                  {props.onOpenProfile ? (
+                    <button type="button" className="btn-primary member-bind-cta" onClick={props.onOpenProfile}>
+                      前往账号设置 → 账号绑定
+                    </button>
+                  ) : null}
+                </>
+              )}
             </div>
           ) : (
             hosts.map((host) => {

@@ -618,7 +618,7 @@ function TokensTab(props: { onError: (v: string | null) => void; onNotice: (v: s
     setError('');
     try {
       const result = await postJson<{ token: string }>('/api/access/tokens', {
-        name: name.trim(), role, scope, member_id: scope === 'self' ? Number(member) : null, expires_at: expires || null,
+        name: name.trim(), role, scope, member_id: member ? Number(member) : null, expires_at: expires || null,
       });
       setCreated(result.token ?? null);
       props.onNotice('令牌已创建，仅显示这一次');
@@ -722,10 +722,11 @@ function TokensTab(props: { onError: (v: string | null) => void; onNotice: (v: s
                 <option value="self">本人主机</option><option value="all">全部主机</option>
               </select></label>
               <label className="field">到期日（可选）<input className="text-input" type="date" value={expires} onChange={e => setExpires(e.target.value)} /></label>
-              {scope === 'self' && <label className="field">关联成员<select value={member} onChange={e => setMember(e.target.value)}>
-                <option value="">请选择成员</option>
-                {members.filter(m => m.status === 'active').map(m => <option key={m.id} value={m.id}>{memberLabel(m)}</option>)}
-              </select></label>}
+              <label className="field"><span>{scope === 'self' ? '关联成员' : '关联成员（可选，用于 MCP 个人容器/预约工具）'}</span>
+                <select value={member} onChange={e => setMember(e.target.value)}>
+                  <option value="">{scope === 'self' ? '请选择成员' : '不绑定成员'}</option>
+                  {members.filter(m => m.status === 'active').map(m => <option key={m.id} value={m.id}>{memberLabel(m)}</option>)}
+                </select></label>
             </div>
             {error && <ErrorBanner message={error} />}
             <div className="modal-actions">
