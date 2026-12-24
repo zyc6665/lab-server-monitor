@@ -1,8 +1,9 @@
 /** Self-service account settings: profile details and credential change. */
 import { useEffect, useMemo, useState } from 'react';
+import { KeyRound } from 'lucide-react';
 import { Card, EmptyRow, ErrorBanner, Loading, Pill } from '../components';
-import { bridge, fetchJson, hasBridge, sendJson } from '../bridge';
-import { claudeCodeMcpCommand, copyToClipboard, mcpEndpointUrl, mcpJsonSnippet } from '../mcpConfig';
+import { bridge, fetchJson, formatTime, hasBridge, sendJson } from '../bridge';
+import { McpSetupGuide, TokenRevealBanner } from './McpSetupGuide';
 
 interface Profile {
   username: string;
@@ -310,7 +311,6 @@ function PersonalMcpCard(): React.JSX.Element {
   const [name, setName] = useState('');
   const [expiresAt, setExpiresAt] = useState('');
   const [createdToken, setCreatedToken] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -330,14 +330,6 @@ function PersonalMcpCard(): React.JSX.Element {
     }
   }, []);
 
-  async function copy(key: string, text: string): Promise<void> {
-    const ok = await copyToClipboard(text);
-    if (ok) {
-      setCopiedKey(key);
-      window.setTimeout(() => setCopiedKey((curr) => (curr === key ? null : curr)), 2000);
-    }
-  }
-
   async function create(): Promise<void> {
     const trimmed = name.trim();
     if (!trimmed) return;
@@ -352,7 +344,7 @@ function PersonalMcpCard(): React.JSX.Element {
       setCreatedToken(result.token);
       setName('');
       setExpiresAt('');
-      setMessage('个人令牌已创建（仅显示这一次），下方 MCP 配置已自动填入该令牌。');
+      setMessage('个人令牌已创建，下方 MCP 接入配置已自动填入新令牌。');
       load();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '创建令牌失败');
@@ -374,10 +366,6 @@ function PersonalMcpCard(): React.JSX.Element {
     }
   }
 
-  const endpoint = mcpEndpointUrl(serverUrl);
-  const cliCommand = claudeCodeMcpCommand(serverUrl, createdToken);
-  const jsonConfig = mcpJsonSnippet(serverUrl, createdToken);
-
   return (
     <>
       <Card
@@ -386,21 +374,10 @@ function PersonalMcpCard(): React.JSX.Element {
       >
         {error ? <ErrorBanner message={error} /> : null}
         {createdToken ? (
-          <div className="mcp-token-banner">
-            <div className="mcp-token-banner-head">
-              <strong>新令牌（仅显示这一次，请及时保存）</strong>
-              <div className="mcp-snippet-actions">
-                <button type="button" className="btn-link" onClick={() => void copy('token', createdToken)}>
-                  {copiedKey === 'token' ? '已复制' : '复制令牌'}
-                </button>
-                <button type="button" className="btn-link" onClick={() => setCreatedToken(null)}>隐藏</button>
-              </div>
-            </div>
-            <code className="mcp-token-value">{createdToken}</code>
-          </div>
+          <TokenRevealBanner token={createdToken} onDismiss={() => setCreatedToken(null)} />
         ) : null}
 
-        <div className="filter-fields">
+        <div className="mcp-token-form">
           <label className="field">
             <span>令牌名称</span>
             <input
@@ -423,33 +400,39 @@ function PersonalMcpCard(): React.JSX.Element {
           <div className="field-actions">
             <button
               type="button"
-              className="btn-primary"
+              className="btn-primary mcp-create-btn"
               disabled={busy || name.trim() === ''}
               onClick={() => void create()}
             >
-              生成令牌
+              <KeyRound size={14} strokeWidth={2} />
+              <span>生成令牌</span>
             </button>
           </div>
         </div>
-        {message ? <p className="notice-line">{message}</p> : null}
+        {message ? <p className="notice-line mcp-card-notice">{message}</p> : null}
 
         {tokens === null && !error ? (
           <Loading text="正在读取个人令牌…" />
         ) : tokens ? (
-          <div className="table-scroll" style={{ marginTop: 12 }}>
+          <div className="table-scroll">
             <table className="data-table">
               <thead>
-                <tr><th>名称</th><th>到期</th><th>最后使用</th><th>创建时间</th><th>操作</th></tr>
+                <tr><th>名称</th><th>到期时间</th><th>最后使用</th><th>创建时间</th><th>操作</th></tr>
               </thead>
               <tbody>
                 {tokens.length === 0 ? (
-                  <EmptyRow colSpan={5} text="还没有个人令牌，点击上方「生成令牌」后即可配置 AI Agent" />
+                  <EmptyRow colSpan={5} text="还没有个人令牌，填写名称并点击「生成令牌」即可开始配置 AI Agent" />
                 ) : tokens.map((row) => (
                   <tr key={row.id}>
-                    <td>{row.name}</td>
-                    <td>{row.expires_at ? row.expires_at.slice(0, 10) : '长期'}</td>
-                    <td>{row.last_used_at ?? '未使用'}</td>
-                    <td>{row.created_at.slice(0, 10)}</td>
+                    <td><strong>{row.name}</strong></td>
+                    <td>
+                      <Pill
+                        text={row.expires_at ? row.expires_at.slice(0, 10) : '长期有效'}
+                        tone={row.expires_at ? 'warn' : 'muted'}
+                      />
+                    </td>
+                    <td className="cell-muted">{row.last_used_at ? formatTime(row.last_used_at) : '未使用'}</td>
+                    <td className="cell-muted">{formatTime(row.created_at)}</td>
                     <td className="cell-actions">
                       <button type="button" className="btn-link btn-link-danger" onClick={() => void revoke(row)}>
                         吊销
@@ -464,38 +447,10 @@ function PersonalMcpCard(): React.JSX.Element {
       </Card>
 
       <Card
-        title="MCP 接入配置（Agent 友好）"
-        hint="支持查主机与 GPU、搜索与认领容器、提交账号绑定申请、创建/取消 GPU 预约与查看个人告警"
+        title="MCP 接入配置"
+        hint="复制对应客户端配置即可让 AI Agent 直接操作你的实验室服务器资源"
       >
-        <div className="mcp-guide">
-          <div className="mcp-endpoint-row">
-            <span className="muted small">MCP 端点（Streamable HTTP）：</span>
-            <code>{endpoint}</code>
-            <button type="button" className="btn-link" onClick={() => void copy('url', endpoint)}>
-              {copiedKey === 'url' ? '已复制' : '复制地址'}
-            </button>
-          </div>
-
-          <div className="mcp-snippet">
-            <div className="mcp-snippet-head">
-              <strong>Claude Code 一键接入命令</strong>
-              <button type="button" className="btn-link" onClick={() => void copy('cli', cliCommand)}>
-                {copiedKey === 'cli' ? '已复制' : '复制命令'}
-              </button>
-            </div>
-            <pre className="mcp-code">{cliCommand}</pre>
-          </div>
-
-          <div className="mcp-snippet">
-            <div className="mcp-snippet-head">
-              <strong>Cursor / VS Code / 通用 MCP JSON 配置</strong>
-              <button type="button" className="btn-link" onClick={() => void copy('json', jsonConfig)}>
-                {copiedKey === 'json' ? '已复制' : '复制 JSON'}
-              </button>
-            </div>
-            <pre className="mcp-code">{jsonConfig}</pre>
-          </div>
-        </div>
+        <McpSetupGuide serverUrl={serverUrl} token={createdToken} mode="member" />
       </Card>
     </>
   );
@@ -569,30 +524,32 @@ function LinkMemberCard(props: {
     >
       {error ? <ErrorBanner message={error} /> : null}
       {props.isAdmin && members.length > 0 ? (
-        <div className="tabs access-tabs" role="tablist" style={{ marginBottom: 12 }}>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'create'}
-            className={`tab ${mode === 'create' ? 'is-active' : ''}`}
-            onClick={() => setMode('create')}
-          >
-            创建我的成员档案
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'existing'}
-            className={`tab ${mode === 'existing' ? 'is-active' : ''}`}
-            onClick={() => setMode('existing')}
-          >
-            关联已有成员
-          </button>
+        <div className="mcp-card-tabs">
+          <div className="tabs access-tabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'create'}
+              className={`tab ${mode === 'create' ? 'is-active' : ''}`}
+              onClick={() => setMode('create')}
+            >
+              创建我的成员档案
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'existing'}
+              className={`tab ${mode === 'existing' ? 'is-active' : ''}`}
+              onClick={() => setMode('existing')}
+            >
+              关联已有成员
+            </button>
+          </div>
         </div>
       ) : null}
 
       {mode === 'existing' && props.isAdmin ? (
-        <div className="filter-fields">
+        <div className="mcp-link-existing">
           <label className="field">
             <span>选择实验室成员</span>
             <select
@@ -808,7 +765,9 @@ export function ProfileView(props: {
       {tab === 'links' ? (
         memberLinked ? <AccountBindingCard /> : (
           <Card title="我的账号绑定">
-            <p className="muted">请先在上方完成「关联实验室成员身份」，即可管理与申请绑定你的服务器账号。</p>
+            <div className="admin-inset">
+              <p className="muted">请先在上方完成「关联实验室成员身份」，即可管理与申请绑定你的服务器账号。</p>
+            </div>
           </Card>
         )
       ) : null}
@@ -816,7 +775,9 @@ export function ProfileView(props: {
       {tab === 'mcp' ? (
         memberLinked ? <PersonalMcpCard /> : (
           <Card title="个人 API / MCP 令牌">
-            <p className="muted">请先在上方完成「关联实验室成员身份」，即可自助生成个人 MCP 令牌（管理员也可在「用户与权限 → API 令牌」签发高权限令牌）。</p>
+            <div className="admin-inset">
+              <p className="muted">请先在上方完成「关联实验室成员身份」，即可自助生成个人 MCP 令牌（管理员也可在「用户与权限 → API 令牌」签发高权限令牌）。</p>
+            </div>
           </Card>
         )
       ) : null}

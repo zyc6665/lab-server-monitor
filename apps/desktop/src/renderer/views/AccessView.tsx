@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Card, EmptyRow, ErrorBanner, Loading, Pill, StatCard } from '../components';
 import { bridge, fetchJson, formatTime, hasBridge, postJson, sendJson } from '../bridge';
-import { claudeCodeMcpCommand, copyToClipboard, mcpEndpointUrl, mcpJsonSnippet } from '../mcpConfig';
+import { McpSetupGuide, TokenRevealBanner } from './McpSetupGuide';
 import type { AccountLinkRow, ApiTokenRow, LifecycleRow, LinkRequestRow, MemberRow, UsersResponse, WebUserRow } from '../api-types';
 import { memberLabel, MembersTab } from './AccessMembers';
 import { AccountAdminDialog } from './AccountAdminDialog';
@@ -588,7 +588,6 @@ function TokensTab(props: { onError: (v: string | null) => void; onNotice: (v: s
   const { members } = useMembers(props.onError);
   const [created, setCreated] = useState<string | null>(null);
   const [serverUrl, setServerUrl] = useState('');
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const load = (): void => {
     fetchJson<{ tokens: ApiTokenRow[] }>('/api/access/tokens')
@@ -603,14 +602,6 @@ function TokensTab(props: { onError: (v: string | null) => void; onNotice: (v: s
         .catch(() => undefined);
     }
   }, []);
-
-  async function copy(key: string, text: string): Promise<void> {
-    const ok = await copyToClipboard(text);
-    if (ok) {
-      setCopiedKey(key);
-      window.setTimeout(() => setCopiedKey((curr) => (curr === key ? null : curr)), 2000);
-    }
-  }
 
   async function create(): Promise<void> {
     props.onError(null);
@@ -639,25 +630,11 @@ function TokensTab(props: { onError: (v: string | null) => void; onNotice: (v: s
   }
 
   if (rows === null) return <Loading text="正在读取 API 令牌…" />;
-  const endpoint = mcpEndpointUrl(serverUrl);
-  const cliCommand = claudeCodeMcpCommand(serverUrl, created);
-  const jsonConfig = mcpJsonSnippet(serverUrl, created);
 
   return (
     <>
       {created ? (
-        <div className="mcp-token-banner">
-          <div className="mcp-token-banner-head">
-            <strong>新令牌（创建后仅显示一次，请立即保存）</strong>
-            <div className="mcp-snippet-actions">
-              <button type="button" className="btn-link" onClick={() => void copy('token', created)}>
-                {copiedKey === 'token' ? '已复制' : '复制令牌'}
-              </button>
-              <button type="button" className="btn-link" onClick={() => setCreated(null)}>隐藏</button>
-            </div>
-          </div>
-          <code className="mcp-token-value">{created}</code>
-        </div>
+        <TokenRevealBanner token={created} onDismiss={() => setCreated(null)} standalone />
       ) : null}
       <Card title={`API 令牌 · ${rows.length} 个`} hint="可用于 REST 只读接口及 /mcp（MCP 工具按令牌角色开放读写与管理能力）"
         action={<button type="button" className="btn-primary" onClick={() => {
@@ -669,9 +646,12 @@ function TokensTab(props: { onError: (v: string | null) => void; onNotice: (v: s
             <tbody>
               {rows.length === 0 ? <EmptyRow colSpan={7} text="还没有 API 令牌" /> : rows.map((row) => (
                 <tr key={row.id}>
-                  <td>{row.name}</td><td>{roleLabel(row.role)}</td><td>{row.scope === 'self' ? '本人主机' : '全部'}</td>
-                  <td>{row.member_name ?? row.member_id ?? '—'}</td><td>{row.expires_at ?? '长期'}</td>
-                  <td>{row.last_used_at ?? '未使用'}</td>
+                  <td><strong>{row.name}</strong></td>
+                  <td>{roleLabel(row.role)}</td>
+                  <td>{row.scope === 'self' ? '本人主机' : '全部'}</td>
+                  <td>{row.member_name ?? row.member_id ?? '—'}</td>
+                  <td className="cell-muted">{row.expires_at ? row.expires_at.slice(0, 10) : '长期'}</td>
+                  <td className="cell-muted">{row.last_used_at ? formatTime(row.last_used_at) : '未使用'}</td>
                   <td className="cell-actions"><button type="button" className="btn-link btn-link-danger" onClick={() => void revoke(row)}>吊销</button></td>
                 </tr>
               ))}
@@ -680,33 +660,7 @@ function TokensTab(props: { onError: (v: string | null) => void; onNotice: (v: s
         </div>
       </Card>
       <Card title="MCP 接入说明" hint="Streamable HTTP 端点，支持 Claude Code、Cursor 等 Agent 客户端">
-        <div className="mcp-guide">
-          <div className="mcp-endpoint-row">
-            <span className="muted small">MCP 端点：</span>
-            <code>{endpoint}</code>
-            <button type="button" className="btn-link" onClick={() => void copy('url', endpoint)}>
-              {copiedKey === 'url' ? '已复制' : '复制地址'}
-            </button>
-          </div>
-          <div className="mcp-snippet">
-            <div className="mcp-snippet-head">
-              <strong>Claude Code 命令</strong>
-              <button type="button" className="btn-link" onClick={() => void copy('cli', cliCommand)}>
-                {copiedKey === 'cli' ? '已复制' : '复制命令'}
-              </button>
-            </div>
-            <pre className="mcp-code">{cliCommand}</pre>
-          </div>
-          <div className="mcp-snippet">
-            <div className="mcp-snippet-head">
-              <strong>MCP JSON 配置</strong>
-              <button type="button" className="btn-link" onClick={() => void copy('json', jsonConfig)}>
-                {copiedKey === 'json' ? '已复制' : '复制 JSON'}
-              </button>
-            </div>
-            <pre className="mcp-code">{jsonConfig}</pre>
-          </div>
-        </div>
+        <McpSetupGuide serverUrl={serverUrl} token={created} mode="admin" />
       </Card>
       {open ? (
         <div className="modal-backdrop" role="dialog">
