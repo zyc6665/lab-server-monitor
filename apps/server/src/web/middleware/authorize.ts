@@ -33,6 +33,7 @@ const EXEMPT_PATHS = new Set([
   '/api/settings/password',
   '/api/my/password',
   '/api/my/profile',
+  '/api/my/member',
   '/api/my/link-requests',
   '/api/my/reservations',
   '/api/my/tokens',

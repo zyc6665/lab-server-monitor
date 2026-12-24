@@ -579,4 +579,72 @@ describe('MCP Streamable HTTP endpoint (/mcp)', () => {
       .send(makeRpc('ping'));
     expect(adminPing.status).toBe(200);
   });
+
+  it('lets an administrator bind a personal lab member profile in-place and use both admin and personal features', async () => {
+    const fresh = freshDb();
+    const { app, alice } = seedFixture(fresh);
+    const agent = request.agent(app);
+
+    const login = await agent
+      .post('/api/auth/login')
+      .send({ username: 'admin', password: 'correcthorse' });
+    expect(login.status).toBe(200);
+
+    const meBefore = await agent.get('/api/auth/me');
+    expect(meBefore.status).toBe(200);
+    expect(meBefore.body.member_id).toBeNull();
+    const csrf = meBefore.body.csrf_token as string;
+
+    // Before linking a member, /api/my/containers reports member_not_linked
+    const containersBefore = await agent.get('/api/my/containers');
+    expect(containersBefore.status).toBe(403);
+    expect(containersBefore.body.error).toBe('member_not_linked');
+
+    // Admin creates & links their own member profile via POST /api/my/member
+    const linked = await agent
+      .post('/api/my/member')
+      .set('X-CSRF-Token', csrf)
+      .send({
+        display_name: 'Admin Member',
+        email: 'admin@lab.edu',
+        server_usernames: 'admin_linux',
+      });
+    expect(linked.status).toBe(201);
+    expect(linked.body.member_id).toBeGreaterThan(0);
+
+    // Session cookie was refreshed in-place — no logout, /api/auth/me & /api/my/* work immediately
+    const meAfter = await agent.get('/api/auth/me');
+    expect(meAfter.status).toBe(200);
+    expect(meAfter.body.member_id).toBe(linked.body.member_id);
+
+    const profile = await agent.get('/api/my/profile');
+    expect(profile.status).toBe(200);
+    expect(profile.body.member_id).toBe(linked.body.member_id);
+
+    const containersAfter = await agent.get('/api/my/containers');
+    expect(containersAfter.status).toBe(200);
+
+    const linksAfter = await agent.get('/api/my/links');
+    expect(linksAfter.status).toBe(200);
+    expect(linksAfter.body.available_hosts).toEqual(['gpu-1', 'gpu-2']);
+
+    // An admin token bound to a member_id gets BOTH admin and personal MCP tools
+    const combinedToken = createApiToken(fresh.db, {
+      name: 'admin-member-mcp',
+      role: 'admin',
+      scope: 'all',
+      memberId: alice.id,
+    }).token;
+    const listRes = await request(app)
+      .post('/mcp')
+      .set('Authorization', `Bearer ${combinedToken}`)
+      .send(makeRpc('tools/list'));
+    expect(listRes.status).toBe(200);
+    const names = (listRes.body.result.tools as Array<{ name: string }>).map((t) => t.name);
+    expect(names).toContain('admin_web_users_list');
+    expect(names).toContain('task_run');
+    expect(names).toContain('my_containers_list');
+    expect(names).toContain('my_links');
+    expect(names).toContain('reservation_create');
+  });
 });

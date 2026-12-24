@@ -29,8 +29,16 @@ import { getAllHostSnapshots } from '../../storage/hosts';
 import { changeReservation, ReservationError, reservations } from '../../storage/gpu-reservations';
 import { listSilences } from '../../storage/alerts';
 import { getLatestGpuInventoryByHost } from '../../storage/inventory';
-import { getMember, reconcileMemberLinks, updateMember, MembersError } from '../../storage/members';
-import { getWebUser, updateWebUser, verifyWebUser } from '../../auth/users';
+import {
+  addUsernameAliases,
+  createMember,
+  getMember,
+  MembersError,
+  parseUsernameList,
+  reconcileMemberLinks,
+  updateMember,
+} from '../../storage/members';
+import { getWebUser, updateWebUser, verifyWebUser, WebUsersError } from '../../auth/users';
 import { memberJobHistory } from '../../runtime/live-stats';
 import {
   ApiTokenError,
@@ -272,6 +280,8 @@ export function registerPagesRoutes(app: Express, deps: PagesRouteDeps): void {
     const member = user.member_id === null ? null : getMember(db, user.member_id);
     res.json({
       username: user.username,
+      role: user.role,
+      member_id: user.member_id,
       display_name: member?.display_name ?? user.username,
       email: member?.email ?? '',
       student_id: member?.student_id ?? '',
@@ -279,6 +289,89 @@ export function registerPagesRoutes(app: Express, deps: PagesRouteDeps): void {
       cohort: member?.cohort ?? '',
       identity: member?.identity ?? '',
     });
+  });
+
+  app.post(ENDPOINTS.api_my_member, (req, res) => {
+    const session = sessionOf(req);
+    const data = session?.getSession(req) ?? null;
+    const userId = Number(data?.['user_id']);
+    const user = Number.isInteger(userId) && userId > 0 ? getWebUser(db, userId) : null;
+    if (!user || !session || !data) {
+      res.status(403).json({ error: 'platform_account_required', message: '需要平台账号登录后才能关联成员' });
+      return;
+    }
+    if (user.member_id !== null) {
+      res.status(409).json({ error: 'already_linked', message: '当前平台账号已关联实验室成员' });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    try {
+      const result = db.transaction(() => {
+        let memberId: number;
+        if (body['member_id'] !== undefined && body['member_id'] !== null && body['member_id'] !== '') {
+          if (user.role !== 'admin') {
+            throw new WebUsersError('invalid_member', '只有管理员可直接关联已有实验室成员');
+          }
+          const targetId = Number(body['member_id']);
+          if (!Number.isInteger(targetId) || targetId <= 0) {
+            throw new WebUsersError('invalid_member', '无效的成员 ID');
+          }
+          const existing = getMember(db, targetId);
+          if (!existing) {
+            throw new WebUsersError('invalid_member', '目标实验室成员不存在');
+          }
+          memberId = existing.id;
+        } else {
+          const displayName = typeof body['display_name'] === 'string' && body['display_name'].trim() !== ''
+            ? body['display_name'].trim()
+            : user.username;
+          const member = createMember(db, {
+            displayName,
+            email: body['email'],
+            studentId: body['student_id'],
+            identity: body['identity'],
+            cohort: body['cohort'],
+            researchGroup: body['research_group'],
+            note: body['note'],
+          });
+          memberId = member.id;
+          const serverNames = parseUsernameList(body['server_usernames'] ?? body['server_username']);
+          if (serverNames.length > 0) {
+            addUsernameAliases(db, memberId, serverNames);
+          }
+        }
+        const updatedUser = updateWebUser(db, user.id, { memberId });
+        reconcileMemberLinks(db);
+        const member = getMember(db, memberId);
+        return { updatedUser, member };
+      })();
+
+      // Refresh the signed session cookie in-place so the user immediately sees
+      // their new `member_id` across /api/my/* without having to re-login.
+      session.setSession(res, {
+        ...data,
+        member_id: result.updatedUser.member_id,
+        session_version: result.updatedUser.session_version,
+      });
+      recordAudit(db, {
+        actor: user.username,
+        action: 'POST /api/my/member',
+        target: `member:${result.updatedUser.member_id}`,
+        result: 'ok',
+      });
+      res.status(201).json({
+        ok: true,
+        member_id: result.updatedUser.member_id,
+        member: result.member,
+      });
+    } catch (error) {
+      if (error instanceof WebUsersError || error instanceof MembersError) {
+        const status = error.code === 'member_already_bound' || error.code === 'duplicate_alias' ? 409 : 400;
+        res.status(status).json({ error: error.code, message: error.message });
+        return;
+      }
+      throw error;
+    }
   });
 
   app.patch(ENDPOINTS.api_my_profile, (req, res) => {

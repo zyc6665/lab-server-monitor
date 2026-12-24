@@ -471,7 +471,10 @@ export function registerContainersRoutes(app: Express, deps: ContainersRouteDeps
   app.get(ENDPOINTS.api_my_containers, (req, res) => {
     const memberId = memberOf(req);
     if (memberId === null) {
-      res.status(403).json({ error: 'forbidden', message: '需要成员身份' });
+      res.status(403).json({
+        error: 'member_not_linked',
+        message: '当前平台账号尚未关联实验室成员，请先在「账号设置」关联成员身份',
+      });
       return;
     }
     const view = listMemberContainers(db, memberId);
@@ -556,7 +559,10 @@ export function registerContainersRoutes(app: Express, deps: ContainersRouteDeps
   app.post(ENDPOINTS.api_my_container_claims, (req, res) => {
     const memberId = memberOf(req);
     if (memberId === null) {
-      res.status(403).json({ error: 'forbidden', message: '需要成员身份' });
+      res.status(403).json({
+        error: 'member_not_linked',
+        message: '当前平台账号尚未关联实验室成员，请先在「账号设置」关联成员身份',
+      });
       return;
     }
     const body = (req.body ?? {}) as Record<string, unknown>;
@@ -633,7 +639,10 @@ export function registerContainersRoutes(app: Express, deps: ContainersRouteDeps
   app.post(routePath(ENDPOINTS.api_my_container_claim_withdraw), (req, res) => {
     const memberId = memberOf(req);
     if (memberId === null) {
-      res.status(403).json({ error: 'forbidden', message: '需要成员身份' });
+      res.status(403).json({
+        error: 'member_not_linked',
+        message: '当前平台账号尚未关联实验室成员，请先在「账号设置」关联成员身份',
+      });
       return;
     }
     const id = parseId(req.params['claim_id']);

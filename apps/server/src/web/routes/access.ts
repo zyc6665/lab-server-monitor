@@ -235,6 +235,28 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
           conflicts: Array.from(new Set(conflicts)),
         };
       })();
+      // If an administrator edited their own active account (e.g. linking a
+      // member_id), refresh their session cookie so they are not logged out.
+      const session = req.app.locals['session'] as
+        | {
+            getSession?(r: unknown): Record<string, unknown> | null;
+            setSession?(r: unknown, d: Record<string, unknown>): void;
+          }
+        | undefined;
+      const current = session?.getSession?.(req) ?? null;
+      if (
+        current
+        && Number(current['user_id']) === result.user.id
+        && result.user.disabled === 0
+      ) {
+        session?.setSession?.(res, {
+          ...current,
+          role: result.user.role,
+          scope: result.user.role === 'viewer' ? 'self' : result.user.scope,
+          member_id: result.user.member_id,
+          session_version: result.user.session_version,
+        });
+      }
       res.json(result);
     } catch (error) {
       if (!sendError(res, error)) throw error;
