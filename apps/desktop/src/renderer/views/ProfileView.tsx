@@ -1,7 +1,8 @@
 /** Self-service account settings: profile details and credential change. */
 import { useEffect, useMemo, useState } from 'react';
 import { Card, EmptyRow, ErrorBanner, Loading, Pill } from '../components';
-import { fetchJson, sendJson } from '../bridge';
+import { bridge, fetchJson, hasBridge, sendJson } from '../bridge';
+import { claudeCodeMcpCommand, copyToClipboard, mcpEndpointUrl, mcpJsonSnippet } from '../mcpConfig';
 
 interface Profile {
   username: string;
@@ -282,11 +283,220 @@ function AccountBindingCard(): React.JSX.Element {
   );
 }
 
-type ProfileTab = 'profile' | 'links' | 'security';
+interface MyTokenRow {
+  id: number;
+  name: string;
+  role: string;
+  scope: string;
+  expires_at: string | null;
+  last_used_at: string | null;
+  created_at: string;
+}
+
+/** Self-service personal API / MCP tokens (viewer + self) and client setup guide. */
+function PersonalMcpCard(): React.JSX.Element {
+  const [tokens, setTokens] = useState<MyTokenRow[] | null>(null);
+  const [serverUrl, setServerUrl] = useState<string>('');
+  const [name, setName] = useState('');
+  const [expiresAt, setExpiresAt] = useState('');
+  const [createdToken, setCreatedToken] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = (): void => {
+    fetchJson<{ tokens: MyTokenRow[] }>('/api/my/tokens')
+      .then((payload) => setTokens(payload.tokens))
+      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : '读取个人令牌失败'));
+  };
+
+  useEffect(() => {
+    load();
+    if (hasBridge()) {
+      bridge().api.serverInfo()
+        .then((info) => setServerUrl(info.url ?? ''))
+        .catch(() => undefined);
+    }
+  }, []);
+
+  async function copy(key: string, text: string): Promise<void> {
+    const ok = await copyToClipboard(text);
+    if (ok) {
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey((curr) => (curr === key ? null : curr)), 2000);
+    }
+  }
+
+  async function create(): Promise<void> {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const result = await sendJson<{ token: string }>('POST', '/api/my/tokens', {
+        name: trimmed,
+        expires_at: expiresAt || null,
+      });
+      setCreatedToken(result.token);
+      setName('');
+      setExpiresAt('');
+      setMessage('个人令牌已创建（仅显示这一次），下方 MCP 配置已自动填入该令牌。');
+      load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '创建令牌失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function revoke(row: MyTokenRow): Promise<void> {
+    if (!window.confirm(`确定吊销个人令牌「${row.name}」？吊销后使用该令牌的 Agent 将立即失去访问权限。`)) return;
+    setError(null);
+    setMessage(null);
+    try {
+      await sendJson('DELETE', `/api/my/tokens/${row.id}`);
+      setMessage(`已吊销令牌「${row.name}」`);
+      load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '吊销令牌失败');
+    }
+  }
+
+  const endpoint = mcpEndpointUrl(serverUrl);
+  const cliCommand = claudeCodeMcpCommand(serverUrl, createdToken);
+  const jsonConfig = mcpJsonSnippet(serverUrl, createdToken);
+
+  return (
+    <>
+      <Card
+        title={`个人 API / MCP 令牌${tokens ? ` · ${tokens.length} / 10` : ''}`}
+        hint="仅限本人可见范围（viewer / self），用于连接 Claude Code、Cursor 等 AI Agent"
+      >
+        {error ? <ErrorBanner message={error} /> : null}
+        {createdToken ? (
+          <div className="mcp-token-banner">
+            <div className="mcp-token-banner-head">
+              <strong>新令牌（仅显示这一次，请及时保存）</strong>
+              <div className="mcp-snippet-actions">
+                <button type="button" className="btn-link" onClick={() => void copy('token', createdToken)}>
+                  {copiedKey === 'token' ? '已复制' : '复制令牌'}
+                </button>
+                <button type="button" className="btn-link" onClick={() => setCreatedToken(null)}>隐藏</button>
+              </div>
+            </div>
+            <code className="mcp-token-value">{createdToken}</code>
+          </div>
+        ) : null}
+
+        <div className="filter-fields">
+          <label className="field">
+            <span>令牌名称</span>
+            <input
+              className="text-input"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder="例如：我的 Claude Code"
+              maxLength={64}
+            />
+          </label>
+          <label className="field">
+            <span>到期日（可选）</span>
+            <input
+              className="text-input"
+              type="date"
+              value={expiresAt}
+              onChange={(event) => setExpiresAt(event.target.value)}
+            />
+          </label>
+          <div className="field-actions">
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={busy || name.trim() === ''}
+              onClick={() => void create()}
+            >
+              生成令牌
+            </button>
+          </div>
+        </div>
+        {message ? <p className="notice-line">{message}</p> : null}
+
+        {tokens === null && !error ? (
+          <Loading text="正在读取个人令牌…" />
+        ) : tokens ? (
+          <div className="table-scroll" style={{ marginTop: 12 }}>
+            <table className="data-table">
+              <thead>
+                <tr><th>名称</th><th>到期</th><th>最后使用</th><th>创建时间</th><th>操作</th></tr>
+              </thead>
+              <tbody>
+                {tokens.length === 0 ? (
+                  <EmptyRow colSpan={5} text="还没有个人令牌，点击上方「生成令牌」后即可配置 AI Agent" />
+                ) : tokens.map((row) => (
+                  <tr key={row.id}>
+                    <td>{row.name}</td>
+                    <td>{row.expires_at ? row.expires_at.slice(0, 10) : '长期'}</td>
+                    <td>{row.last_used_at ?? '未使用'}</td>
+                    <td>{row.created_at.slice(0, 10)}</td>
+                    <td className="cell-actions">
+                      <button type="button" className="btn-link btn-link-danger" onClick={() => void revoke(row)}>
+                        吊销
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+      </Card>
+
+      <Card
+        title="MCP 接入配置（Agent 友好）"
+        hint="支持查主机与 GPU、搜索与认领容器、提交账号绑定申请、创建/取消 GPU 预约与查看个人告警"
+      >
+        <div className="mcp-guide">
+          <div className="mcp-endpoint-row">
+            <span className="muted small">MCP 端点（Streamable HTTP）：</span>
+            <code>{endpoint}</code>
+            <button type="button" className="btn-link" onClick={() => void copy('url', endpoint)}>
+              {copiedKey === 'url' ? '已复制' : '复制地址'}
+            </button>
+          </div>
+
+          <div className="mcp-snippet">
+            <div className="mcp-snippet-head">
+              <strong>Claude Code 一键接入命令</strong>
+              <button type="button" className="btn-link" onClick={() => void copy('cli', cliCommand)}>
+                {copiedKey === 'cli' ? '已复制' : '复制命令'}
+              </button>
+            </div>
+            <pre className="mcp-code">{cliCommand}</pre>
+          </div>
+
+          <div className="mcp-snippet">
+            <div className="mcp-snippet-head">
+              <strong>Cursor / VS Code / 通用 MCP JSON 配置</strong>
+              <button type="button" className="btn-link" onClick={() => void copy('json', jsonConfig)}>
+                {copiedKey === 'json' ? '已复制' : '复制 JSON'}
+              </button>
+            </div>
+            <pre className="mcp-code">{jsonConfig}</pre>
+          </div>
+        </div>
+      </Card>
+    </>
+  );
+}
+
+type ProfileTab = 'profile' | 'links' | 'mcp' | 'security';
 
 const PROFILE_TABS: Array<{ id: ProfileTab; label: string }> = [
   { id: 'profile', label: '个人资料' },
   { id: 'links', label: '账号绑定' },
+  { id: 'mcp', label: 'MCP / 令牌' },
   { id: 'security', label: '登录密码' },
 ];
 
@@ -409,6 +619,8 @@ export function ProfileView(props: { username: string }): React.JSX.Element {
       ) : null}
 
       {tab === 'links' ? <AccountBindingCard /> : null}
+
+      {tab === 'mcp' ? <PersonalMcpCard /> : null}
 
       {tab === 'security' ? (
         <Card title="修改密码" hint="至少 8 位">
