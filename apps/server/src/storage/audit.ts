@@ -69,8 +69,14 @@ function auditWhere(options: ListAuditOptions): { clause: string; params: unknow
     params.push(options.actor);
   }
   if (options.action) {
-    where.push('action = ?');
-    params.push(options.action);
+    if (options.action.endsWith('*') && options.action.length > 1) {
+      const prefix = options.action.slice(0, -1).replace(/[\\%_]/g, '\\$&');
+      where.push("action LIKE ? ESCAPE '\\'");
+      params.push(`${prefix}%`);
+    } else {
+      where.push('action = ?');
+      params.push(options.action);
+    }
   }
   if (options.since) {
     where.push('at >= ?');

@@ -36,6 +36,7 @@ import {
   countAlertsByStatus,
   getAlert,
   listAlerts,
+  listSilences,
   resolveAlert,
   setAlertNote,
   type AlertRow,
@@ -428,6 +429,150 @@ export function buildMcpTools(deps: McpDeps): McpToolDefinition[] {
           online: hosts.filter((h) => h.online).length,
           offline: hosts.filter((h) => !h.online).length,
           hosts,
+        };
+      },
+    },
+
+    {
+      name: 'gpu_find_free',
+      title: '智能查找空闲 GPU',
+      description: '按最小空闲显存（GiB）、GPU 型号、同机张数与未来无预约/维护冲突窗口，直接筛选当前可见主机上的推荐空闲 GPU（返回可直接用于 reservation_create 的 uuid）。',
+      minRole: 'viewer',
+      annotations: { readOnlyHint: true, idempotentHint: true },
+      inputSchema: {
+        type: 'object',
+        properties: {
+          min_free_gb: { type: 'number', description: '单卡最少空闲显存（GiB），默认 0' },
+          model: { type: 'string', description: 'GPU 型号关键词过滤，例如 4090、A100（可选）' },
+          count: { type: 'integer', description: '同一主机最少满足张数，默认 1' },
+          window_minutes: { type: 'integer', description: '未来无预约/维护冲突的检查时长（分钟，0–480，默认 60）' },
+          max_util_pct: { type: 'number', description: '允许的最大当前 GPU 利用率百分比（0–100，默认 20）' },
+          host: { type: 'string', description: '限定主机名（可选）' },
+        },
+        additionalProperties: false,
+      },
+      auditTarget: (args) => String(args['model'] ?? args['host'] ?? 'all'),
+      handler: (ctx, args) => {
+        const minFreeGbRaw = args['min_free_gb'];
+        const minFreeGb = minFreeGbRaw === undefined || minFreeGbRaw === null ? 0 : Number(minFreeGbRaw);
+        if (!Number.isFinite(minFreeGb) || minFreeGb < 0) {
+          throw new McpToolError('invalid_argument', '参数 min_free_gb 必须为非负数字');
+        }
+        const maxUtilRaw = args['max_util_pct'];
+        const maxUtilPct = maxUtilRaw === undefined || maxUtilRaw === null ? 20 : Number(maxUtilRaw);
+        if (!Number.isFinite(maxUtilPct) || maxUtilPct < 0 || maxUtilPct > 100) {
+          throw new McpToolError('invalid_argument', '参数 max_util_pct 必须在 0–100 之间');
+        }
+        const minCount = optInt(args, 'count', 1, 1, 16);
+        const windowMinutes = optInt(args, 'window_minutes', 60, 0, 480);
+        const modelNeedle = optString(args, 'model')?.toLowerCase();
+        const hostFilter = optString(args, 'host');
+        if (hostFilter && !isHostVisible(ctx.scope, hostFilter)) {
+          throw new McpToolError('forbidden', `无权查看主机 ${hostFilter}`, 403);
+        }
+
+        const now = Date.now();
+        const windowEnd = now + windowMinutes * 60_000;
+        const minFreeMb = minFreeGb * 1024;
+        const servers = deps.currentServers ? deps.currentServers() : deps.config.servers;
+        const groupByHost = new Map(servers.map((s) => [s.name, s.group || '未分组'] as const));
+
+        // Check active/upcoming maintenance silences and reservations
+        const silences = listSilences(deps.db, { activeOnly: false });
+        const hostInMaintenance = (host: string): boolean => {
+          if (windowMinutes <= 0) return false;
+          const group = groupByHost.get(host) ?? '未分组';
+          return silences.some((w) => {
+            const starts = Date.parse(w.starts_at);
+            const ends = Date.parse(w.ends_at);
+            if (!Number.isFinite(starts) || !Number.isFinite(ends)) return false;
+            if (!(starts < windowEnd && ends > now)) return false;
+            return w.scope_type === 'all'
+              || (w.scope_type === 'host' && w.scope === host)
+              || (w.scope_type === 'group' && w.scope === group);
+          });
+        };
+
+        const resView = reservations(
+          deps.db,
+          deps.config,
+          ctx.scope.all ? null : ctx.principal.member_id,
+          now,
+          deps.eventBus?.live,
+        );
+        const calendar = Array.isArray(resView.calendar) ? resView.calendar : [];
+        const cardReservedSoon = (host: string, uuid: string): boolean => {
+          if (windowMinutes <= 0) return false;
+          return calendar.some((slot) =>
+            slot.host === host
+            && (slot.uuid === null || slot.uuid === uuid)
+            && slot.starts_at < windowEnd
+            && slot.ends_at > now,
+          );
+        };
+
+        const liveMap = liveByHost(now);
+        const matchedHosts: JsonObject[] = [];
+        const candidates: JsonObject[] = [];
+
+        for (const [host, sample] of liveMap.entries()) {
+          if (!isHostVisible(ctx.scope, host)) continue;
+          if (hostFilter && host !== hostFilter) continue;
+          if (sample.quality !== 'ok') continue;
+          if (now - sample.received_at > Math.max(15_000, (sample.interval_ms || 5000) * 3)) continue;
+          if (hostInMaintenance(host)) continue;
+
+          const freeGpus: JsonObject[] = [];
+          for (const gpu of sample.gpus) {
+            if (!gpu.uuid) continue;
+            if (modelNeedle && !gpu.name.toLowerCase().includes(modelNeedle)) continue;
+            if (gpu.total_mb == null || gpu.used_mb == null) continue;
+            const freeMb = Math.max(0, gpu.total_mb - gpu.used_mb);
+            if (freeMb < minFreeMb) continue;
+            if (gpu.util != null && gpu.util > maxUtilPct) continue;
+            if (gpu.busy === true && gpu.used_mb > gpu.total_mb * 0.15) continue;
+            if (cardReservedSoon(host, gpu.uuid)) continue;
+            freeGpus.push({
+              host,
+              index: gpu.index,
+              uuid: gpu.uuid,
+              name: gpu.name,
+              free_mb: freeMb,
+              free_gb: Number((freeMb / 1024).toFixed(1)),
+              used_mb: gpu.used_mb,
+              total_mb: gpu.total_mb,
+              util_pct: gpu.util,
+              temp_c: gpu.temperature,
+            });
+          }
+
+          if (freeGpus.length >= minCount) {
+            freeGpus.sort((a, b) => Number(b['free_mb']) - Number(a['free_mb']));
+            matchedHosts.push({
+              host,
+              group: groupByHost.get(host) ?? '未分组',
+              free_gpu_count: freeGpus.length,
+              total_gpu_count: sample.gpus.length,
+              sampled_at: sample.sampled_at,
+              gpus: freeGpus,
+            });
+            candidates.push(...freeGpus);
+          }
+        }
+
+        matchedHosts.sort((a, b) => Number(b['free_gpu_count']) - Number(a['free_gpu_count']));
+        return {
+          query: {
+            min_free_gb: minFreeGb,
+            model: modelNeedle ?? null,
+            count: minCount,
+            window_minutes: windowMinutes,
+            max_util_pct: maxUtilPct,
+          },
+          matched_host_count: matchedHosts.length,
+          total_candidates: candidates.length,
+          matched_hosts: matchedHosts,
+          candidates,
         };
       },
     },

@@ -12,7 +12,7 @@ vi.mock('../../src/storage/dpapi', () => ({
 import type { AppConfig } from '../../src/config/config';
 import { createWebUser } from '../../src/auth/users';
 import { createEventBus } from '../../src/runtime/event-bus';
-import { insertAlert } from '../../src/storage/alerts';
+import { insertAlert, insertSilence } from '../../src/storage/alerts';
 import { createApiToken } from '../../src/storage/api-tokens';
 import { listAudit } from '../../src/storage/audit';
 import { saveHostSnapshot } from '../../src/storage/hosts';
@@ -646,5 +646,90 @@ describe('MCP Streamable HTTP endpoint (/mcp)', () => {
     expect(names).toContain('my_containers_list');
     expect(names).toContain('my_links');
     expect(names).toContain('reservation_create');
+    expect(names).toContain('gpu_find_free');
+  });
+
+  it('supports gpu_find_free, mcp:* audit prefix filtering, scoped /api/my/maintenance, and pending counts in /api/operations', async () => {
+    const fresh = freshDb();
+    const { app, alice, aliceUser, viewerToken, operatorToken, adminToken } = seedFixture(fresh);
+
+    // gpu_find_free returns gpu-1 A100 for alice (80 GB total, 1 GB used -> ~79 GB free)
+    const found = await mcpCall(app, viewerToken, 'gpu_find_free', {
+      min_free_gb: 40,
+      model: 'A100',
+      count: 1,
+      window_minutes: 60,
+    });
+    expect(found.isError).toBe(false);
+    expect(found.data.matched_host_count).toBe(1);
+    expect(found.data.candidates[0]).toMatchObject({
+      host: 'gpu-1',
+      uuid: 'GPU-1111-AAAA',
+      index: 0,
+    });
+
+    // If requiring 90 GiB free, no candidates match
+    const none = await mcpCall(app, viewerToken, 'gpu_find_free', { min_free_gb: 90 });
+    expect(none.isError).toBe(false);
+    expect(none.data.total_candidates).toBe(0);
+
+    // Audit prefix filter `mcp:*` returns MCP calls only
+    const adminAgent = request.agent(app);
+    await adminAgent.post('/api/auth/login').send({ username: 'admin', password: 'correcthorse' });
+    const mcpAudit = await adminAgent.get('/api/system/audit?action=mcp:*');
+    expect(mcpAudit.status).toBe(200);
+    expect(mcpAudit.body.entries.length).toBeGreaterThanOrEqual(2);
+    expect(mcpAudit.body.entries.every((e: { action: string }) => e.action.startsWith('mcp:'))).toBe(true);
+
+    // Scoped maintenance windows: seed one on gpu-1 (alice's host) and one on gpu-2 (bob's host)
+    const now = Date.now();
+    insertSilence(
+      fresh.db,
+      'host',
+      'gpu-1',
+      'A100 驱动升级',
+      new Date(now - 60_000).toISOString(),
+      new Date(now + 3_600_000).toISOString(),
+      'admin',
+    );
+    insertSilence(
+      fresh.db,
+      'host',
+      'gpu-2',
+      '4090 机箱清灰',
+      new Date(now + 1_800_000).toISOString(),
+      new Date(now + 7_200_000).toISOString(),
+      'admin',
+    );
+
+    const aliceCookie = (app.locals.session as SessionManager).createCookie({
+      logged_in: true,
+      user_id: aliceUser.id,
+      username: aliceUser.username,
+      role: 'viewer',
+      scope: 'self',
+      member_id: alice.id,
+      session_version: aliceUser.session_version,
+      csrf_token: 'alice-csrf',
+    });
+    const aliceMaint = await request(app).get('/api/my/maintenance').set('Cookie', aliceCookie);
+    expect(aliceMaint.status).toBe(200);
+    expect(aliceMaint.body.windows).toHaveLength(1);
+    expect(aliceMaint.body.windows[0]).toMatchObject({ scope: 'gpu-1', active: true, reason: 'A100 驱动升级' });
+
+    // gpu-1 now in active maintenance -> gpu_find_free excludes it when window_minutes > 0
+    const afterMaint = await mcpCall(app, operatorToken, 'gpu_find_free', { window_minutes: 60 });
+    expect(afterMaint.data.total_candidates).toBe(0);
+
+    // /api/operations includes pending link_requests_pending & container_claims_pending
+    await mcpCall(app, viewerToken, 'link_request_submit', { host_name: 'gpu-2', username: 'alice_4090' });
+    const ops = await adminAgent.get('/api/operations');
+    expect(ops.status).toBe(200);
+    expect(ops.body.summary.link_requests_pending).toBe(1);
+    expect(ops.body.summary.container_claims_pending).toBe(0);
+
+    // Sanity check admin token
+    const adminRes = await mcpCall(app, adminToken, 'admin_link_requests_list', { status: 'pending' });
+    expect(adminRes.data.total).toBe(1);
   });
 });

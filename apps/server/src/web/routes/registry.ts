@@ -60,6 +60,7 @@ export const ENDPOINTS = {
   api_my_reservations: '/api/my/reservations',
   api_my_profile: '/api/my/profile',
   api_my_member: '/api/my/member',
+  api_my_maintenance: '/api/my/maintenance',
   api_my_change_password: '/api/my/password',
   api_my_export: '/api/my/export',
   api_my_links: '/api/my/links',

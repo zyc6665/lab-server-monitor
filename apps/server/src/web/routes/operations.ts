@@ -13,6 +13,8 @@ import type { Express } from 'express';
 import type { AppConfig } from '../../config/config';
 import type { AlertRow } from '../../storage/alerts';
 import { activeIncidentSummary, listAlerts } from '../../storage/alerts';
+import { listLinkRequests } from '../../storage/account-link-requests';
+import { listClaims } from '../../storage/container-bindings';
 import { listAudit } from '../../storage/audit';
 import { getAllDiskHealth } from '../../storage/disk';
 import {
@@ -134,6 +136,8 @@ export function buildOperationsSnapshot(
   const membersWithoutLogin = members.filter(
     (member) => member.status === 'active' && member.login_username === null,
   );
+  const linkRequestsPending = listLinkRequests(db, { status: 'pending' }).length;
+  const containerClaimsPending = listClaims(db, { status: 'pending' }).length;
 
   const diskHosts: Array<Record<string, unknown>> = [];
   let diskWarning = 0;
@@ -174,6 +178,8 @@ export function buildOperationsSnapshot(
       tasks_overdue: overdueTasks.length,
       links_conflict: conflicts.length,
       links_unmatched: unmatched.length,
+      link_requests_pending: linkRequestsPending,
+      container_claims_pending: containerClaimsPending,
       disk_warning: diskWarning,
       disk_critical: diskCritical,
       members_without_login: membersWithoutLogin.length,

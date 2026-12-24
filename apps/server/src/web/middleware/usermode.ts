@@ -31,6 +31,7 @@ export const USER_MODE_ALLOWED_PATHS: ReadonlySet<string> = new Set([
   '/api/my/containers',
   '/api/my/container-claims',
   '/api/my/member',
+  '/api/my/maintenance',
   '/api/my/tokens',
   '/api/auth/me',
   '/api/auth/login',

@@ -57,6 +57,7 @@ import { createTemplating, type Templating } from '../templating';
 import { buildMyAccountsPayload, type MyAccountContext } from './users';
 import { ENDPOINTS } from './registry';
 import { canUseTerminal } from '../middleware/authorize';
+import { requestHostScope } from '../host-scope';
 
 type SqliteDatabase = import('better-sqlite3').Database;
 type Obj = Record<string, unknown>;
@@ -556,6 +557,41 @@ export function registerPagesRoutes(app: Express, deps: PagesRouteDeps): void {
 
   // --- personal API / MCP tokens (viewer + self, bound to current member) --
   const MAX_MEMBER_TOKENS = 10;
+
+  app.get(ENDPOINTS.api_my_maintenance, (req, res) => {
+    const scope = requestHostScope(db, req);
+    const now = Date.now();
+    const horizon = now + 24 * 60 * 60 * 1000;
+    const visibleGroups = new Set<string>();
+    for (const server of config.servers) {
+      if (scope.all || scope.hosts.has(server.name)) {
+        visibleGroups.add(server.group || '未分组');
+      }
+    }
+    const windows = listSilences(db, { activeOnly: false })
+      .filter((row) => {
+        const starts = Date.parse(row.starts_at);
+        const ends = Date.parse(row.ends_at);
+        if (!Number.isFinite(starts) || !Number.isFinite(ends)) return false;
+        if (ends <= now || starts > horizon) return false;
+        if (row.scope_type === 'all') return true;
+        if (scope.all) return true;
+        if (row.scope_type === 'host') return Boolean(row.scope && scope.hosts.has(row.scope));
+        if (row.scope_type === 'group') return Boolean(row.scope && visibleGroups.has(row.scope));
+        return false;
+      })
+      .map((row) => ({
+        id: row.id,
+        scope_type: row.scope_type,
+        scope: row.scope,
+        starts_at: row.starts_at,
+        ends_at: row.ends_at,
+        reason: row.reason,
+        active: Date.parse(row.starts_at) <= now,
+      }))
+      .sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at));
+    res.json({ windows });
+  });
 
   app.get(ENDPOINTS.api_my_tokens, (req, res) => {
     const context = requireLinkedMember(req, res);
