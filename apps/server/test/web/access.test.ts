@@ -8,6 +8,7 @@ vi.mock('../../src/storage/dpapi', () => ({
   DpapiUnavailableError: class DpapiUnavailableError extends Error {},
 }));
 
+import { createApiToken, verifyApiToken } from '../../src/storage/api-tokens';
 import { listWebUsers } from '../../src/auth/users';
 import type { AppConfig } from '../../src/config/config';
 import { createWebApp } from '../../src/web/app';
@@ -345,5 +346,144 @@ describe('member management', () => {
     const options = await request(app).get('/api/access/options').set('Cookie', cookie);
     expect(options.status).toBe(200);
     expect(Array.isArray(options.body.hosts)).toBe(true);
+    expect(typeof options.body.write_enabled).toBe('boolean');
+  });
+
+  it('revokes API tokens on member disable and supports one-click restore_access', async () => {
+    const { db, app, cookie } = build();
+    const created = await request(app)
+      .post('/api/access/members')
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({
+        display_name: '陈七',
+        server_usernames: ['chenqi'],
+        create_login: { username: 'chenqi', password: 'correcthorse', role: 'viewer' },
+      });
+    expect(created.status).toBe(201);
+    const memberId = created.body.member.id as number;
+    expect(created.body.user).toMatchObject({ username: 'chenqi', member_id: memberId });
+
+    await request(app)
+      .post('/api/access/links')
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({ host_name: 'gpu01', username: 'chenqi', member_id: memberId });
+
+    const token = createApiToken(db, { name: 'cli', role: 'viewer', scope: 'self', memberId });
+    expect(verifyApiToken(db, token.token)).not.toBeNull();
+
+    const membersBefore = await request(app).get('/api/access/members').set('Cookie', cookie);
+    const row = (membersBefore.body.members as Array<Record<string, unknown>>).find((m) => m.id === memberId);
+    expect(row).toMatchObject({
+      token_count: 1,
+      linked_hosts: [{ host_name: 'gpu01', username: 'chenqi', status: 'confirmed' }],
+    });
+
+    const disabled = await request(app)
+      .patch(`/api/access/members/${memberId}`)
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({ status: 'disabled' });
+    expect(disabled.status).toBe(200);
+    expect(verifyApiToken(db, token.token)).toBeNull();
+
+    const restored = await request(app)
+      .patch(`/api/access/members/${memberId}`)
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({ status: 'active', restore_access: true });
+    expect(restored.status).toBe(200);
+    const userAfter = listWebUsers(db).find((u) => u.member_id === memberId);
+    expect(userAfter?.disabled).toBe(0);
+    const membersAfter = await request(app).get('/api/access/members').set('Cookie', cookie);
+    const restoredRow = (membersAfter.body.members as Array<Record<string, unknown>>).find((m) => m.id === memberId);
+    expect(restoredRow).toMatchObject({ account_count: 1 });
+  });
+
+  it('prevents disabling last-admin member and blocks admin self-disable / self-delete', async () => {
+    const { db, app, cookie } = build();
+    const admin = listWebUsers(db)[0];
+    const selfMember = await request(app)
+      .post('/api/access/members')
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({ display_name: '管理员本人' });
+    const memberId = selfMember.body.member.id as number;
+    await request(app)
+      .patch(`/api/access/users/${admin.id}`)
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({ member_id: memberId });
+
+    // Only 1 admin -> disabling bound member must fail with 409 last_admin.
+    const disableLastAdminMember = await request(app)
+      .patch(`/api/access/members/${memberId}`)
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({ status: 'disabled' });
+    expect(disableLastAdminMember.status).toBe(409);
+    expect(disableLastAdminMember.body.error).toBe('last_admin');
+
+    // Add a second admin -> self-disable and self-delete must still be blocked with self_action.
+    const admin2 = await request(app)
+      .post('/api/access/users')
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({ username: 'admin2', password: 'correcthorse', role: 'admin', display_name: '副管理员' });
+    expect(admin2.status).toBe(201);
+
+    const selfDisable = await request(app)
+      .patch(`/api/access/users/${admin.id}`)
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({ disabled: true });
+    expect(selfDisable.status).toBe(409);
+    expect(selfDisable.body.error).toBe('self_action');
+
+    const selfDelete = await request(app)
+      .delete(`/api/access/users/${admin.id}`)
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't');
+    expect(selfDelete.status).toBe(409);
+    expect(selfDelete.body.error).toBe('self_action');
+
+    // Deleting another user with delete_member=true removes both records cleanly.
+    const removed = await request(app)
+      .delete(`/api/access/users/${admin2.body.user.id}`)
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({ delete_member: true });
+    expect(removed.status).toBe(200);
+    expect(removed.body.deleted_member).toBe(true);
+  });
+
+  it('supports editing member server_usernames and cascading web_user_action on member delete', async () => {
+    const { db, app, cookie } = build();
+    const created = await request(app)
+      .post('/api/access/users')
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({ username: 'zhouba', password: 'correcthorse', role: 'viewer', display_name: '周八' });
+    const memberId = created.body.user.member_id as number;
+    const userId = created.body.user.id as number;
+
+    const synced = await request(app)
+      .patch(`/api/access/members/${memberId}`)
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({ server_usernames: ['zhouba', 'zba'] });
+    expect(synced.status).toBe(200);
+    expect(synced.body.usernames).toEqual(['zhouba', 'zba']);
+
+    const del = await request(app)
+      .delete(`/api/access/members/${memberId}`)
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', 't')
+      .send({ web_user_action: 'disable' });
+    expect(del.status).toBe(200);
+    const afterUser = listWebUsers(db).find((u) => u.id === userId);
+    expect(afterUser?.disabled).toBe(1);
+    expect(afterUser?.member_id).toBeNull();
   });
 });

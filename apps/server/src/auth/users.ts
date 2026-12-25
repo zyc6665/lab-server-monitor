@@ -291,6 +291,13 @@ export function updateWebUser(
   if (bumpSessionVersion) assignments.push('session_version = session_version + 1');
   values.push(id);
   db.prepare(`UPDATE web_users SET ${assignments.join(', ')} WHERE id = ?`).run(...values);
+  if (nextDisabled && current.disabled === 0 && current.member_id !== null) {
+    try {
+      db.prepare('DELETE FROM api_tokens WHERE member_id = ?').run(current.member_id);
+    } catch {
+      // Schemas predating api_tokens can safely skip token revocation.
+    }
+  }
   return getWebUser(db, id) as WebUserRow;
 }
 
@@ -301,6 +308,13 @@ export function deleteWebUser(db: SqliteDatabase, id: number): void {
   }
   assertAdminRemains(db, id, { disabled: true });
   db.prepare('DELETE FROM web_users WHERE id = ?').run(id);
+  if (current.member_id !== null) {
+    try {
+      db.prepare('DELETE FROM api_tokens WHERE member_id = ?').run(current.member_id);
+    } catch {
+      // Schemas predating api_tokens can safely skip token revocation.
+    }
+  }
 }
 
 /** Verifies a `web_users` login; disabled or unknown accounts never pass. */

@@ -6,9 +6,11 @@ import {
   createApiToken,
   listApiTokens,
   revokeApiToken,
+  revokeTokensForMember,
   verifyApiToken,
 } from '../../src/storage/api-tokens';
-import { createMember } from '../../src/storage/members';
+import { createWebUser, updateWebUser } from '../../src/auth/users';
+import { createMember, updateMember } from '../../src/storage/members';
 import { initSchema } from '../../src/storage/schema';
 import { cleanupStorageTests, freshDb } from '../storage-helpers';
 
@@ -63,5 +65,41 @@ describe('api_tokens', () => {
     });
     expect(verifyApiToken(db, scoped.token)?.member_id).toBe(member.id);
     expect(() => createApiToken(db, { name: 'bad', role: 'owner' as never })).toThrow(ApiTokenError);
+  });
+
+  it('rejects tokens when the bound member or platform account is disabled and revokes by member', () => {
+    const { db } = freshDb();
+    initSchema(db);
+    const member = createMember(db, { displayName: '李四' });
+    const user = createWebUser(db, {
+      username: 'lisi',
+      password: 'password123',
+      role: 'viewer',
+      memberId: member.id,
+    });
+    const created = createApiToken(db, {
+      name: 'mcp',
+      role: 'viewer',
+      scope: 'self',
+      memberId: member.id,
+    });
+    expect(verifyApiToken(db, created.token)?.member_id).toBe(member.id);
+
+    // Disabling the platform account revokes member tokens and rejects verification.
+    updateWebUser(db, user.id, { disabled: true });
+    expect(verifyApiToken(db, created.token)).toBeNull();
+
+    // Re-enabling and issuing a new token, then revoking by member id.
+    updateWebUser(db, user.id, { disabled: false });
+    const next = createApiToken(db, {
+      name: 'mcp-2',
+      role: 'viewer',
+      scope: 'self',
+      memberId: member.id,
+    });
+    expect(verifyApiToken(db, next.token)?.member_id).toBe(member.id);
+    updateMember(db, member.id, { status: 'disabled', actor: 'admin' });
+    expect(verifyApiToken(db, next.token)).toBeNull();
+    expect(revokeTokensForMember(db, member.id)).toBe(0);
   });
 });

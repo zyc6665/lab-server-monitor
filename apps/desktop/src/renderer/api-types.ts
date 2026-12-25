@@ -631,6 +631,12 @@ export interface WebUserRow {
   created_at: string;
 }
 
+export interface MemberLinkedHost {
+  host_name: string;
+  username: string;
+  status: string;
+}
+
 export interface MemberRow {
   id: number;
   display_name: string;
@@ -645,7 +651,23 @@ export interface MemberRow {
   /** Platform login name plus every server login name recorded as an alias. */
   usernames?: string[];
   account_count?: number;
+  linked_hosts?: MemberLinkedHost[];
+  token_count?: number;
   created_at?: string;
+}
+
+export interface AccessHostOption {
+  name: string;
+  group: string;
+  tags: string[];
+  allow_user_write: boolean;
+  sudo_ok: boolean;
+}
+
+export interface AccessOptionsResponse {
+  hosts: AccessHostOption[];
+  members: MemberRow[];
+  write_enabled?: boolean;
 }
 
 export interface AccountLinkRow {

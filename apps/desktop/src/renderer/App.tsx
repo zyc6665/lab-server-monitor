@@ -396,7 +396,7 @@ export function App(): React.JSX.Element {
               ) : screen === 'audit' && identity.role === 'admin' ? (
                 <AuditView />
               ) : screen === 'access' && identity.role === 'admin' ? (
-                <AccessView />
+                <AccessView currentUsername={identity.username} />
               ) : screen === 'settings' && identity.role === 'admin' ? (
                 <FleetSettingsView />
               ) : screen === 'terminal' && identity.role === 'admin' ? (

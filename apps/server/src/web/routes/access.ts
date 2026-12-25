@@ -2,6 +2,7 @@
 import type { Express } from 'express';
 
 import {
+  countAdmins,
   createWebUser,
   deleteWebUser,
   getWebUser,
@@ -9,6 +10,7 @@ import {
   updateWebUser,
   WebUsersError,
 } from '../../auth/users';
+import { loadEffectiveSettings } from '../../config/service';
 import {
   addMemberAlias,
   addUsernameAliases,
@@ -93,6 +95,23 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
   const db = deps.db;
   const templating = deps.templating ?? createTemplating({ appVersion: deps.appVersion });
 
+  const sessionData = (req: import('express').Request): Record<string, unknown> | null => {
+    const manager = req.app.locals['session'] as
+      | { getSession?(r: unknown): Record<string, unknown> | null }
+      | undefined;
+    return manager?.getSession?.(req) ?? null;
+  };
+  const isCurrentUser = (
+    req: import('express').Request,
+    user: { id: number; username: string },
+  ): boolean => {
+    const current = sessionData(req);
+    if (!current) return false;
+    const uid = Number(current['user_id']);
+    if (Number.isInteger(uid) && uid > 0) return uid === user.id;
+    return typeof current['username'] === 'string' && current['username'] === user.username;
+  };
+
   app.get(ENDPOINTS.access_page, (_req, res) => {
     templating.renderPage(res, 'access.html', { active_page: 'access' });
   });
@@ -117,6 +136,9 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
             email: body.email,
             studentId: body.student_id,
             note: body.note,
+            identity: body.identity,
+            cohort: body.cohort,
+            researchGroup: body.research_group,
           });
           memberId = member.id;
           const username = typeof body.username === 'string' ? body.username.trim() : '';
@@ -207,6 +229,13 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
       return;
     }
     const body = (req.body ?? {}) as Record<string, unknown>;
+    if (body.disabled === true) {
+      const target = getWebUser(db, id);
+      if (target && isCurrentUser(req, target) && (target.role !== 'admin' || countAdmins(db) > 1)) {
+        res.status(409).json({ error: 'self_action', message: '不能停用当前正在登录的账号' });
+        return;
+      }
+    }
     try {
       const result = db.transaction(() => {
         const user = updateWebUser(db, id, {
@@ -269,14 +298,28 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
       res.status(400).json({ error: 'invalid_id' });
       return;
     }
-    if (getWebUser(db, id) === null) {
+    const target = getWebUser(db, id);
+    if (target === null) {
       res.status(404).json({ error: 'not_found' });
       return;
     }
+    if (isCurrentUser(req, target) && (target.role !== 'admin' || countAdmins(db) > 1)) {
+      res.status(409).json({ error: 'self_action', message: '不能删除当前正在登录的账号' });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const deleteMemberToo = body.delete_member === true
+      || req.query['delete_member'] === '1'
+      || req.query['delete_member'] === 'true';
     try {
-      deleteWebUser(db, id);
+      db.transaction(() => {
+        deleteWebUser(db, id);
+        if (deleteMemberToo && target.member_id !== null) {
+          deleteMember(db, target.member_id);
+        }
+      })();
       reconcileMemberLinks(db);
-      res.json({ ok: true });
+      res.json({ ok: true, deleted_member: deleteMemberToo && target.member_id !== null });
     } catch (error) {
       if (!sendError(res, error)) throw error;
     }
@@ -304,24 +347,55 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
       allow_user_write: Boolean(server.allow_user_write),
       sudo_ok: Boolean(server.sudo_password),
     }));
-    res.json({ hosts, members: listMembers(db) });
+    const settings = loadEffectiveSettings(db) as { user_monitoring?: { write_enabled?: unknown } };
+    const writeEnabled = settings.user_monitoring?.write_enabled === true;
+    res.json({ hosts, members: listMembers(db), write_enabled: writeEnabled });
   });
 
   app.post(ENDPOINTS.api_access_members, (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     try {
-      const member = createMember(db, {
-        displayName: body.display_name,
-        email: body.email,
-        studentId: body.student_id,
-        note: body.note,
-        status: body.status,
-        researchGroup: body.research_group,
-        cohort: body.cohort,
-        identity: body.identity,
-      });
-      reconcileMemberLinks(db);
-      res.status(201).json({ member });
+      const result = db.transaction(() => {
+        const member = createMember(db, {
+          displayName: body.display_name,
+          email: body.email,
+          studentId: body.student_id,
+          note: body.note,
+          status: body.status,
+          researchGroup: body.research_group,
+          cohort: body.cohort,
+          identity: body.identity,
+        });
+        const conflicts: string[] = [];
+        const serverNames = parseUsernameList(body.server_usernames ?? body.server_username);
+        if (serverNames.length > 0) {
+          const added = addUsernameAliases(db, member.id, serverNames);
+          conflicts.push(...added.conflicts);
+        }
+        let user: ReturnType<typeof createWebUser> | null = null;
+        if (body.create_login && typeof body.create_login === 'object') {
+          const login = body.create_login as Record<string, unknown>;
+          const loginName = typeof login.username === 'string' ? login.username.trim() : '';
+          if (loginName) addUsernameAliases(db, member.id, loginName);
+          user = createWebUser(db, {
+            username: login.username,
+            password: login.password,
+            role: login.role ?? 'viewer',
+            memberId: member.id,
+            scope: login.scope,
+            mustChangePassword: true,
+            expiresAt: login.expires_at,
+          });
+        }
+        reconcileMemberLinks(db);
+        return {
+          member,
+          ...(user ? { user } : {}),
+          usernames: listMemberUsernames(db, member.id),
+          conflicts: Array.from(new Set(conflicts)),
+        };
+      })();
+      res.status(201).json(result);
     } catch (error) {
       if (!sendError(res, error)) throw error;
     }
@@ -334,32 +408,52 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
       return;
     }
     const body = (req.body ?? {}) as Record<string, unknown>;
-    try {
-      const session = req.app.locals['session']?.getSession?.(req) as
-        | { username?: string }
-        | null
-        | undefined;
-      const member = updateMember(db, id, {
-        actor: session?.username ?? 'admin',
-        displayName: body.display_name,
-        email: body.email,
-        studentId: body.student_id,
-        note: body.note,
-        status: body.status,
-        researchGroup: body.research_group,
-        cohort: body.cohort,
-        identity: body.identity,
-      });
-      if (body.status === 'disabled') {
-        recordAudit(db, {
-          actor: session?.username ?? null,
-          action: 'POST /api/access/members/disable',
-          target: String(id),
-          result: 'ok',
-        });
+    if (body.status === 'disabled') {
+      const linked = db
+        .prepare('SELECT id, username, role FROM web_users WHERE member_id = ?')
+        .get(id) as { id: number; username: string; role: string } | undefined;
+      if (linked && isCurrentUser(req, linked) && (linked.role !== 'admin' || countAdmins(db) > 1)) {
+        res.status(409).json({ error: 'self_action', message: '不能停用与当前登录账号关联的成员' });
+        return;
       }
-      reconcileMemberLinks(db);
-      res.json({ member });
+    }
+    try {
+      const session = sessionData(req) as { username?: string } | null;
+      const result = db.transaction(() => {
+        const member = updateMember(db, id, {
+          actor: session?.username ?? 'admin',
+          displayName: body.display_name,
+          email: body.email,
+          studentId: body.student_id,
+          note: body.note,
+          status: body.status,
+          restoreAccess: body.restore_access === true,
+          researchGroup: body.research_group,
+          cohort: body.cohort,
+          identity: body.identity,
+        });
+        const conflicts: string[] = [];
+        const names = body.server_usernames ?? body.server_username;
+        if (names !== undefined) {
+          const synced = syncUsernameAliases(db, id, names);
+          conflicts.push(...synced.conflicts);
+        }
+        if (body.status === 'disabled') {
+          recordAudit(db, {
+            actor: session?.username ?? null,
+            action: 'POST /api/access/members/disable',
+            target: String(id),
+            result: 'ok',
+          });
+        }
+        reconcileMemberLinks(db);
+        return {
+          member,
+          usernames: listMemberUsernames(db, id),
+          conflicts: Array.from(new Set(conflicts)),
+        };
+      })();
+      res.json(result);
     } catch (error) {
       if (!sendError(res, error)) throw error;
     }
@@ -371,8 +465,21 @@ export function registerAccessRoutes(app: Express, deps: AccessRouteDeps): void 
       res.status(400).json({ error: 'invalid_id' });
       return;
     }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const rawAction = String(body.web_user_action ?? req.query['web_user_action'] ?? 'unlink');
+    const webUserAction: 'unlink' | 'disable' | 'delete' =
+      rawAction === 'disable' || rawAction === 'delete' ? rawAction : 'unlink';
+    if (webUserAction === 'disable' || webUserAction === 'delete') {
+      const linked = db
+        .prepare('SELECT id, username, role FROM web_users WHERE member_id = ?')
+        .get(id) as { id: number; username: string; role: string } | undefined;
+      if (linked && isCurrentUser(req, linked) && (linked.role !== 'admin' || countAdmins(db) > 1)) {
+        res.status(409).json({ error: 'self_action', message: '不能停用或删除当前正在登录的账号' });
+        return;
+      }
+    }
     try {
-      deleteMember(db, id);
+      deleteMember(db, id, { webUserAction });
       reconcileMemberLinks(db);
       res.json({ ok: true });
     } catch (error) {

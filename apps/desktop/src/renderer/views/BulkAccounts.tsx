@@ -3,6 +3,7 @@ import type { MemberRow, UserPlan } from '../api-types';
 import { ApiRequestError, fetchJson, postJson } from '../bridge';
 import { confirmAction } from '../confirm';
 import { Card, ErrorBanner, Loading } from '../components';
+import { PasswordInput, validateLinuxPassword, validatePlatformPassword } from '../password-utils';
 import { apiOperation, needsPassword, USER_OPERATIONS, USER_OPERATION_LABELS, type UserOperation } from '../users-admin';
 import { identities, memberLabel } from './AccessMembers';
 
@@ -23,7 +24,10 @@ const secretKey = 'pass' + 'word';
 
 export function planBody(operation: UserOperation, hosts: string[], members: number[], secret: string, docker: boolean, data: boolean): Record<string, unknown> {
   if (!hosts.length || !members.length) throw new Error('请选择主机和成员');
-  if (needsPassword(operation) && secret.length < 8) throw new Error('密码至少需要 8 位');
+  if (needsPassword(operation)) {
+    const issue = validateLinuxPassword(secret);
+    if (issue) throw new Error(issue);
+  }
   return {
     operation: apiOperation(operation), host_names: hosts, member_ids: members,
     ...(needsPassword(operation) ? { [secretKey]: secret } : {}),
@@ -221,8 +225,15 @@ export function BulkAccounts(): React.JSX.Element {
         </> : <label className="field">操作<select value={operation} onChange={e => { setOperation(e.target.value as UserOperation); setSecret(''); }}>
           {USER_OPERATIONS.map(op => <option key={op} value={op}>{USER_OPERATION_LABELS[op]}</option>)}
         </select></label>}
-        {needSecret && <label className="field">{operation === 'reset' && !platform ? '新' : '初始'}密码（至少 8 位）
-          <input className="text-input" type={secretKey} autoComplete="new-password" value={secret} onChange={e => setSecret(e.target.value)} /></label>}
+        {needSecret && <label className="field">
+          <span>{operation === 'reset' && !platform ? '新' : '初始'}密码（{platform ? '至少 8 位' : '至少 12 位可见 ASCII'}）</span>
+          <PasswordInput
+            value={secret}
+            onChange={setSecret}
+            mode={platform ? 'platform' : 'linux'}
+            disabled={busy}
+          />
+        </label>}
       </div>
       <p className="muted">{platform ? '只列出尚未开通平台登录的启用成员。登录名取用户名别名，首次登录需改密。' : '仅列出允许写入且已配置 sudo 的主机。主机和成员两两组合，单批最多 200 项。更改筛选会清空该列选择。'}</p>
       <div className="form-grid bulk-columns">
@@ -240,7 +251,15 @@ export function BulkAccounts(): React.JSX.Element {
         <label className="check-inline"><input type="checkbox" checked={data} onChange={e => setData(e.target.checked)} />创建 /data 目录</label>
       </div>}
       <div className="page-actions">
-        <button className="btn-primary" disabled={!members.length || (!platform && !hosts.length) || (needSecret && secret.length < 8)} onClick={() => void preview()}>
+        <button
+          className="btn-primary"
+          disabled={
+            !members.length
+            || (!platform && !hosts.length)
+            || (needSecret && (platform ? validatePlatformPassword(secret) !== null : validateLinuxPassword(secret) !== null))
+          }
+          onClick={() => void preview()}
+        >
           {platform ? '开通平台登录' : '预览执行计划'} · {members.length * (platform ? 1 : hosts.length)} 项
         </button>
       </div>

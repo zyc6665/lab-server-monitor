@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { UserHostRow, UserJob, UserPlan } from '../api-types';
 import { errorMessage, fetchJson, postJson } from '../bridge';
 import { Pill } from '../components';
+import { PasswordInput, validateLinuxPassword } from '../password-utils';
 import {
   allowsExtras,
   apiOperation,
@@ -149,7 +150,8 @@ export function AccountAdminDialog(props: AccountAdminDialogProps): React.JSX.El
     }
   }
 
-  const canPreview = host !== '' && account.trim() !== '' && canWriteHere && !busy;
+  const passwordIssue = showPassword && newPassword ? validateLinuxPassword(newPassword) : null;
+  const canPreview = host !== '' && account.trim() !== '' && canWriteHere && !busy && passwordIssue === null && (!showPassword || newPassword !== '');
   const canExecute = plan !== null && !plan.blocked && confirmMatches(plan, typed) && !busy && job === null;
 
   return (
@@ -219,12 +221,13 @@ export function AccountAdminDialog(props: AccountAdminDialogProps): React.JSX.El
           </label>
           {showPassword ? (
             <label className="field">
-              <span>{operation === 'reset' ? '新密码（留空自动生成 16 位随机密码）' : '初始密码（留空自动生成 16 位随机密码）'}</span>
-              <input
-                type="password"
+              <span>{operation === 'reset' ? '新密码（≥12 位可见 ASCII，可点右侧随机生成并复制）' : '初始密码（≥12 位可见 ASCII，可点右侧随机生成并复制）'}</span>
+              <PasswordInput
                 value={newPassword}
-                autoComplete="new-password"
-                onChange={(event) => { setPassword(event.target.value); resetPlan(); }}
+                onChange={(next) => { setPassword(next); resetPlan(); }}
+                mode="linux"
+                disabled={busy}
+                ariaLabel={operation === 'reset' ? '新密码' : '初始密码'}
               />
             </label>
           ) : null}

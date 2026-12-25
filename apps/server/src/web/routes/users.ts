@@ -63,7 +63,14 @@ import {
   type HostSnapshot,
 } from '../../storage/hosts';
 import { listAlerts, updateAlert } from '../../storage/alerts';
-import { getMember, getMemberAccountMap, listMembers, listMemberUsernames } from '../../storage/members';
+import {
+  addUsernameAliases,
+  getMember,
+  getMemberAccountMap,
+  linkAccountToMember,
+  listMembers,
+  listMemberUsernames,
+} from '../../storage/members';
 import { nowIsoUtc } from '../../storage/time';
 import { createTemplating, type Templating } from '../templating';
 import type { SessionManager } from '../session';
@@ -1657,6 +1664,7 @@ export function registerUsersRoutes(app: Express, deps: UsersRouteDeps): void {
       batch.started_at = nowIsoUtc();
       const actor = sessionUsername(req) || batch.actor || 'admin';
       void (async () => {
+        let anySucceeded = false;
         try {
           for (const target of batch.targets) {
             if (target.blocked) {
@@ -1668,6 +1676,25 @@ export function registerUsersRoutes(app: Express, deps: UsersRouteDeps): void {
             const { jobId, done } = startPlanJob(plan, actor);
             target.job_id = jobId;
             await done;
+            const job = executeJobs.get(jobId);
+            if (job?.['ok'] === true) {
+              anySucceeded = true;
+              if (batch.operation === 'create') {
+                try {
+                  addUsernameAliases(db, target.member_id, target.account);
+                  linkAccountToMember(db, target.host, target.account, target.member_id, actor);
+                } catch {
+                  // Immediate linking is best-effort; the next user scan reconciles anyway.
+                }
+              }
+            }
+          }
+          if (anySucceeded) {
+            try {
+              void deps.monitorService?.refresh_users?.({ force_usage: false });
+            } catch {
+              // Background scan trigger is best-effort.
+            }
           }
         } finally {
           batch.finished_at = nowIsoUtc();

@@ -443,9 +443,14 @@ function AccountDialog(props: {
               重置密码
             </button>
             {row.state === 'present' ? (
-              <button type="button" className="btn-secondary" onClick={() => props.onOperate('disable')}>
-                停用账号
-              </button>
+              <>
+                <button type="button" className="btn-secondary" onClick={() => props.onOperate('disable')}>
+                  停用账号
+                </button>
+                <button type="button" className="btn-secondary" onClick={() => props.onOperate('enable')}>
+                  恢复账号
+                </button>
+              </>
             ) : (
               <button type="button" className="btn-secondary" onClick={() => props.onOperate('enable')}>
                 恢复账号

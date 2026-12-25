@@ -152,6 +152,12 @@ export function revokeMemberApiToken(db: SqliteDatabase, id: number, memberId: n
   return result.changes > 0;
 }
 
+/** Revokes every API token bound to a laboratory member (e.g. on disable/delete). */
+export function revokeTokensForMember(db: SqliteDatabase, memberId: number): number {
+  const result = db.prepare('DELETE FROM api_tokens WHERE member_id = ?').run(memberId);
+  return result.changes;
+}
+
 export function createApiToken(db: SqliteDatabase, input: CreateApiTokenInput): CreatedApiToken {
   const name = String(input.name ?? '').trim();
   if (name.length === 0 || name.length > 64) {
@@ -226,6 +232,20 @@ export function verifyApiToken(
     .get(hash) as Pick<RawTokenRow, 'id' | 'name' | 'role' | 'scope' | 'member_id' | 'expires_at' | 'last_used_at'> | undefined;
   if (!row) return null;
   if (row.expires_at && Date.parse(row.expires_at) <= now.getTime()) return null;
+  if (row.member_id !== null) {
+    try {
+      const member = db
+        .prepare('SELECT status FROM members WHERE id = ?')
+        .get(row.member_id) as { status?: string } | undefined;
+      if (!member || member.status === 'disabled') return null;
+      const login = db
+        .prepare('SELECT disabled FROM web_users WHERE member_id = ?')
+        .get(row.member_id) as { disabled?: number } | undefined;
+      if (login && Number(login.disabled) !== 0) return null;
+    } catch {
+      // Older test schemas without members/web_users fall through.
+    }
+  }
   const last = row.last_used_at ? Date.parse(row.last_used_at) : 0;
   if (!Number.isFinite(last) || now.getTime() - last >= 60_000) {
     try {

@@ -28,11 +28,19 @@ export interface MemberRow {
   updated_at: string;
 }
 
+export interface MemberLinkedHost {
+  host_name: string;
+  username: string;
+  status: LinkStatus;
+}
+
 export interface MemberWithLogin extends MemberRow {
   login_username: string | null;
   /** Platform login name plus every `username` alias, in insertion order. */
   usernames: string[];
   account_count: number;
+  linked_hosts: MemberLinkedHost[];
+  token_count: number;
 }
 
 export interface MemberAliasRow {
@@ -73,7 +81,8 @@ export type MembersErrorCode =
   | 'duplicate_alias'
   | 'not_found'
   | 'invalid_link'
-  | 'invalid_classification';
+  | 'invalid_classification'
+  | 'last_admin';
 
 export class MembersError extends Error {
   readonly code: MembersErrorCode;
@@ -158,7 +167,7 @@ export interface MemberFilter {
 
 export function listMembers(db: SqliteDatabase, filter: MemberFilter = {}): MemberWithLogin[] {
   const rows = db.prepare(
-    `SELECT m.*, w.username AS login_username,
+    `SELECT m.*, w.username AS login_username, w.self_registered AS login_self_registered,
        (SELECT COUNT(*) FROM server_account_links l
          WHERE l.member_id = m.id AND l.status IN ('auto','confirmed')) AS account_count
      FROM members m
@@ -174,20 +183,54 @@ export function listMembers(db: SqliteDatabase, filter: MemberFilter = {}): Memb
     list.push(String(alias.value));
     aliasesByMember.set(Number(alias.member_id), list);
   }
+  const linkRows = db.prepare(
+    `SELECT member_id, host_name, username, status
+       FROM server_account_links
+      WHERE member_id IS NOT NULL AND status IN ('auto', 'confirmed')
+      ORDER BY host_name, username`,
+  ).all() as Array<{ member_id: number; host_name: string; username: string; status: string }>;
+  const hostsByMember = new Map<number, MemberLinkedHost[]>();
+  for (const link of linkRows) {
+    const mid = Number(link.member_id);
+    const list = hostsByMember.get(mid) ?? [];
+    list.push({
+      host_name: String(link.host_name),
+      username: String(link.username),
+      status: (LINK_STATUSES.includes(link.status as LinkStatus) ? link.status : 'auto') as LinkStatus,
+    });
+    hostsByMember.set(mid, list);
+  }
+  const tokenCountByMember = new Map<number, number>();
+  try {
+    const tokenRows = db.prepare(
+      'SELECT member_id, COUNT(*) AS c FROM api_tokens WHERE member_id IS NOT NULL GROUP BY member_id',
+    ).all() as Array<{ member_id: number; c: number }>;
+    for (const tokenRow of tokenRows) {
+      tokenCountByMember.set(Number(tokenRow.member_id), Number(tokenRow.c));
+    }
+  } catch {
+    // Legacy schemas without api_tokens default to 0.
+  }
   const needle = (filter.query ?? '').trim().toLowerCase();
   const cohort = (filter.cohort ?? '').trim();
   const researchGroup = (filter.researchGroup ?? '').trim();
   return rows
     .map((row) => {
+      const mid = Number(row.id);
       const login = row.login_username == null ? null : String(row.login_username);
+      const loginAutoMatch = login !== null && Number(row.login_self_registered ?? 0) === 0;
       const usernames = Array.from(new Set(
-        [login, ...(aliasesByMember.get(Number(row.id)) ?? [])].filter((name): name is string => Boolean(name)),
+        [loginAutoMatch ? login : null, ...(aliasesByMember.get(mid) ?? [])]
+          .filter((name): name is string => Boolean(name)),
       ));
+      const linkedHosts = hostsByMember.get(mid) ?? [];
       return {
         ...decodeMember(row),
         login_username: login,
         usernames,
-        account_count: Number(row.account_count ?? 0),
+        account_count: Number(row.account_count ?? linkedHosts.length),
+        linked_hosts: linkedHosts,
+        token_count: tokenCountByMember.get(mid) ?? 0,
       };
     })
     .filter((member) => {
@@ -298,9 +341,24 @@ export interface UpdateMemberInput {
   studentId?: unknown;
   note?: unknown;
   status?: unknown;
+  /** When re-enabling a disabled member, also restore platform login & member_disabled links. */
+  restoreAccess?: boolean;
   researchGroup?: unknown;
   cohort?: unknown;
   identity?: unknown;
+}
+
+function assertMemberDoesNotRemoveLastAdmin(db: SqliteDatabase, memberId: number): void {
+  const boundAdmins = db.prepare(
+    "SELECT COUNT(*) AS c FROM web_users WHERE member_id = ? AND role = 'admin' AND disabled = 0",
+  ).get(memberId) as { c: number };
+  if (Number(boundAdmins.c) === 0) return;
+  const totalAdmins = db.prepare(
+    "SELECT COUNT(*) AS c FROM web_users WHERE role = 'admin' AND disabled = 0",
+  ).get() as { c: number };
+  if (Number(totalAdmins.c) <= Number(boundAdmins.c)) {
+    throw new MembersError('last_admin', '该成员关联了唯一启用的管理员账号，无法停用或删除');
+  }
 }
 
 export function updateMember(db: SqliteDatabase, id: number, input: UpdateMemberInput): MemberRow {
@@ -318,6 +376,9 @@ export function updateMember(db: SqliteDatabase, id: number, input: UpdateMember
     ? current.cohort
     : optionalClassification(input.cohort, '年级');
   const identity = input.identity === undefined ? current.identity : memberIdentity(input.identity);
+  if (status === 'disabled' && current.status !== 'disabled') {
+    assertMemberDoesNotRemoveLastAdmin(db, id);
+  }
   const at = nowIsoUtc();
   const tx = db.transaction(() => {
     db.prepare(
@@ -338,9 +399,8 @@ export function updateMember(db: SqliteDatabase, id: number, input: UpdateMember
       id,
     );
     if (status === 'disabled' && current.status !== 'disabled') {
-      // Disabling the person locks the platform login and removes every
-      // server account from their visible scope. Re-enabling the member does
-      // not silently restore access; an admin must re-enable each account.
+      // Disabling the person locks the platform login, revokes their API
+      // tokens, and removes every server account from their visible scope.
       db.prepare(
         `UPDATE web_users
             SET disabled = 1, session_version = session_version + 1
@@ -352,14 +412,44 @@ export function updateMember(db: SqliteDatabase, id: number, input: UpdateMember
                 disabled_reason = 'member_disabled', disabled_by = ?, updated_at = ?
           WHERE member_id = ? AND status != 'ignored'`,
       ).run(at, input.actor ?? 'system', at, id);
+      try {
+        db.prepare('DELETE FROM api_tokens WHERE member_id = ?').run(id);
+      } catch {
+        // Legacy schemas without api_tokens can safely skip.
+      }
+    } else if (status === 'active' && current.status === 'disabled' && input.restoreAccess === true) {
+      db.prepare(
+        `UPDATE web_users
+            SET disabled = 0, session_version = session_version + 1
+          WHERE member_id = ? AND disabled = 1`,
+      ).run(id);
+      db.prepare(
+        `UPDATE server_account_links
+            SET status = 'confirmed', disabled_at = NULL, disabled_reason = NULL,
+                disabled_by = NULL, updated_at = ?
+          WHERE member_id = ? AND status = 'ignored' AND disabled_reason = 'member_disabled'`,
+      ).run(at, id);
     }
   });
   tx();
   return getMember(db, id) as MemberRow;
 }
 
-export function deleteMember(db: SqliteDatabase, id: number): void {
+export interface DeleteMemberOptions {
+  /** What to do with a linked platform login: keep unbound (default), disable, or delete. */
+  webUserAction?: 'unlink' | 'disable' | 'delete';
+}
+
+export function deleteMember(
+  db: SqliteDatabase,
+  id: number,
+  options: DeleteMemberOptions = {},
+): void {
   if (!getMember(db, id)) throw new MembersError('not_found', '成员不存在');
+  const action = options.webUserAction ?? 'unlink';
+  if (action === 'disable' || action === 'delete') {
+    assertMemberDoesNotRemoveLastAdmin(db, id);
+  }
   const tx = db.transaction(() => {
     db.prepare(
       `UPDATE server_account_links
@@ -367,7 +457,22 @@ export function deleteMember(db: SqliteDatabase, id: number): void {
               manual = 0, candidate_member_ids_json = NULL, updated_at = ?
         WHERE member_id = ?`,
     ).run(nowIsoUtc(), id);
-    db.prepare('UPDATE web_users SET member_id = NULL WHERE member_id = ?').run(id);
+    if (action === 'delete') {
+      db.prepare('DELETE FROM web_users WHERE member_id = ?').run(id);
+    } else if (action === 'disable') {
+      db.prepare(
+        'UPDATE web_users SET member_id = NULL, disabled = 1, session_version = session_version + 1 WHERE member_id = ?',
+      ).run(id);
+    } else {
+      db.prepare(
+        'UPDATE web_users SET member_id = NULL, session_version = session_version + 1 WHERE member_id = ?',
+      ).run(id);
+    }
+    try {
+      db.prepare('DELETE FROM api_tokens WHERE member_id = ?').run(id);
+    } catch {
+      // Legacy schemas without api_tokens can safely skip.
+    }
     db.prepare('DELETE FROM member_aliases WHERE member_id = ?').run(id);
     db.prepare('DELETE FROM members WHERE id = ?').run(id);
   });
