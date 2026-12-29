@@ -1177,6 +1177,10 @@ html[data-theme='dark'] .btn-primary {
   padding: 4px var(--card-pad, 18px) 16px;
 }
 
+.mcp-token-form.has-role {
+  grid-template-columns: minmax(180px, 1.4fr) minmax(200px, 1.2fr) 165px auto;
+}
+
 .mcp-token-form .field {
   min-width: 0;
 }
@@ -1439,7 +1443,8 @@ html[data-theme='dark'] .btn-primary {
 
 @media (max-width: 720px) {
   .mcp-link-existing,
-  .mcp-token-form {
+  .mcp-token-form,
+  .mcp-token-form.has-role {
     grid-template-columns: 1fr;
   }
   .mcp-kv-row {

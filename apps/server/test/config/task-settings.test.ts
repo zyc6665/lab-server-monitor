@@ -328,4 +328,42 @@ describe('task catalog schedule metadata', () => {
     expect((loadAppSettings(db)['monitoring'] as Record<string, unknown>)['backup_schedule']).toBe('off');
     expect(buildScheduledTasks({ db, config: cfg }).some((task) => task.name === 'backup')).toBe(false);
   });
+
+  it('keeps task catalog defaults and bounds synced with SETTINGS_SCHEMA', () => {
+    const db = memoryDb();
+    const cfg = config();
+    const byName = new Map(buildTaskCatalog(db, cfg).items.map((item) => [item.name, item]));
+    const fieldOf = (taskName: string, key: string) =>
+      byName.get(taskName)?.parameters.find((param) => param.key === key);
+
+    expect(fieldOf('user-scan', 'scan_interval_seconds')).toMatchObject({ default: 3600, min: 300, max: 86400 });
+    expect(fieldOf('user-scan', 'usage_interval_seconds')).toMatchObject({ default: 259200, min: 3600, max: 604800 });
+    expect(fieldOf('user-scan', 'usage_timeout_seconds')).toMatchObject({ default: 0, min: 0, max: 604800 });
+    expect(fieldOf('user-scan', 'command_timeout')).toMatchObject({ default: 120, min: 10, max: 600 });
+
+    expect(fieldOf('collect', 'concurrency')).toMatchObject({ default: 8 });
+    expect(fieldOf('collect', 'stage_retries')).toMatchObject({ default: 1, min: 0, max: 3 });
+
+    expect(fieldOf('alert-escalate', 'escalation_warning_minutes')).toMatchObject({ default: 60, min: 1, max: 10080 });
+    expect(fieldOf('alert-escalate', 'escalation_critical_minutes')).toMatchObject({ default: 15, min: 1, max: 1440 });
+    expect(fieldOf('capacity-alert', 'capacity_alert_days')).toMatchObject({ default: 7, min: 1, max: 90 });
+
+    expect(fieldOf('prune', 'retention_days')).toMatchObject({ default: 90 });
+    expect(fieldOf('prune', 'host_metrics_max_points')).toMatchObject({ default: 100, min: 10, max: 10000 });
+    expect(fieldOf('prune', 'alert_history_retention_days')).toMatchObject({ default: 30, min: 1, max: 3650 });
+  });
+
+  it('rejects out-of-range user-scan schedule intervals per SETTINGS_SCHEMA', () => {
+    const db = memoryDb();
+    const cfg = config();
+    const rev = buildTaskCatalog(db, cfg).revision;
+    expect(() => applyTaskConfig(db, cfg, 'user-scan', {
+      revision: rev,
+      schedule: { kind: 'interval', interval_seconds: 120 },
+    }, 'admin')).toThrow(/300/);
+    expect(() => applyTaskConfig(db, cfg, 'user-scan', {
+      revision: rev,
+      schedule: { kind: 'interval', interval_seconds: 100_000 },
+    }, 'admin')).toThrow(/86400/);
+  });
 });

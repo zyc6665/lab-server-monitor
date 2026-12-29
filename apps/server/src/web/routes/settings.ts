@@ -72,6 +72,16 @@ const ALLOWED_SETTINGS_SECTIONS: ReadonlySet<string> = new Set([
 /** Keys a user-mode operator may touch inside the `monitoring` section. */
 const USER_MODE_SETTINGS_KEYS: ReadonlySet<string> = new Set(['mode', 'member_account']);
 
+/** Sections whose changes can be hot-reloaded into the live scheduler without restart. */
+const HOT_RELOAD_SECTIONS: ReadonlySet<string> = new Set([
+  'monitoring',
+  'alerts',
+  'report',
+  'disk_health',
+  'user_monitoring',
+  'smtp',
+]);
+
 /** SMTP settings handed to the injected connect/login tester. */
 export interface SmtpTestConfig {
   host: string;
@@ -117,6 +127,12 @@ export interface SettingsRouteDeps {
   sendDesktopNotification?: (config: DesktopTestConfig) => boolean;
   /** Webhook sender; returns whether it was delivered. */
   sendWebhook?: (config: WebhookTestConfig, event: WebhookAlertEvent) => boolean | Promise<boolean>;
+  /**
+   * Optional hook invoked after saving a section that drives scheduled tasks
+   * (`monitoring`, `alerts`, `report`, `disk_health`, `user_monitoring`, `smtp`)
+   * so the live scheduler reloads immediately without restarting the process.
+   */
+  onSettingsApplied?: (section: string) => void | Promise<void>;
 }
 
 /** Converts an `ENDPOINTS` template (`/x/{name}`) into an Express path. */
@@ -258,46 +274,58 @@ export function registerSettingsRoutes(app: Express, deps: SettingsRouteDeps): v
     res.json(buildSettings(db, config, isWritable()));
   });
 
-  app.put(routePath(ENDPOINTS.api_put_settings_section), (req: Request, res: Response) => {
-    if (!isWritable()) {
-      res.status(409).json({ error: 'settings_not_writable' });
-      return;
-    }
-    const section = String(req.params['section'] ?? '');
-    if (!ALLOWED_SETTINGS_SECTIONS.has(section)) {
-      res.status(404).json({ error: 'unknown_section' });
-      return;
-    }
-    const payload = req.body as unknown;
-    if (!isPlainObject(payload)) {
-      res.status(400).json({ error: 'invalid_payload' });
-      return;
-    }
-    if (viewMode(req) === 'user') {
-      const extra = Object.keys(payload).filter((key) => !USER_MODE_SETTINGS_KEYS.has(key));
-      if (section !== 'monitoring' || extra.length > 0) {
-        res.status(403).json({
-          error: 'admin_only',
-          message: '用户模式下只能修改使用模式与账号名',
-        });
+  app.put(
+    routePath(ENDPOINTS.api_put_settings_section),
+    wrap(async (req: Request, res: Response) => {
+      if (!isWritable()) {
+        res.status(409).json({ error: 'settings_not_writable' });
         return;
       }
-    }
-    try {
-      const changedBy = sessionUsername(req) ?? 'admin';
-      const { restartRequired } = saveSection(db, section, payload, { changedBy });
-      res.json({ ok: true, restart_required: section === 'dashboard' && restartRequired });
-    } catch (err) {
-      if (err instanceof SettingsServiceError) {
-        res.status(err.status).json({
-          error: err.message,
-          ...(err.errors.length > 0 ? { errors: err.errors } : {}),
-        });
+      const section = String(req.params['section'] ?? '');
+      if (!ALLOWED_SETTINGS_SECTIONS.has(section)) {
+        res.status(404).json({ error: 'unknown_section' });
         return;
       }
-      throw err;
-    }
-  });
+      const payload = req.body as unknown;
+      if (!isPlainObject(payload)) {
+        res.status(400).json({ error: 'invalid_payload' });
+        return;
+      }
+      if (viewMode(req) === 'user') {
+        const extra = Object.keys(payload).filter((key) => !USER_MODE_SETTINGS_KEYS.has(key));
+        if (section !== 'monitoring' || extra.length > 0) {
+          res.status(403).json({
+            error: 'admin_only',
+            message: '用户模式下只能修改使用模式与账号名',
+          });
+          return;
+        }
+      }
+      try {
+        const changedBy = sessionUsername(req) ?? 'admin';
+        const { restartRequired } = saveSection(db, section, payload, { changedBy });
+        let reloaded = false;
+        if (deps.onSettingsApplied && HOT_RELOAD_SECTIONS.has(section)) {
+          await deps.onSettingsApplied(section);
+          reloaded = true;
+        }
+        res.json({
+          ok: true,
+          restart_required: section === 'dashboard' && restartRequired,
+          ...(reloaded ? { reloaded: true } : {}),
+        });
+      } catch (err) {
+        if (err instanceof SettingsServiceError) {
+          res.status(err.status).json({
+            error: err.message,
+            ...(err.errors.length > 0 ? { errors: err.errors } : {}),
+          });
+          return;
+        }
+        throw err;
+      }
+    }),
+  );
 
   app.get(ENDPOINTS.api_settings_history, (req: Request, res: Response) => {
     const raw = Number.parseInt(String(req.query['limit'] ?? '20'), 10);

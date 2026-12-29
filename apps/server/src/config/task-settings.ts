@@ -14,6 +14,7 @@
  * 权威字段保持不变；旧设置页保存其他字段后，任务参数仍按目录字段生效。
  */
 import type { AppConfig } from '../config/config';
+import { SETTINGS_SCHEMA } from '../config/schema';
 import { loadAppSettings, saveAppSettings } from '../storage/settings';
 import { recordConfigHistory } from '../storage/config-history';
 import { normalizeDt, parseHhmm, toLocalWall } from '../runtime/schedule-time';
@@ -337,10 +338,25 @@ export function applyTaskConfig(
   const item = requireCatalogItem(db, config, name);
   const before = beforeRevision(db, config);
 
-  // 1. 调度校验。
+  // 1. 调度校验（并按 SETTINGS_SCHEMA 约束对应字段的上下界，避免绕过设置页校验）。
   const normalized = input.schedule === undefined
     ? scheduleFromItem(item)
     : normalizeSchedule(input.schedule);
+  if (input.schedule !== undefined && normalized.kind === 'interval' && normalized.interval_seconds !== undefined) {
+    const target = SCHEDULE_PATHS[name];
+    if (target && target.kind === 'interval' && target.path.length === 1) {
+      const spec = SETTINGS_SCHEMA[target.section]?.fields[target.path[0]];
+      if (spec) {
+        const label = spec.label ?? target.path[0];
+        if (spec.min !== undefined && normalized.interval_seconds < spec.min) {
+          throw new TaskConfigError(400, `${label} 不能小于 ${spec.min} 秒`, 'invalid_schedule');
+        }
+        if (spec.max !== undefined && normalized.interval_seconds > spec.max) {
+          throw new TaskConfigError(400, `${label} 不能大于 ${spec.max} 秒`, 'invalid_schedule');
+        }
+      }
+    }
+  }
 
   // 2. stale revision 检测。
   const incoming = asString(input.revision, '');

@@ -38,7 +38,7 @@ import {
   reconcileMemberLinks,
   updateMember,
 } from '../../storage/members';
-import { getWebUser, updateWebUser, verifyWebUser, WebUsersError } from '../../auth/users';
+import { atLeast, getWebUser, isScope, ROLES, type Role, type Scope, updateWebUser, verifyWebUser, WebUsersError } from '../../auth/users';
 import { memberJobHistory } from '../../runtime/live-stats';
 import {
   ApiTokenError,
@@ -593,16 +593,30 @@ export function registerPagesRoutes(app: Express, deps: PagesRouteDeps): void {
     res.json({ windows });
   });
 
+  const tokenLimitOf = (user: NonNullable<ReturnType<typeof getWebUser>>): {
+    maxRole: Role;
+    allowAllScope: boolean;
+  } => ({
+    maxRole: user.role,
+    allowAllScope: user.scope === 'all' && user.role !== 'viewer',
+  });
+
   app.get(ENDPOINTS.api_my_tokens, (req, res) => {
     const context = requireLinkedMember(req, res);
     if (!context) return;
-    res.json({ tokens: listMemberApiTokens(db, context.memberId) });
+    const limit = tokenLimitOf(context.user);
+    res.json({
+      tokens: listMemberApiTokens(db, context.memberId, limit),
+      max_role: limit.maxRole,
+      max_scope: limit.allowAllScope ? 'all' : 'self',
+    });
   });
 
   app.post(ENDPOINTS.api_my_tokens, (req, res) => {
     const context = requireLinkedMember(req, res);
     if (!context) return;
-    const existing = listMemberApiTokens(db, context.memberId);
+    const limit = tokenLimitOf(context.user);
+    const existing = listMemberApiTokens(db, context.memberId, limit);
     if (existing.length >= MAX_MEMBER_TOKENS) {
       res.status(409).json({
         error: 'token_limit_reached',
@@ -611,11 +625,43 @@ export function registerPagesRoutes(app: Express, deps: PagesRouteDeps): void {
       return;
     }
     const body = (req.body ?? {}) as Record<string, unknown>;
+    const rawRole = body['role'];
+    const requestedRole: Role =
+      rawRole === undefined || rawRole === null || rawRole === ''
+        ? 'viewer'
+        : (String(rawRole) as Role);
+    if (!ROLES.includes(requestedRole)) {
+      res.status(400).json({ error: 'invalid_role', message: '角色无效' });
+      return;
+    }
+    if (!atLeast(limit.maxRole, requestedRole)) {
+      res.status(403).json({ error: 'forbidden', message: '不能创建高于本人角色的令牌' });
+      return;
+    }
+    const defaultScope: Scope =
+      requestedRole === 'viewer' ? 'self' : (limit.allowAllScope ? 'all' : 'self');
+    const rawScope = body['scope'];
+    const requestedScope: Scope =
+      rawScope === undefined || rawScope === null || rawScope === ''
+        ? defaultScope
+        : (String(rawScope) as Scope);
+    if (!isScope(requestedScope)) {
+      res.status(400).json({ error: 'invalid_scope', message: '可见范围无效' });
+      return;
+    }
+    if (requestedRole === 'viewer' && requestedScope !== 'self') {
+      res.status(400).json({ error: 'invalid_scope', message: 'viewer 角色令牌的可见范围必须为 self' });
+      return;
+    }
+    if (requestedScope === 'all' && !limit.allowAllScope) {
+      res.status(403).json({ error: 'forbidden', message: '不能创建可见范围大于本人的令牌' });
+      return;
+    }
     try {
       const created = createApiToken(db, {
         name: String(body['name'] ?? ''),
-        role: 'viewer',
-        scope: 'self',
+        role: requestedRole,
+        scope: requestedScope,
         memberId: context.memberId,
         expiresAt: typeof body['expires_at'] === 'string' ? body['expires_at'] : null,
         actor: context.user.username,
@@ -639,8 +685,9 @@ export function registerPagesRoutes(app: Express, deps: PagesRouteDeps): void {
   app.delete(ENDPOINTS.api_my_token.replace(/\{([a-z_]+)\}/g, ':$1'), (req, res) => {
     const context = requireLinkedMember(req, res);
     if (!context) return;
+    const limit = tokenLimitOf(context.user);
     const id = Number(req.params['token_id']);
-    if (!Number.isInteger(id) || id <= 0 || !revokeMemberApiToken(db, id, context.memberId)) {
+    if (!Number.isInteger(id) || id <= 0 || !revokeMemberApiToken(db, id, context.memberId, limit)) {
       res.status(404).json({ error: 'not_found', message: '令牌不存在或无权操作' });
       return;
     }

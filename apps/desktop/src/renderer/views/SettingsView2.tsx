@@ -752,9 +752,13 @@ function SectionEditor(props: { tab: Tab; onError: (value: string | null) => voi
         const value = getPath(body, field.path);
         if (typeof value === 'string') setPath(body, field.path, value.split(/[,，;；]/).map((v) => v.trim()).filter(Boolean));
       }
-      const result = await sendJson<{ restart_required?: boolean }>('PUT', `/api/settings/${section}`, body);
-      const restart = result.restart_required || ['report', 'alerts', 'smtp', 'user_monitoring'].includes(section);
-      props.onNotice(restart ? '已保存。请重启服务端，使后台任务使用新配置。' : '设置已保存');
+      const result = await sendJson<{ restart_required?: boolean; reloaded?: boolean }>('PUT', `/api/settings/${section}`, body);
+      const notice = result.restart_required
+        ? '已保存。请重启服务端，使新监听配置生效。'
+        : result.reloaded
+          ? '已保存，后台任务已即时重载。'
+          : '设置已保存';
+      props.onNotice(notice);
       setPayload(null);
       setRevision((value) => value + 1);
     } catch (cause) {

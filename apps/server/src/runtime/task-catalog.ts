@@ -10,6 +10,7 @@
  * 未启用（被配置关闭）的任务也会出现在目录里，availability 标为 paused。
  */
 import type { AppConfig } from '../config/config';
+import { SETTINGS_SCHEMA, type FieldSpec } from '../config/schema';
 import { loadEffectiveSettings, type Settings } from '../config/service';
 import { loadAppSettings } from '../storage/settings';
 import { getSecret } from '../storage/secrets';
@@ -108,6 +109,44 @@ function asNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
+/** 从权威 SETTINGS_SCHEMA 读取数字字段的 default/min/max，避免目录与校验漂移。 */
+function schemaFieldSpec(section: string, path: string[]): FieldSpec | undefined {
+  const sec = SETTINGS_SCHEMA[section];
+  if (!sec) return undefined;
+  let fields: Record<string, FieldSpec> | undefined = sec.fields;
+  for (let i = 0; i < path.length; i += 1) {
+    const spec: FieldSpec | undefined = fields?.[path[i]];
+    if (!spec) return undefined;
+    if (i === path.length - 1) return spec;
+    fields = spec.fields;
+  }
+  return undefined;
+}
+
+function schemaNum(
+  key: string,
+  label: string,
+  sectionObj: Record<string, unknown>,
+  section: string,
+  path: string[],
+  fallback: { default: number; min?: number; max?: number },
+  extra: Omit<TaskField, 'key' | 'label' | 'type' | 'value' | 'default' | 'section' | 'path' | 'min' | 'max'> = {},
+): TaskField {
+  const spec = schemaFieldSpec(section, path);
+  const def = asNumber(spec?.default) ?? fallback.default;
+  const min = spec?.min ?? fallback.min;
+  const max = spec?.max ?? fallback.max;
+  const raw = path.reduce<unknown>((cur, seg) => (cur && typeof cur === 'object' ? (cur as Record<string, unknown>)[seg] : undefined), sectionObj);
+  const value = asNumber(raw) ?? def;
+  return num(key, label, value, def, {
+    section,
+    path,
+    ...(min !== undefined ? { min } : {}),
+    ...(max !== undefined ? { max } : {}),
+    ...extra,
+  });
+}
+
 function asBool(value: unknown, fallback: boolean): boolean {
   return typeof value === 'boolean' ? value : fallback;
 }
@@ -198,8 +237,8 @@ export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCat
     toggleable: false,
     runnable: true,
     parameters: [
-      num('concurrency', '并发数', asNumber(monitoring['concurrency']) ?? 4, 4, { section: 'monitoring', path: ['concurrency'], min: 1, max: 32, unit: '个', hint: '同时采集的主机数' }),
-      num('stage_retries', '阶段重试', asNumber(monitoring['stage_retries']) ?? 0, 0, { section: 'monitoring', path: ['stage_retries'], min: 0, max: 3, unit: '次' }),
+      schemaNum('concurrency', '并发数', monitoring, 'monitoring', ['concurrency'], { default: 8, min: 1, max: 32 }, { unit: '个', hint: '同时采集的主机数' }),
+      schemaNum('stage_retries', '阶段重试', monitoring, 'monitoring', ['stage_retries'], { default: 1, min: 0, max: 3 }, { unit: '次' }),
     ],
   });
 
@@ -220,7 +259,7 @@ export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCat
     runnable: true,
     parameters: [
       bool('use_sudo', '需要 sudo', asBool(diskHealth['use_sudo'], true), true, { section: 'disk_health', path: ['use_sudo'] }),
-      num('disk_health_retention_days', '数据保留', asNumber(monitoring['disk_health_retention_days']) ?? 7, 7, { section: 'monitoring', path: ['disk_health_retention_days'], min: 1, max: 365, unit: '天' }),
+      schemaNum('disk_health_retention_days', '数据保留', monitoring, 'monitoring', ['disk_health_retention_days'], { default: 7, min: 1, max: 365 }, { unit: '天' }),
     ],
   });
 
@@ -240,10 +279,10 @@ export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCat
     toggleable: true,
     runnable: true,
     parameters: [
-      num('scan_interval_seconds', '扫描周期', asNumber(userMonitoring['scan_interval_seconds']) ?? 3600, 3600, { section: 'user_monitoring', path: ['scan_interval_seconds'], min: 300, unit: '秒' }),
-      num('usage_interval_seconds', '占用统计周期', asNumber(userMonitoring['usage_interval_seconds']) ?? 3600, 3600, { section: 'user_monitoring', path: ['usage_interval_seconds'], min: 60, unit: '秒' }),
-      num('usage_timeout_seconds', '占用超时', asNumber(userMonitoring['usage_timeout_seconds']) ?? 30, 30, { section: 'user_monitoring', path: ['usage_timeout_seconds'], min: 0, unit: '秒', hint: '0 表示不限' }),
-      num('command_timeout', '命令超时', asNumber(userMonitoring['command_timeout']) ?? 30, 30, { section: 'user_monitoring', path: ['command_timeout'], min: 5, unit: '秒' }),
+      schemaNum('scan_interval_seconds', '扫描周期', userMonitoring, 'user_monitoring', ['scan_interval_seconds'], { default: 3600, min: 300, max: 86400 }, { unit: '秒' }),
+      schemaNum('usage_interval_seconds', '占用统计周期', userMonitoring, 'user_monitoring', ['usage_interval_seconds'], { default: 259200, min: 3600, max: 604800 }, { unit: '秒' }),
+      schemaNum('usage_timeout_seconds', '占用超时', userMonitoring, 'user_monitoring', ['usage_timeout_seconds'], { default: 0, min: 0, max: 604800 }, { unit: '秒', hint: '0 表示不限' }),
+      schemaNum('command_timeout', '命令超时', userMonitoring, 'user_monitoring', ['command_timeout'], { default: 120, min: 10, max: 600 }, { unit: '秒' }),
     ],
   });
 
@@ -265,7 +304,6 @@ export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCat
   });
 
   // -- 账号生命周期 ----------------------------------------------------------
-  const accountPolicy = (userMonitoring['account_policy'] ?? {}) as Record<string, unknown>;
   const lifecycleInterval = scheduleInterval('account-lifecycle', 3600);
   items.push({
     name: 'account-lifecycle',
@@ -278,7 +316,7 @@ export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCat
     toggleable: false,
     runnable: true,
     parameters: [
-      num('notice_days', '到期提醒提前', asNumber(accountPolicy['notice_days']) ?? 7, 7, { section: 'user_monitoring', path: ['account_policy', 'notice_days'], min: 0, max: 90, unit: '天' }),
+      schemaNum('notice_days', '到期提醒提前', userMonitoring, 'user_monitoring', ['account_policy', 'notice_days'], { default: 7, min: 0, max: 90 }, { unit: '天' }),
     ],
   });
 
@@ -312,8 +350,8 @@ export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCat
     toggleable: true,
     runnable: true,
     parameters: [
-      num('escalation_warning_minutes', '警告等待', asNumber(alerts['escalation_warning_minutes']) ?? 60, 60, { section: 'alerts', path: ['escalation_warning_minutes'], min: 1, unit: '分钟' }),
-      num('escalation_critical_minutes', '严重等待', asNumber(alerts['escalation_critical_minutes']) ?? 15, 15, { section: 'alerts', path: ['escalation_critical_minutes'], min: 1, unit: '分钟' }),
+      schemaNum('escalation_warning_minutes', '警告等待', alerts, 'alerts', ['escalation_warning_minutes'], { default: 60, min: 1, max: 10080 }, { unit: '分钟' }),
+      schemaNum('escalation_critical_minutes', '严重等待', alerts, 'alerts', ['escalation_critical_minutes'], { default: 15, min: 1, max: 1440 }, { unit: '分钟' }),
       txt('escalation_assignee', '升级接收人', asString(alerts['escalation_assignee'], ''), '', { section: 'alerts', path: ['escalation_assignee'], hint: '二次升级抄送的邮箱，多个用逗号分隔' }),
     ],
   });
@@ -331,7 +369,7 @@ export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCat
     toggleable: true,
     runnable: true,
     parameters: [
-      num('capacity_alert_days', '提前预警', asNumber(alerts['capacity_alert_days']) ?? 7, 7, { section: 'alerts', path: ['capacity_alert_days'], min: 1, max: 60, unit: '天' }),
+      schemaNum('capacity_alert_days', '提前预警', alerts, 'alerts', ['capacity_alert_days'], { default: 7, min: 1, max: 90 }, { unit: '天' }),
     ],
   });
 
@@ -418,9 +456,9 @@ export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCat
     toggleable: false,
     runnable: true,
     parameters: [
-      num('retention_days', '数据保留', asNumber(monitoring['retention_days']) ?? 30, 30, { section: 'monitoring', path: ['retention_days'], min: 1, max: 730, unit: '天' }),
-      num('host_metrics_max_points', '每主机点数', asNumber(monitoring['host_metrics_max_points']) ?? 10000, 10000, { section: 'monitoring', path: ['host_metrics_max_points'], min: 100, unit: '点' }),
-      num('alert_history_retention_days', '告警历史保留', asNumber(monitoring['alert_history_retention_days']) ?? 90, 90, { section: 'monitoring', path: ['alert_history_retention_days'], min: 1, max: 730, unit: '天' }),
+      schemaNum('retention_days', '数据保留', monitoring, 'monitoring', ['retention_days'], { default: 90, min: 1, max: 730 }, { unit: '天' }),
+      schemaNum('host_metrics_max_points', '每主机点数', monitoring, 'monitoring', ['host_metrics_max_points'], { default: 100, min: 10, max: 10000 }, { unit: '点' }),
+      schemaNum('alert_history_retention_days', '告警历史保留', monitoring, 'monitoring', ['alert_history_retention_days'], { default: 30, min: 1, max: 3650 }, { unit: '天' }),
     ],
   });
 
@@ -443,7 +481,6 @@ export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCat
 
   // -- 数据库备份 ---------------------------------------------------------------
   const backupSchedule = asString(monitoring['backup_schedule'] as unknown as string, 'off');
-  const backupKeep = asNumber(monitoring['backup_keep']) ?? 7;
   const backupTime = scheduleHhmm('backup', '02:00');
   const backupWeekday = scheduleWeekday('backup', 6);
   items.push({
@@ -462,7 +499,7 @@ export function buildTaskCatalog(db: SqliteDatabase, config: AppConfig): TaskCat
     runnable: true,
     parameters: [
       sel('backup_schedule', '频率', backupSchedule, 'off', { section: 'monitoring', path: ['backup_schedule'], type: 'select', options: ['off', 'daily', 'weekly'], hint: '关闭、每日或每周（须配合执行时间）' }),
-      num('backup_keep', '保留份数', backupKeep, 7, { section: 'monitoring', path: ['backup_keep'], min: 1, max: 60, unit: '份' }),
+      schemaNum('backup_keep', '保留份数', monitoring, 'monitoring', ['backup_keep'], { default: 7, min: 1, max: 60 }, { unit: '份' }),
     ],
   });
 

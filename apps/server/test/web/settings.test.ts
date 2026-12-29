@@ -425,3 +425,30 @@ describe('POST /api/settings/test-webhook', () => {
     expect(res.body).toEqual({ ok: true, detail: '已发送' });
   });
 });
+
+describe('settings routes — hot reload callback', () => {
+  it('calls onSettingsApplied for scheduler-backed sections and skips dashboard', async () => {
+    const applied: string[] = [];
+    const h = setup({
+      deps: {
+        onSettingsApplied: (section) => { applied.push(section); },
+      },
+    });
+
+    const userMon = await request(h.app)
+      .put('/api/settings/user_monitoring')
+      .set(authHeaders(h))
+      .send({ scan_interval_seconds: 1800, usage_interval_seconds: 7200 });
+    expect(userMon.status).toBe(200);
+    expect(userMon.body).toEqual({ ok: true, restart_required: false, reloaded: true });
+    expect(applied).toEqual(['user_monitoring']);
+
+    const dashboard = await request(h.app)
+      .put('/api/settings/dashboard')
+      .set(authHeaders(h))
+      .send({ port: 9090 });
+    expect(dashboard.status).toBe(200);
+    expect(dashboard.body).toEqual({ ok: true, restart_required: true });
+    expect(applied).toEqual(['user_monitoring']);
+  });
+});

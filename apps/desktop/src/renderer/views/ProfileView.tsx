@@ -305,20 +305,90 @@ interface MyTokenRow {
   created_at: string;
 }
 
-/** Self-service personal API / MCP tokens (viewer + self) and client setup guide. */
-function PersonalMcpCard(): React.JSX.Element {
+interface MyTokensResponse {
+  tokens: MyTokenRow[];
+  max_role?: 'viewer' | 'operator' | 'admin';
+  max_scope?: 'self' | 'all';
+}
+
+interface TokenTierOption {
+  value: string;
+  label: string;
+  role: 'viewer' | 'operator' | 'admin';
+  scope: 'self' | 'all';
+}
+
+const ROLE_BADGE_TEXT: Record<string, string> = {
+  admin: '管理员',
+  operator: '运维',
+  viewer: '成员',
+};
+
+function buildTokenTierOptions(maxRole: string, maxScope: string): TokenTierOption[] {
+  const allowAll = maxScope === 'all' && maxRole !== 'viewer';
+  const options: TokenTierOption[] = [
+    { value: 'viewer:self', label: '个人成员（viewer / self）', role: 'viewer', scope: 'self' },
+  ];
+  if (maxRole === 'operator' || maxRole === 'admin') {
+    options.push(
+      allowAll
+        ? { value: 'operator:all', label: '运维（operator / all）', role: 'operator', scope: 'all' }
+        : { value: 'operator:self', label: '运维（operator / self）', role: 'operator', scope: 'self' },
+    );
+  }
+  if (maxRole === 'admin') {
+    options.push(
+      allowAll
+        ? { value: 'admin:all', label: '管理员（admin / all）', role: 'admin', scope: 'all' }
+        : { value: 'admin:self', label: '管理员（admin / self）', role: 'admin', scope: 'self' },
+    );
+  }
+  return options;
+}
+
+/** Self-service API / MCP tokens (capped at the signed-in user's own role and scope). */
+function PersonalMcpCard(props: { fallbackRole?: string }): React.JSX.Element {
   const [tokens, setTokens] = useState<MyTokenRow[] | null>(null);
+  const [maxRole, setMaxRole] = useState<string>(props.fallbackRole ?? 'viewer');
+  const [maxScope, setMaxScope] = useState<string>(
+    props.fallbackRole === 'admin' || props.fallbackRole === 'operator' ? 'all' : 'self',
+  );
+  const [selectedTier, setSelectedTier] = useState<string>(() => {
+    const r = props.fallbackRole ?? 'viewer';
+    return r === 'admin' ? 'admin:all' : r === 'operator' ? 'operator:all' : 'viewer:self';
+  });
+  const [tierInitialized, setTierInitialized] = useState(false);
   const [serverUrl, setServerUrl] = useState<string>('');
   const [name, setName] = useState('');
   const [expiresAt, setExpiresAt] = useState('');
   const [createdToken, setCreatedToken] = useState<string | null>(null);
+  const [createdRole, setCreatedRole] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const tierOptions = useMemo(
+    () => buildTokenTierOptions(maxRole, maxScope),
+    [maxRole, maxScope],
+  );
+  const activeTier = tierOptions.find((item) => item.value === selectedTier)
+    ?? tierOptions[tierOptions.length - 1];
+  const canChooseRole = tierOptions.length > 1;
+
   const load = (): void => {
-    fetchJson<{ tokens: MyTokenRow[] }>('/api/my/tokens')
-      .then((payload) => setTokens(payload.tokens))
+    fetchJson<MyTokensResponse>('/api/my/tokens')
+      .then((payload) => {
+        setTokens(payload.tokens);
+        const nextRole = payload.max_role ?? 'viewer';
+        const nextScope = payload.max_scope ?? 'self';
+        setMaxRole(nextRole);
+        setMaxScope(nextScope);
+        if (!tierInitialized) {
+          const nextOptions = buildTokenTierOptions(nextRole, nextScope);
+          setSelectedTier(nextOptions[nextOptions.length - 1].value);
+          setTierInitialized(true);
+        }
+      })
       .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : '读取个人令牌失败'));
   };
 
@@ -329,6 +399,7 @@ function PersonalMcpCard(): React.JSX.Element {
         .then((info) => setServerUrl(info.url ?? ''))
         .catch(() => undefined);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function create(): Promise<void> {
@@ -338,14 +409,19 @@ function PersonalMcpCard(): React.JSX.Element {
     setError(null);
     setMessage(null);
     try {
-      const result = await sendJson<{ token: string }>('POST', '/api/my/tokens', {
+      const result = await sendJson<{ token: string; record?: { role?: string; scope?: string } }>('POST', '/api/my/tokens', {
         name: trimmed,
+        role: activeTier.role,
+        scope: activeTier.scope,
         expires_at: expiresAt || null,
       });
+      const issuedRole = result.record?.role ?? activeTier.role;
+      const issuedScope = result.record?.scope ?? activeTier.scope;
       setCreatedToken(result.token);
+      setCreatedRole(issuedRole);
       setName('');
       setExpiresAt('');
-      setMessage('个人令牌已创建，下方 MCP 接入配置已自动填入新令牌。');
+      setMessage(`已创建 ${issuedRole} / ${issuedScope} 令牌，下方 MCP 接入配置已自动填入新令牌。`);
       load();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '创建令牌失败');
@@ -356,8 +432,8 @@ function PersonalMcpCard(): React.JSX.Element {
 
   async function revoke(row: MyTokenRow): Promise<void> {
     if (!(await confirmAction({
-      title: '吊销个人令牌',
-      message: `确定吊销个人令牌「${row.name}」？吊销后使用该令牌的 Agent 将立即失去访问权限。`,
+      title: '吊销令牌',
+      message: `确定吊销令牌「${row.name}」（${row.role} / ${row.scope}）？吊销后使用该令牌的 Agent 将立即失去访问权限。`,
       confirmLabel: '吊销令牌',
       danger: true,
     }))) return;
@@ -372,18 +448,26 @@ function PersonalMcpCard(): React.JSX.Element {
     }
   }
 
+  const guideMode: 'member' | 'admin' = (createdToken && createdRole ? createdRole : activeTier.role) === 'viewer'
+    ? 'member'
+    : 'admin';
+
   return (
     <>
       <Card
         title={`个人 API / MCP 令牌${tokens ? ` · ${tokens.length} / 10` : ''}`}
-        hint="仅限本人可见范围（viewer / self），用于连接 Claude Code、Cursor 等 AI Agent"
+        hint={
+          canChooseRole
+            ? '可按本人权限签发（最高不超过当前角色与范围），用于连接 Claude Code、Cursor 等 AI Agent'
+            : '仅限本人可见范围（viewer / self），用于连接 Claude Code、Cursor 等 AI Agent'
+        }
       >
         {error ? <ErrorBanner message={error} /> : null}
         {createdToken ? (
-          <TokenRevealBanner token={createdToken} onDismiss={() => setCreatedToken(null)} />
+          <TokenRevealBanner token={createdToken} onDismiss={() => { setCreatedToken(null); setCreatedRole(null); }} />
         ) : null}
 
-        <div className="mcp-token-form">
+        <div className={`mcp-token-form${canChooseRole ? ' has-role' : ''}`}>
           <label className="field">
             <span>令牌名称</span>
             <input
@@ -394,6 +478,21 @@ function PersonalMcpCard(): React.JSX.Element {
               maxLength={64}
             />
           </label>
+          {canChooseRole ? (
+            <label className="field">
+              <span>权限档位</span>
+              <select
+                className="text-input"
+                aria-label="令牌权限档位"
+                value={activeTier.value}
+                onChange={(event) => setSelectedTier(event.target.value)}
+              >
+                {tierOptions.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
+            </label>
+          ) : null}
           <label className="field">
             <span>到期日（可选）</span>
             <input
@@ -423,14 +522,21 @@ function PersonalMcpCard(): React.JSX.Element {
           <div className="table-scroll">
             <table className="data-table">
               <thead>
-                <tr><th>名称</th><th>到期时间</th><th>最后使用</th><th>创建时间</th><th className="col-actions">操作</th></tr>
+                <tr><th>名称</th><th>角色</th><th>范围</th><th>到期时间</th><th>最后使用</th><th>创建时间</th><th className="col-actions">操作</th></tr>
               </thead>
               <tbody>
                 {tokens.length === 0 ? (
-                  <EmptyRow colSpan={5} text="还没有个人令牌，填写名称并点击「生成令牌」即可开始配置 AI Agent" />
+                  <EmptyRow colSpan={7} text="还没有个人令牌，填写名称并点击「生成令牌」即可开始配置 AI Agent" />
                 ) : tokens.map((row) => (
                   <tr key={row.id}>
                     <td><strong>{row.name}</strong></td>
+                    <td>
+                      <Pill
+                        text={`${ROLE_BADGE_TEXT[row.role] ?? row.role}（${row.role}）`}
+                        tone={row.role === 'admin' ? 'warn' : row.role === 'operator' ? 'ok' : 'muted'}
+                      />
+                    </td>
+                    <td>{row.scope === 'all' ? '全部主机' : '本人主机'}</td>
                     <td>
                       <Pill
                         text={row.expires_at ? row.expires_at.slice(0, 10) : '长期有效'}
@@ -456,7 +562,7 @@ function PersonalMcpCard(): React.JSX.Element {
         title="MCP 接入配置"
         hint="复制对应客户端配置即可让 AI Agent 直接操作你的实验室服务器资源"
       >
-        <McpSetupGuide serverUrl={serverUrl} token={createdToken} mode="member" />
+        <McpSetupGuide serverUrl={serverUrl} token={createdToken} mode={guideMode} />
       </Card>
     </>
   );
@@ -779,7 +885,7 @@ export function ProfileView(props: {
       ) : null}
 
       {tab === 'mcp' ? (
-        memberLinked ? <PersonalMcpCard /> : (
+        memberLinked ? <PersonalMcpCard fallbackRole={profile?.role ?? props.role} /> : (
           <Card title="个人 API / MCP 令牌">
             <div className="admin-inset">
               <p className="muted">请先在上方完成「关联实验室成员身份」，即可自助生成个人 MCP 令牌（管理员也可在「用户与权限 → API 令牌」签发高权限令牌）。</p>

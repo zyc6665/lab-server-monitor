@@ -7,7 +7,7 @@
  */
 import { createHash, randomBytes } from 'node:crypto';
 
-import { ROLES, isScope, type Role, type Scope } from '../auth/users';
+import { atLeast, ROLES, isScope, type Role, type Scope } from '../auth/users';
 import { getMember } from './members';
 
 type SqliteDatabase = import('better-sqlite3').Database;
@@ -127,28 +127,63 @@ export function listApiTokens(db: SqliteDatabase): ApiTokenRow[] {
   return rows.map(decode);
 }
 
-/** Lists personal self-scoped viewer tokens belonging to one laboratory member. */
-export function listMemberApiTokens(db: SqliteDatabase, memberId: number): ApiTokenRow[] {
+export interface MemberTokenLimit {
+  /** Highest role the caller is permitted to view/revoke (defaults to `viewer`). */
+  maxRole?: Role;
+  /** Whether the caller may view/revoke `scope='all'` tokens (defaults to `false`). */
+  allowAllScope?: boolean;
+}
+
+function tokenWithinLimit(
+  row: Pick<ApiTokenRow, 'role' | 'scope'>,
+  limit: MemberTokenLimit = {},
+): boolean {
+  const maxRole = limit.maxRole ?? 'viewer';
+  const allowAllScope = limit.allowAllScope === true;
+  if (!atLeast(maxRole, row.role)) return false;
+  if (!allowAllScope && row.scope !== 'self') return false;
+  return true;
+}
+
+/**
+ * Lists API tokens bound to one laboratory member, filtered to the caller's
+ * manageable role/scope ceiling (defaults to `viewer / self` for least privilege).
+ */
+export function listMemberApiTokens(
+  db: SqliteDatabase,
+  memberId: number,
+  limit: MemberTokenLimit = {},
+): ApiTokenRow[] {
   const rows = db
     .prepare(
       `SELECT ${SELECT_COLUMNS}
          FROM api_tokens t
          LEFT JOIN members m ON m.id = t.member_id
-        WHERE t.member_id = ? AND t.role = 'viewer' AND t.scope = 'self'
+        WHERE t.member_id = ?
         ORDER BY t.id DESC`,
     )
     .all(memberId) as RawTokenRow[];
-  return rows.map(decode);
+  return rows.map(decode).filter((row) => tokenWithinLimit(row, limit));
 }
 
-/** Revokes a personal self-scoped viewer token owned by `memberId`. */
-export function revokeMemberApiToken(db: SqliteDatabase, id: number, memberId: number): boolean {
-  const result = db
-    .prepare(
-      `DELETE FROM api_tokens
-        WHERE id = ? AND member_id = ? AND role = 'viewer' AND scope = 'self'`,
-    )
-    .run(id, memberId);
+/**
+ * Revokes an API token owned by `memberId`, provided it does not exceed the
+ * caller's manageable role/scope ceiling (defaults to `viewer / self`).
+ */
+export function revokeMemberApiToken(
+  db: SqliteDatabase,
+  id: number,
+  memberId: number,
+  limit: MemberTokenLimit = {},
+): boolean {
+  const row = db
+    .prepare('SELECT role, scope FROM api_tokens WHERE id = ? AND member_id = ?')
+    .get(id, memberId) as { role: string; scope: string } | undefined;
+  if (!row) return false;
+  if (!tokenWithinLimit({ role: row.role as Role, scope: row.scope as Scope }, limit)) {
+    return false;
+  }
+  const result = db.prepare('DELETE FROM api_tokens WHERE id = ? AND member_id = ?').run(id, memberId);
   return result.changes > 0;
 }
 

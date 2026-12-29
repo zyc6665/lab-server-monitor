@@ -732,4 +732,104 @@ describe('MCP Streamable HTTP endpoint (/mcp)', () => {
     const adminRes = await mcpCall(app, adminToken, 'admin_link_requests_list', { status: 'pending' });
     expect(adminRes.data.total).toBe(1);
   });
+
+  it('allows /api/my/tokens up to the caller role/scope and prevents privilege escalation', async () => {
+    const fresh = freshDb();
+    const { app, alice, aliceUser } = seedFixture(fresh);
+    const adminMember = createMember(fresh.db, { displayName: 'Boss', email: 'boss@lab.edu', identity: 'teacher' });
+    const adminUser = createWebUser(fresh.db, {
+      username: 'boss',
+      password: 'password123',
+      role: 'admin',
+      scope: 'all',
+      memberId: adminMember.id,
+    });
+    const session = app.locals.session as SessionManager;
+    const bossCookie = session.createCookie({
+      logged_in: true,
+      user_id: adminUser.id,
+      username: adminUser.username,
+      role: 'admin',
+      scope: 'all',
+      member_id: adminMember.id,
+      session_version: adminUser.session_version,
+      csrf_token: 'boss-csrf',
+    });
+    const aliceCookie = session.createCookie({
+      logged_in: true,
+      user_id: aliceUser.id,
+      username: aliceUser.username,
+      role: 'viewer',
+      scope: 'self',
+      member_id: alice.id,
+      session_version: aliceUser.session_version,
+      csrf_token: 'alice-csrf',
+    });
+
+    // Admin sees own ceiling and can create both admin/all and viewer/self tokens.
+    const bossList0 = await request(app).get('/api/my/tokens').set('Cookie', bossCookie);
+    expect(bossList0.status).toBe(200);
+    expect(bossList0.body).toMatchObject({ max_role: 'admin', max_scope: 'all' });
+
+    const bossAdminCreate = await request(app)
+      .post('/api/my/tokens')
+      .set({ Cookie: bossCookie, 'X-CSRF-Token': 'boss-csrf' })
+      .send({ name: 'boss-admin-mcp', role: 'admin', scope: 'all' });
+    expect(bossAdminCreate.status).toBe(201);
+    expect(bossAdminCreate.body.record).toMatchObject({
+      role: 'admin',
+      scope: 'all',
+      member_id: adminMember.id,
+    });
+
+    const bossDefaultCreate = await request(app)
+      .post('/api/my/tokens')
+      .set({ Cookie: bossCookie, 'X-CSRF-Token': 'boss-csrf' })
+      .send({ name: 'boss-default-viewer' });
+    expect(bossDefaultCreate.status).toBe(201);
+    expect(bossDefaultCreate.body.record).toMatchObject({ role: 'viewer', scope: 'self' });
+
+    const bossList1 = await request(app).get('/api/my/tokens').set('Cookie', bossCookie);
+    expect(bossList1.body.tokens).toHaveLength(2);
+
+    // The minted admin token can invoke admin-only MCP tools.
+    const adminMcp = await mcpCall(app, bossAdminCreate.body.token, 'admin_link_requests_list', { status: 'pending' });
+    expect(adminMcp.isError).toBe(false);
+
+    // Admin can revoke their own admin token from /api/my/tokens.
+    const bossDel = await request(app)
+      .delete(`/api/my/tokens/${bossAdminCreate.body.record.id}`)
+      .set({ Cookie: bossCookie, 'X-CSRF-Token': 'boss-csrf' });
+    expect(bossDel.status).toBe(200);
+
+    // Viewer cannot escalate role or scope, nor see/revoke an admin token bound to their memberId.
+    const adminTokenOnAlice = createApiToken(fresh.db, {
+      name: 'issued-by-admin',
+      role: 'admin',
+      scope: 'all',
+      memberId: alice.id,
+      actor: 'boss',
+    });
+    const aliceList = await request(app).get('/api/my/tokens').set('Cookie', aliceCookie);
+    expect(aliceList.status).toBe(200);
+    expect(aliceList.body).toMatchObject({ max_role: 'viewer', max_scope: 'self' });
+    expect(aliceList.body.tokens.some((t: { id: number }) => t.id === adminTokenOnAlice.record.id)).toBe(false);
+
+    const aliceEscalateRole = await request(app)
+      .post('/api/my/tokens')
+      .set({ Cookie: aliceCookie, 'X-CSRF-Token': 'alice-csrf' })
+      .send({ name: 'bad', role: 'admin', scope: 'all' });
+    expect(aliceEscalateRole.status).toBe(403);
+
+    const aliceEscalateScope = await request(app)
+      .post('/api/my/tokens')
+      .set({ Cookie: aliceCookie, 'X-CSRF-Token': 'alice-csrf' })
+      .send({ name: 'bad-scope', role: 'viewer', scope: 'all' });
+    expect(aliceEscalateScope.status).toBe(400);
+
+    const aliceDelAdmin = await request(app)
+      .delete(`/api/my/tokens/${adminTokenOnAlice.record.id}`)
+      .set({ Cookie: aliceCookie, 'X-CSRF-Token': 'alice-csrf' });
+    expect(aliceDelAdmin.status).toBe(404);
+  });
 });
